@@ -331,6 +331,8 @@ a {
   font-weight: 600;
 }
 .btn.pri:hover:not(:disabled) {
+  background: var(--blue);
+  border-color: var(--blue);
   filter: brightness(1.1);
 }
 .btn.go {
@@ -340,6 +342,8 @@ a {
   font-weight: 600;
 }
 .btn.go:hover:not(:disabled) {
+  background: var(--green);
+  border-color: var(--green);
   filter: brightness(1.12);
 }
 .btn.ghost {
@@ -705,12 +709,12 @@ input[type="radio"] {
   display: flex;
   flex-direction: column;
 }
-.dialog header {
+.dialog > header {
   padding: 16px 20px 10px;
   display: flex;
   align-items: center;
 }
-.dialog header h2 {
+.dialog > header h2 {
   flex: 1;
   font-size: 16px;
   font-weight: 600;

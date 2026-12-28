@@ -1,0 +1,61 @@
+version: 1
+name: Anthropic staged documents
+description: Intent, specification and plan are written one after the other, and a person approves each.
+limits: { cost_usd: 40 }
+triggers:
+  - use: core/manual
+notify:
+  - use: core/desktop
+steps:
+  - id: intent
+    name: intent.md
+    group: Intent
+    use: core/agent
+    agents: [requirements@1]
+    save_as: docs/changes/${{ run.id }}/intent.md
+    instructions: |
+      Write the problem, the result that is wanted, the users and systems it touches, the constraints and what is still unknown. Leave out the solution.
+  - { id: intent-approval, name: Approve the intent, group: Intent, use: core/approval, show: [intent], chat_with: intent }
+  - id: spec
+    name: spec.md
+    group: Spec
+    use: core/agent
+    agents: [architect@1]
+    save_as: docs/changes/${{ run.id }}/spec.md
+    instructions: |
+      Specify behaviour that meets the approved intent. Bring worries into the open in risks.
+  - { id: spec-approval, name: Approve the spec, group: Spec, use: core/approval, show: [spec], chat_with: spec }
+  - id: plan
+    name: plan.md
+    group: Plan
+    use: core/agent
+    agents: [architect@1]
+    save_as: docs/changes/${{ run.id }}/plan.md
+    instructions: |
+      Write the files that change, the order of work, the risks, and what will prove that it is done.
+  - { id: plan-approval, name: Approve the plan, group: Plan, use: core/approval, show: [plan], chat_with: plan }
+  - id: build
+    name: Build and test
+    group: Build
+    use: core/agent
+    writes: code
+    agents: [developer@1]
+    on_fail: { max: 1 }
+  - id: review
+    name: Code review
+    group: Build
+    use: core/agent
+    run: parallel
+    agents: [code-reviewer@1, security-reviewer@1]
+    on_fail: { back_to: build, max: 2 }
+  - id: pr
+    name: Open the PR
+    group: Build
+    use: github/pr@1
+    when: ${{ repository.github }}
+  - { id: code-approval, name: Approve the code, group: Build, use: core/approval, show: [build, review], chat_with: build }
+  - id: merge
+    name: Merge
+    group: Build
+    use: github/merge@1
+    when: ${{ repository.github }}

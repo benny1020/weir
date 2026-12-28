@@ -24,12 +24,24 @@ steps:
 "#;
 
 fn design() -> Value {
-    json!({"result": {"title": "Ask for a reason", "conclusion": "Cancelling asks why.", "body": "Store the reason. Show it in statistics.", "verdict": "none",
-        "decisions": [{"id": "where", "question": "Where is it stored?", "why": "", "options": [{"id": "a", "label": "New column", "detail": "", "recommended": false}, {"id": "b", "label": "History table", "detail": "", "recommended": true}]}]}})
+    let options = json!([
+        {"id": "a", "label": "New column", "detail": "", "recommended": false},
+        {"id": "b", "label": "History table", "detail": "", "recommended": true},
+    ]);
+    json!({"result": {
+        "title": "Ask for a reason",
+        "conclusion": "Cancelling asks why.",
+        "body": "Store the reason. Show it in statistics.",
+        "verdict": "none",
+        "decisions": [{"id": "where", "question": "Where is it stored?", "why": "", "options": options}],
+    }})
 }
 fn script() -> Value {
     json!({"design": [design()], "review": [votes("pass", "Fine")],
-        "dev": [writes(json!({"src/order.txt": "cancel(why)\n"})), writes(json!({"src/order.txt": "cancel(reason)\n"}))]})
+    "dev": [
+        writes(json!({"src/order.txt": "cancel(why)\n"})),
+        writes(json!({"src/order.txt": "cancel(reason)\n"}))
+    ]})
 }
 
 #[tokio::test]
@@ -77,7 +89,11 @@ async fn a_request_goes_all_the_way() {
 async fn a_document_is_changed_by_talking_and_checked_again() {
     let mut s = script();
     s["design:chat"] = json!([
-        {"result": {"reply": "I would leave statistics out.", "edits": [{"find": " Show it in statistics.", "replace": " Statistics come later."}], "task": ""}},
+        {"result": {
+            "reply": "I would leave statistics out.",
+            "edits": [{"find": " Show it in statistics.", "replace": " Statistics come later."}],
+            "task": "",
+        }},
         {"result": {"reply": "Because support asked for it.", "edits": [], "task": ""}}
     ]);
     let l = Lab::new(DEV, s).await;
@@ -168,7 +184,8 @@ async fn running_again_from_a_step_undoes_what_came_after() {
 #[tokio::test]
 async fn an_agent_can_ask_first() {
     let mut s = script();
-    s["design"] = json!([{"result": {"title": "?", "conclusion": "Unclear", "questions": [{"question": "Required?", "options": ["yes", "no"]}]}}, design()]);
+    let questions = json!([{"question": "Required?", "options": ["yes", "no"]}]);
+    s["design"] = json!([{"result": {"title": "?", "conclusion": "Unclear", "questions": questions}}, design()]);
     let l = Lab::new(DEV, s).await;
     let id = l.start("Ask why");
     let w = l.asked(id, "question").await;
@@ -191,7 +208,8 @@ steps:
   - { id: final, use: core/approval, show: [dev], seats: risk }
 "#;
 fn plan_of(files: &[&str]) -> Value {
-    json!({"result": {"title": "Impact", "conclusion": "Small.", "body": "", "files": files.iter().map(|f| json!({"path": f, "change": "modify", "why": ""})).collect::<Vec<_>>()}})
+    let files: Vec<Value> = files.iter().map(|f| json!({"path": f, "change": "modify", "why": ""})).collect();
+    json!({"result": {"title": "Impact", "conclusion": "Small.", "body": "", "files": files}})
 }
 
 #[tokio::test]
@@ -209,7 +227,12 @@ async fn a_small_change_takes_the_short_way() {
 
 #[tokio::test]
 async fn a_change_that_grows_has_to_catch_up() {
-    let l = Lab::new(SHORT, json!({"impact": [plan_of(&["src/order.txt"])], "review": [votes("pass", "ok")], "dev": [writes(json!({"src/order.txt": "x\n", "src/pay/card.txt": "y\n"}))]})).await;
+    let script = json!({
+        "impact": [plan_of(&["src/order.txt"])],
+        "review": [votes("pass", "ok")],
+        "dev": [writes(json!({"src/order.txt": "x\n", "src/pay/card.txt": "y\n"}))],
+    });
+    let l = Lab::new(SHORT, script).await;
     let id = l.start("Typo");
     let w = l.asked(id, "approval").await;
     assert_eq!(

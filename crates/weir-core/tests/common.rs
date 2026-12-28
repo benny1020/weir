@@ -62,7 +62,14 @@ impl Lab {
     }
     pub fn deploy(&self) {
         let snap = self.core.ws.snapshot("p", &self.core.ws.pipeline_text("p").unwrap(), false).unwrap();
-        self.core.db.exec("INSERT INTO deployments(pipeline, number, snapshot, created_at) VALUES('p', (SELECT coalesce(max(number), 0) + 1 FROM deployments), ?1, ?2)", [serde_json::to_string(&snap).unwrap(), now()]).unwrap();
+        self.core
+            .db
+            .exec(
+                "INSERT INTO deployments(pipeline, number, snapshot, created_at) VALUES('p', (SELECT \
+            coalesce(max(number), 0) + 1 FROM deployments), ?1, ?2)",
+                [serde_json::to_string(&snap).unwrap(), now()],
+            )
+            .unwrap();
     }
     pub fn start(&self, title: &str) -> i64 {
         let snap = self.core.ws.snapshot("p", &self.core.ws.pipeline_text("p").unwrap(), true).unwrap();
@@ -129,7 +136,10 @@ impl Lab {
             .collect()
     }
     pub async fn approve(&self, w: &Value, choices: Value) -> anyhow::Result<Value> {
-        self.core.decide(w["id"].as_i64().unwrap(), &json!({"action": "approve", "choices": choices, "viewed": w["payload"]["must_view"].as_array().unwrap().iter().map(|m| m["path"].clone()).collect::<Vec<_>>()})).await
+        let must_view = w["payload"]["must_view"].as_array().unwrap();
+        let viewed: Vec<Value> = must_view.iter().map(|m| m["path"].clone()).collect();
+        let decision = json!({"action": "approve", "choices": choices, "viewed": viewed});
+        self.core.decide(w["id"].as_i64().unwrap(), &decision).await
     }
 }
 
@@ -137,7 +147,9 @@ pub fn says(title: &str, body: &str) -> Value {
     json!({"result": {"title": title, "conclusion": format!("{title}."), "body": body, "verdict": "none"}})
 }
 pub fn votes(v: &str, why: &str) -> Value {
-    json!({"result": {"title": "Review", "conclusion": why, "body": why, "verdict": v, "findings": if v == "fail" { json!([{"text": why, "severity": "must", "file": "", "line": 0}]) } else { json!([]) }}})
+    let findings =
+        if v == "fail" { json!([{"text": why, "severity": "must", "file": "", "line": 0}]) } else { json!([]) };
+    json!({"result": {"title": "Review", "conclusion": why, "body": why, "verdict": v, "findings": findings}})
 }
 pub fn writes(files: Value) -> Value {
     json!({"write": files, "result": {"title": "Change", "conclusion": "Changed.", "body": "Done.", "verdict": "none"}})

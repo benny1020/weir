@@ -24,6 +24,24 @@ export function stepStatus(v: RunView, s: Step): string {
     : last.status;
 }
 
+/** What the map needs to show a run. Nothing changes here while only the clock moves. */
+export function useRunMap(v?: RunView) {
+  const plan = JSON.stringify([v?.pipeline.steps, v?.agents, v?.run.source]);
+  const fixed = useMemo(() => {
+    const [steps, agents, source]: [Step[] | null, RunView["agents"] | null, string | null] = JSON.parse(plan);
+    const crew = (use: string): Crew => {
+      const a = agents?.[use];
+      return { name: a?.name ?? use, model: modelWord(a?.model), provider: providerOf(a?.runner ?? "", a?.model) };
+    };
+    return { steps: steps ?? [], crew, triggers: [{ use: source && source !== "manual" ? source : "core/manual" }] };
+  }, [plan]);
+  const status = useMemo(
+    () => (v ? Object.fromEntries(v.pipeline.steps.map((s) => [s.id, stepStatus(v, s)])) : {}),
+    [v],
+  );
+  return { ...fixed, status };
+}
+
 export function RunPage({ id, step }: { id: number; step?: string }) {
   const { data: v, error } = useCore<RunView>("runs.get", { id }),
     [mode, setMode] = useState<"map" | "time" | "code">("map"),
@@ -31,22 +49,7 @@ export function RunPage({ id, step }: { id: number; step?: string }) {
     [busy, run] = useAction();
   const live = !!v && ["running", "queued", "sleeping", "waiting"].includes(v.run.status);
   useTick(1000, live);
-  const status = useMemo(
-    () => (v ? Object.fromEntries(v.pipeline.steps.map((s) => [s.id, stepStatus(v, s)])) : {}),
-    [v],
-  );
-  const crew = useMemo(() => {
-    const names = v?.agents ?? {};
-    return (use: string): Crew => {
-      const a = names[use];
-      return { name: a?.name ?? use, model: modelWord(a?.model), provider: providerOf(a?.runner ?? "", a?.model) };
-    };
-  }, [JSON.stringify(v?.agents)]);
-  const steps = useMemo(() => v?.pipeline.steps ?? [], [JSON.stringify(v?.pipeline.steps)]),
-    triggers = useMemo(
-      () => [{ use: v?.run.source === "manual" ? "core/manual" : (v?.run.source ?? "core/manual") }],
-      [v?.run.source],
-    );
+  const { status, crew, steps, triggers } = useRunMap(v);
   if (error && !v)
     return (
       <div className="sheet">

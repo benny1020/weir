@@ -4,8 +4,9 @@ import { modelWord } from "../lib/crew";
 import type { Artifact, Json, Message, RunView, Step, Wait } from "../lib/types";
 import { ago, t } from "../lib/words";
 import { Icon } from "../ui/icons";
+import { PipelineMap } from "../ui/Map";
 import { Button, Dialog, Diff, Empty, Labelled, Loading, Markdown, Tabs } from "../ui/parts";
-import { stepStatus } from "./Run";
+import { stepStatus, useRunMap } from "./Run";
 import { waitWord } from "./Inbox";
 
 /** One request to a person. What to decide comes first, the talk with the agent stands beside it. */
@@ -41,48 +42,54 @@ export function ReviewPage({ id }: { id: number }) {
   );
 }
 
+/** Between two decisions: what is happening now, on the map. */
 function After({ view, next }: { view: RunView; next?: Wait }) {
   const r = view.run,
-    now = view.pipeline.steps.find((s) => ["running", "sleeping"].includes(stepStatus(view, s)));
+    { steps, triggers, crew, status } = useRunMap(view);
+  const now = steps.find((s) => ["running", "sleeping"].includes(status[s.id]));
   const working = ["running", "queued", "sleeping"].includes(r.status);
+  const title = working
+    ? now
+      ? t(`${now.name || now.id} 하는 중`, `Working on: ${now.name || now.id}`)
+      : t("이어서 진행합니다", "Going on")
+    : r.status === "rejected"
+      ? t("반려했습니다", "Rejected")
+      : r.status === "done"
+        ? t("모두 끝났습니다", "All done")
+        : t("정리했습니다", "Settled");
   return (
     <div className="sheet">
-      <Head view={view} />
-      <Empty
-        title={
-          working
-            ? now
-              ? t(`${now.name || now.id} 하는 중`, `Working on: ${now.name || now.id}`)
-              : t("이어서 진행합니다", "Going on")
-            : r.status === "rejected"
-              ? t("반려했습니다", "Rejected")
-              : r.status === "done"
-                ? t("모두 끝났습니다", "All done")
-                : t("정리했습니다", "Settled")
-        }
-      >
+      <Head view={view}>
+        {next ? (
+          <Button kind="pri" onClick={() => go("inbox", next.id)}>
+            {t("다음 할 일", "Next one")}
+          </Button>
+        ) : (
+          <Button onClick={() => go("inbox")}>{t("내 할 일로", "Back to your list")}</Button>
+        )}
+      </Head>
+      <div className="row" role="status" style={{ padding: "14px 20px", borderBottom: "1px solid var(--line)" }}>
         {working && <span className="spin" style={{ color: "var(--blue-ink)" }} />}
-        <p>
+        <b style={{ fontWeight: 600 }}>{title}</b>
+        <span className="sub grow cut">
           {working
             ? t(
                 "다시 결정할 것이 생기면 이 화면이 바뀝니다. 다른 일을 보셔도 됩니다.",
                 "This page changes when there is something to decide again. You can leave it.",
               )
             : r.error}
-        </p>
-        <div className="row">
-          <Button onClick={() => go("runs", r.id)}>{t("진행 보기", "See the run")}</Button>
-          {next ? (
-            <Button kind="pri" onClick={() => go("inbox", next.id)}>
-              {t("다음 할 일", "Next one")}
-            </Button>
-          ) : (
-            <Button kind="ghost" onClick={() => go("inbox")}>
-              {t("내 할 일로", "Back to your list")}
-            </Button>
-          )}
-        </div>
-      </Empty>
+        </span>
+        <button type="button" className="link" onClick={() => go("runs", r.id)}>
+          {t("진행 보기", "See the run")}
+        </button>
+      </div>
+      <PipelineMap
+        steps={steps}
+        triggers={triggers}
+        crew={crew}
+        status={status}
+        onSelect={(s) => go("runs", r.id, s)}
+      />
     </div>
   );
 }

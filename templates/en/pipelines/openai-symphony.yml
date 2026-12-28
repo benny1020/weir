@@ -1,0 +1,59 @@
+version: 1
+name: OpenAI Symphony
+description: One agent sees each ticket through. People look when work is admitted and before it is merged.
+limits: { cost_usd: 30 }
+triggers:
+  - use: core/manual
+notify:
+  - use: core/desktop
+steps:
+  - id: admit
+    name: Admit the work
+    group: Prepare
+    use: core/approval
+    when: ${{ run.triggered }}          # work a person started by hand counts as admitted
+  - id: plan
+    name: Plan and acceptance
+    group: Work
+    use: core/agent
+    agents: [architect@1]
+    instructions: |
+      Write the work, the acceptance points and how to check them in one document. Carry over every check the ticket names.
+      Then read it again as the responsible engineer would, and mend it.
+  - id: build
+    name: Build
+    group: Work
+    use: core/agent
+    writes: code
+    agents: [developer@1]
+    on_fail: { max: 1 }
+  - id: self-check
+    name: Self check
+    group: Work
+    use: core/agent
+    agents: [code-reviewer@1]
+    instructions: |
+      Check one by one that the work and the acceptance points are done. If anything is not, the verdict is fail.
+    on_fail: { back_to: build, max: 3 }
+  - id: pr
+    name: Open the PR
+    group: Work
+    use: github/pr@1
+    when: ${{ repository.github }}
+  - id: checks
+    name: PR checks
+    group: Work
+    use: github/checks@1
+    when: ${{ repository.github }}
+    on_fail: { back_to: build, max: 2 }
+  - id: human-review
+    name: Human review
+    group: Finish
+    use: core/approval
+    show: [plan, build, self-check]
+    chat_with: build
+  - id: merge
+    name: Merge
+    group: Finish
+    use: github/merge@1
+    when: ${{ repository.github }}

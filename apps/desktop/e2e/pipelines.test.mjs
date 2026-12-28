@@ -1,0 +1,113 @@
+// Building a pipeline: the map, the form and the YAML are the same thing.
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { open, until } from "./lib.mjs";
+
+test("a pipeline is made from a template, changed on the map, and deployed", async () => {
+  const w = await open();
+  const { page: p, button: b, call } = w;
+  try {
+    await call("demo");
+    await p.reload();
+    await w.go("/pipelines");
+    await b("새 파이프라인").click();
+    const dialog = p.getByRole("dialog");
+    for (const name of [
+      "OpenAI 하네스 방식",
+      "OpenAI Symphony 방식",
+      "Claude Code 팀 방식",
+      "Anthropic 문서 단계 방식",
+    ])
+      await dialog.getByText(name).first().waitFor();
+    await dialog.getByText("OpenAI 하네스 방식").first().click();
+    await dialog.getByRole("button", { name: "이 방식으로 만들기" }).click();
+    const id = await until("the editor opens", async () => /pipelines\/(.+)$/.exec(p.url())?.[1]);
+    const text = async () => (await call("pipelines.get", { id })).text;
+    const steps = async () => (await call("pipelines.get", { id })).pipeline.steps.map((s) => s.use);
+    const count = (await steps()).length;
+
+    // Add an approval on the map.
+    await b(/다음에 넣기/).click();
+    await p.getByText("사람 승인", { exact: true }).click();
+    await until("the step is in the file", async () => (await steps()).length === count + 1);
+    assert.equal((await steps())[1], "core/approval");
+
+    // Rename it in the form, and find the name in the YAML.
+    const name = p.getByLabel("이름", { exact: true });
+    await name.fill("방향 확인");
+    await name.press("Enter");
+    await until("the name is in the file", async () => (await text()).includes("방향 확인"));
+    await b("YAML").click();
+    const yaml = p.getByLabel(/YAML/).last();
+    assert.ok((await yaml.inputValue()).includes("방향 확인"));
+
+    // A mistake in the YAML names its line, and nothing broken is deployed.
+    const good = await yaml.inputValue();
+    await yaml.fill(good.replace("use: core/approval", "use: core/aproval"));
+    await p
+      .getByText(/core\/aproval/)
+      .last()
+      .waitFor();
+    await until("it cannot be deployed", async () => b("배포", { exact: true }).isDisabled());
+    await yaml.fill(good);
+    await until("it is right again", async () => !(await b("배포", { exact: true }).isDisabled()));
+    await b("배포", { exact: true }).click();
+    await until("it is deployed", async () => (await call("pipelines.get", { id })).number === 1);
+
+    // Undo goes back.
+    await b("지도").click();
+    await p.getByRole("button", { name: /^방향 확인, / }).click();
+    await b("스텝 빼기").click();
+    await until("the step is gone", async () => (await steps()).length === count);
+    await p.keyboard.press("Escape");
+    await p.evaluate(() => document.activeElement?.blur());
+    await p.keyboard.press("Meta+z");
+    await until("the step is back", async () => (await steps()).length === count + 1);
+    assert.deepEqual(w.problems, []);
+  } finally {
+    await w.close();
+  }
+});
+
+test("a pipeline travels between two computers as a file", async () => {
+  const [here, there] = await Promise.all([open(), open()]);
+  try {
+    await Promise.all([here.call("demo"), there.call("demo")]);
+    await here.call("pipelines.create", { id: "mine", template: "claude-code-team", repository: "demo-shop" });
+    const agent = (await here.call("agents.get", { id: "developer", version: 1 })).text;
+    await here.call("agents.save", { id: "developer", text: agent.replace("max_lines: 1500", "max_lines: 700") });
+    const own = (await here.call("pipelines.get", { id: "mine" })).text;
+    await here.call("pipelines.save", { id: "mine", text: own.replaceAll("developer@1", "developer@2") });
+    const file = join(here.dir, "mine.zip");
+    await here.call("pipelines.export", { id: "mine", all: true, to: file });
+    assert.ok(!readFileSync(file).includes("sk-"));
+
+    const { page: p, button: b } = there;
+    await p.reload();
+    await there.go("/pipelines");
+    await b("가져오기").click();
+    await p.locator('input[type="file"]').setInputFiles(file);
+    await p.getByText("함께 가져옴").first().waitFor();
+    await p
+      .getByRole("dialog")
+      .getByRole("button", { name: /가져오기/ })
+      .click();
+    const id = await until("the editor opens", async () => /pipelines\/(.+)$/.exec(p.url())?.[1]);
+    const got = await there.call("pipelines.get", { id });
+    assert.ok(!got.number, "an import is a draft");
+    assert.ok(got.text.includes("developer@2"));
+    assert.ok((await there.call("agents.get", { id: "developer", version: 2 })).text.includes("max_lines: 700"));
+
+    // Something that is not a pipeline is refused with a reason.
+    writeFileSync(join(here.dir, "bad.yml"), "version: 1\nname: x\nstpes: []\n");
+    await there.go("/pipelines");
+    await b("가져오기").click();
+    await p.locator('input[type="file"]').setInputFiles(join(here.dir, "bad.yml"));
+    await p.getByText(/3번째 줄/).waitFor();
+    assert.deepEqual([...here.problems, ...there.problems], []);
+  } finally {
+    await Promise.all([here.close(), there.close()]);
+  }
+});

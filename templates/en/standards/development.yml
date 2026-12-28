@@ -1,0 +1,86 @@
+version: 1
+name: Team standard development
+description: From the request to the merge. A repository cannot remove or weaken the locked steps.
+limits: { cost_usd: 30 }
+steps:
+  - id: requirements
+    name: Requirements
+    group: Plan
+    use: core/agent
+    agents: [requirements@1]
+  - id: impact
+    name: Impact
+    group: Plan
+    use: core/agent
+    agents: [investigator@1]
+  - id: design
+    name: Design
+    group: Plan
+    use: core/agent
+    agents: [architect@1]
+    save_as: docs/plans/${{ run.id }}.md
+  - id: design-review
+    name: Design review
+    group: Plan
+    use: core/agent
+    when: ${{ !change.small }}          # left out for three files or fewer and no protected path. Weir decides that, not an agent
+    run: parallel
+    agents: [architecture-reviewer@1, security-reviewer@1]
+    pass: all
+    on_fail: { back_to: design, max: 2 }
+    lock: true
+  - id: plan-approval
+    name: Approve the plan
+    group: Plan
+    use: core/approval
+    when: ${{ !change.small }}
+    show: [design, design-review, impact, requirements]
+    chat_with: design
+    due: 1d
+    lock: true
+  - id: build
+    name: Development
+    group: Build
+    use: core/agent
+    writes: code
+    agents: [developer@1]
+  - id: test
+    name: Tests
+    group: Build
+    use: core/command
+    with: { run: "${{ repository.commands.test }}" }
+    on_fail: { back_to: build, max: 2 }
+    lock: true
+  - id: code-review
+    name: Code review
+    group: Build
+    use: core/agent
+    run: parallel
+    agents: [code-reviewer@1, security-reviewer@1]
+    pass: all
+    on_fail: { back_to: build, max: 2 }
+    lock: true
+  - id: pr
+    name: Open the PR
+    group: Build
+    use: github/pr@1
+    when: ${{ repository.github }}
+  - id: checks
+    name: PR checks
+    group: Build
+    use: github/checks@1
+    when: ${{ repository.github }}
+    on_fail: { back_to: build, max: 2 }
+  - id: final-approval
+    name: Final approval
+    group: Build
+    use: core/approval
+    show: [build, code-review]
+    chat_with: build
+    due: 1d
+    lock: true
+  - id: merge
+    name: Merge
+    group: Build
+    use: github/merge@1
+    when: ${{ repository.github }}

@@ -112,7 +112,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![call, listen, save_text])
-        // Closing the window leaves the pipelines running, as on the Mac. Quitting ends them, and the next start goes on.
+        // Closing the window leaves the pipelines running, as on the Mac.
+        // Quitting ends them, and the next start goes on.
         .on_window_event(|w, e| {
             if let (true, WindowEvent::CloseRequested { api, .. }) = (cfg!(target_os = "macos"), e) {
                 api.prevent_close();
@@ -123,11 +124,11 @@ fn main() {
         .expect("Weir could not start")
         .run(|app, e| {
             #[cfg(target_os = "macos")]
-            if let RunEvent::Reopen { .. } = e {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.show();
-                    let _ = w.set_focus();
-                }
+            if let RunEvent::Reopen { .. } = e
+                && let Some(w) = app.get_webview_window("main")
+            {
+                let _ = w.show();
+                let _ = w.set_focus();
             }
             #[cfg(not(target_os = "macos"))]
             let _ = (app, e, RunEvent::Ready);

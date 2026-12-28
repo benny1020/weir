@@ -7,36 +7,62 @@ use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, Row, Transaction, types::ValueRef};
 use serde_json::{Map, Value};
 
-const SCHEMA: &[&str] = &[r#"
-CREATE TABLE deployments(pipeline TEXT NOT NULL, number INTEGER NOT NULL, snapshot TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, PRIMARY KEY(pipeline, number));
-CREATE TABLE runs(id INTEGER PRIMARY KEY AUTOINCREMENT, pipeline TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
-  source TEXT NOT NULL, inputs TEXT NOT NULL, state TEXT NOT NULL, snapshot TEXT NOT NULL, repository TEXT, worktree TEXT, branch TEXT, base_sha TEXT,
-  test INTEGER NOT NULL DEFAULT 0, error TEXT, cost_usd REAL NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0, extra_usd REAL NOT NULL DEFAULT 0,
+const SCHEMA: &[&str] = &["
+CREATE TABLE deployments(pipeline TEXT NOT NULL, number INTEGER NOT NULL, snapshot TEXT NOT NULL, \
+    active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, PRIMARY KEY(pipeline, number));
+CREATE TABLE runs(id INTEGER PRIMARY KEY AUTOINCREMENT, pipeline TEXT NOT NULL, number INTEGER NOT NULL, \
+    title TEXT NOT NULL, status TEXT NOT NULL,
+  source TEXT NOT NULL, inputs TEXT NOT NULL, state TEXT NOT NULL, snapshot TEXT NOT NULL, repository TEXT, \
+    worktree TEXT, branch TEXT, base_sha TEXT,
+  test INTEGER NOT NULL DEFAULT 0, error TEXT, cost_usd REAL NOT NULL DEFAULT 0, \
+    tokens INTEGER NOT NULL DEFAULT 0, extra_usd REAL NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL, ended_at TEXT);
 CREATE INDEX runs_status ON runs(status);
-CREATE TABLE step_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL,
-  start_sha TEXT, end_sha TEXT, output TEXT, error TEXT, stale INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0,
+CREATE TABLE step_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, \
+    run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step TEXT NOT NULL, attempt INTEGER NOT NULL, \
+    status TEXT NOT NULL,
+  start_sha TEXT, end_sha TEXT, output TEXT, error TEXT, stale INTEGER NOT NULL DEFAULT 0, \
+    cost_usd REAL NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0,
   wake_at TEXT, started_at TEXT NOT NULL, ended_at TEXT);
 CREATE INDEX step_runs_run ON step_runs(run_id, step);
-CREATE TABLE agent_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, step_run_id INTEGER NOT NULL REFERENCES step_runs(id) ON DELETE CASCADE, run_id INTEGER NOT NULL, step TEXT NOT NULL, agent TEXT NOT NULL,
-  status TEXT NOT NULL, session TEXT, model TEXT, prompt TEXT, system TEXT, result TEXT, rounds TEXT, error TEXT, cost_usd REAL, tokens INTEGER NOT NULL DEFAULT 0, started_at TEXT NOT NULL, ended_at TEXT);
+CREATE TABLE agent_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, \
+    step_run_id INTEGER NOT NULL REFERENCES step_runs(id) ON DELETE CASCADE, run_id INTEGER NOT NULL, \
+    step TEXT NOT NULL, agent TEXT NOT NULL,
+  status TEXT NOT NULL, session TEXT, model TEXT, prompt TEXT, system TEXT, result TEXT, rounds TEXT, \
+    error TEXT, cost_usd REAL, tokens INTEGER NOT NULL DEFAULT 0, started_at TEXT NOT NULL, ended_at TEXT);
 CREATE INDEX agent_runs_run ON agent_runs(run_id, step);
-CREATE TABLE artifacts(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step TEXT NOT NULL, version INTEGER NOT NULL, data TEXT NOT NULL,
-  stale INTEGER NOT NULL DEFAULT 0, by TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(run_id, step, version));
-CREATE TABLE waits(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
-  payload TEXT NOT NULL, decision TEXT, created_at TEXT NOT NULL, due_at TEXT, decided_at TEXT, effective_at TEXT, reminded INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE artifacts(id INTEGER PRIMARY KEY AUTOINCREMENT, \
+    run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step TEXT NOT NULL, version INTEGER NOT NULL, \
+    data TEXT NOT NULL,
+  stale INTEGER NOT NULL DEFAULT 0, by TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(run_id, step, \
+    version));
+CREATE TABLE waits(id INTEGER PRIMARY KEY AUTOINCREMENT, \
+    run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step TEXT NOT NULL, kind TEXT NOT NULL, \
+    status TEXT NOT NULL,
+  payload TEXT NOT NULL, decision TEXT, created_at TEXT NOT NULL, due_at TEXT, decided_at TEXT, \
+    effective_at TEXT, reminded INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX waits_status ON waits(status);
-CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step TEXT NOT NULL, role TEXT NOT NULL, body TEXT NOT NULL,
+CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT, \
+    run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step TEXT NOT NULL, role TEXT NOT NULL, \
+    body TEXT NOT NULL,
   quote TEXT, proposal TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL);
-CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, pipeline TEXT NOT NULL, trigger TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL, run_id INTEGER, created_at TEXT NOT NULL, UNIQUE(pipeline, trigger, event));
-CREATE TABLE triggers(pipeline TEXT NOT NULL, trigger TEXT NOT NULL, cursor TEXT, next_at TEXT, last_at TEXT, error TEXT, primed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(pipeline, trigger));
-CREATE TABLE logs(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step_run_id INTEGER NOT NULL, source TEXT NOT NULL, line TEXT NOT NULL, at TEXT NOT NULL);
+CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, pipeline TEXT NOT NULL, trigger TEXT NOT NULL, \
+    event TEXT NOT NULL, data TEXT NOT NULL, run_id INTEGER, created_at TEXT NOT NULL, UNIQUE(pipeline, trigger, \
+    event));
+CREATE TABLE triggers(pipeline TEXT NOT NULL, trigger TEXT NOT NULL, cursor TEXT, next_at TEXT, last_at TEXT, \
+    error TEXT, primed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(pipeline, trigger));
+CREATE TABLE logs(id INTEGER PRIMARY KEY AUTOINCREMENT, \
+    run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step_run_id INTEGER NOT NULL, \
+    source TEXT NOT NULL, line TEXT NOT NULL, at TEXT NOT NULL);
 CREATE INDEX logs_step ON logs(step_run_id, id);
 CREATE TABLE children(pgid INTEGER PRIMARY KEY, started TEXT, step_run_id INTEGER);
-CREATE TABLE audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, run_id INTEGER, who TEXT NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL);
-CREATE TRIGGER audit_keep BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'the approval record cannot be deleted'); END;
-CREATE TRIGGER audit_fixed BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'the approval record cannot be changed'); END;
-"#];
+CREATE TABLE audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, run_id INTEGER, who TEXT NOT NULL, \
+    what TEXT NOT NULL, detail TEXT NOT NULL);
+CREATE TRIGGER audit_keep BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, \
+    'the approval record cannot be deleted'); END;
+CREATE TRIGGER audit_fixed BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, \
+    'the approval record cannot be changed'); END;
+"];
 
 pub struct Store(Mutex<Connection>);
 

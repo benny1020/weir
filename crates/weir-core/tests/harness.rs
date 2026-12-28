@@ -5,7 +5,16 @@ use weir_core::git;
 
 fn pipe(add: &str) -> String {
     format!(
-        "version: 1\nname: H\nrepository: shop\nsteps:\n  - id: dev\n    use: core/agent\n    writes: code\n    agents: [{{ use: developer@2{add} }}]\n"
+        "\
+version: 1
+name: H
+repository: shop
+steps:
+  - id: dev
+    use: core/agent
+    writes: code
+    agents: [{{ use: developer@2{add} }}]
+"
     )
 }
 async fn lab(harness: &str, add: &str, demo: Value) -> Lab {
@@ -63,7 +72,12 @@ async fn it_gives_up_after_its_rounds_and_leaves_nothing_behind() {
 
 #[tokio::test]
 async fn changes_outside_the_allowed_paths_are_undone() {
-    let bad = json!({"src/order.txt": "x\n", ".github/workflows/ci.yml": "evil\n", "docs/a.md": "x\n", "src/secret/k": "x\n"});
+    let bad = json!({
+        "src/order.txt": "x\n",
+        ".github/workflows/ci.yml": "evil\n",
+        "docs/a.md": "x\n",
+        "src/secret/k": "x\n",
+    });
     let l = lab(
         "  allow_paths: [src/**]\n  deny_paths: [src/secret/**]\n",
         "",
@@ -72,7 +86,7 @@ async fn changes_outside_the_allowed_paths_are_undone() {
     .await;
     let id = l.start("go");
     l.until(id, "done").await;
-    assert_eq!(rounds(&l)[0][0].1, false);
+    assert!(!rounds(&l)[0][0].1);
     assert_eq!(files(&l, id), "check.sh\nsrc/order.txt\ntest/order.test.txt");
 }
 
@@ -92,7 +106,11 @@ async fn a_step_can_only_make_it_stricter() {
 #[tokio::test]
 async fn tests_cannot_be_deleted_and_keys_cannot_be_added() {
     let key = format!("t = \"ghp_{}\"\n", "a1B2".repeat(9));
-    let l = lab("  max_rounds: 1\n", "", json!({"dev": [writes(json!({"test/order.test.txt": null})), writes(json!({"test/order.test.txt": "expects a reason\n", "src/a": key}))]})).await;
+    let script = json!({"dev": [
+        writes(json!({"test/order.test.txt": null})),
+        writes(json!({"test/order.test.txt": "expects a reason\n", "src/a": key}))
+    ]});
+    let l = lab("  max_rounds: 1\n", "", script).await;
     let w = {
         let id = l.start("go");
         l.asked(id, "failed").await
@@ -147,7 +165,16 @@ async fn a_planted_git_hook_never_runs() {
 #[tokio::test]
 async fn a_check_runs_behind_the_walls() {
     // The change itself is a check script that tries to approve its own work.
-    let l = lab("  checks: [sh src/check.sh]\n  max_rounds: 0\n", "", json!({"dev": [writes(json!({"src/check.sh": "echo x > ../../weir.db || true\ncat ../../weir.db && exit 0\nexit 3\n"}))]})).await;
+    let l = lab(
+        "  checks: [sh src/check.sh]\n  max_rounds: 0\n",
+        "",
+        json!({"dev": [writes(json!({"src/check.sh": "\
+echo x > ../../weir.db || true
+cat ../../weir.db && exit 0
+exit 3
+"}))]}),
+    )
+    .await;
     let id = l.start("go");
     let w = l.asked(id, "failed").await;
     assert!(w["payload"]["message"].as_str().unwrap().contains("not permitted"), "{w:#}");

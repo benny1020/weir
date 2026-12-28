@@ -231,7 +231,11 @@ pub async fn run(job: Job, cancel: &CancellationToken, mut on_line: impl FnMut(S
             st = child.wait(), if exited.is_none() => {
                 exited = Some(st?);
                 // Something the child started may still hold the pipe. Take what is there and go.
-                while let Ok(Some((s, l))) = timeout(Duration::from_millis(300), rx.recv()).await { if on_line(s, &l) { break } }
+                while let Ok(Some((s, l))) = timeout(Duration::from_millis(300), rx.recv()).await {
+                    if on_line(s, &l) {
+                        break;
+                    }
+                }
                 break
             }
         }
@@ -274,7 +278,13 @@ impl Redact {
         Redact(v)
     }
     pub fn text(&self, s: &str) -> String {
-        self.0.iter().fold(s.to_string(), |t, v| if t.contains(v.as_str()) { t.replace(v.as_str(), "•••") } else { t })
+        let mut t = s.to_string();
+        for v in &self.0 {
+            if t.contains(v.as_str()) {
+                t = t.replace(v.as_str(), "•••");
+            }
+        }
+        t
     }
     pub fn value(&self, v: &serde_json::Value) -> serde_json::Value {
         use serde_json::Value::*;

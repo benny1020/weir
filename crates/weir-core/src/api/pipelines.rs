@@ -1,0 +1,264 @@
+//! Pipelines, the templates they start from and the team standards.
+
+use std::collections::BTreeMap;
+
+use anyhow::{Context as _, Result, bail};
+use base64::{Engine as _, prelude::BASE64_STANDARD as B64};
+use rusqlite::params;
+use serde_json::{Value, json};
+
+use super::setup::PIPELINES;
+use super::{P, TEMPLATES};
+use crate::bundle;
+use crate::check::parse;
+use crate::engine::{Core, audit};
+use crate::model::*;
+use crate::people::me;
+use crate::store::now;
+use crate::triggers::key;
+
+impl Core {
+    pub(super) fn list_templates(&self) -> Result<Value> {
+        Ok(serde_json::from_str::<Vec<Value>>(TEMPLATES)?
+            .into_iter()
+            .map(|mut t| {
+                let y = template(t["id"].as_str().unwrap()).unwrap();
+                let (pl, _) = self.ws.resolve(&y);
+                t["steps"] = pl.map_or(json!([]), |x| json!(x.steps));
+                t["yaml"] = y.into();
+                t
+            })
+            .collect())
+    }
+
+    fn latest(&self, id: &str) -> Result<Option<Value>> {
+        self.db.row(
+            "SELECT number, active, created_at, snapshot FROM deployments WHERE pipeline = ?1 \
+             ORDER BY number DESC LIMIT 1",
+            [id],
+        )
+    }
+
+    pub(super) fn pipelines(&self) -> Result<Value> {
+        let newest: BTreeMap<String, u32> =
+            self.ws.standards().into_iter().filter_map(|(n, v)| Some((n, *v.last()?))).collect();
+        let mut out = vec![];
+        for id in self.ws.pipelines() {
+            out.push(self.pipeline_summary(&id, &newest)?);
+        }
+        Ok(json!(out))
+    }
+
+    /// One row of the pipeline list. `newest` is the latest version of each team standard.
+    fn pipeline_summary(&self, id: &str, newest: &BTreeMap<String, u32>) -> Result<Value> {
+        let t = self.ws.pipeline_text(id)?;
+        let (p, issues) = self.ws.resolve(&t);
+        let d = self.latest(id)?;
+        let std = p.as_ref().and_then(|p| p.extends.clone());
+        let newer = std.as_deref().map(at).and_then(|(n, v)| newest.get(n).filter(|x| Some(**x) != v)).copied();
+        let triggers = p.as_ref().map(|p| p.triggers.iter().map(|t| t.uses.clone()).collect::<Vec<_>>());
+        let problem = self
+            .db
+            .row("SELECT error FROM triggers WHERE pipeline = ?1 AND error IS NOT NULL LIMIT 1", [&id])?
+            .map(|x| x["error"].clone());
+        let recent = self
+            .db
+            .rows("SELECT id, status FROM runs WHERE pipeline = ?1 AND test = 0 ORDER BY id DESC LIMIT 10", [&id])?;
+        Ok(json!({
+            "id": id,
+            "name": p.as_ref().map(|p| p.name.clone()),
+            "repository": p.as_ref().and_then(|p| p.repository.clone()),
+            "standard": std,
+            "newer": newer,
+            "triggers": triggers,
+            "steps": p.as_ref().map(|p| p.steps.len()),
+            "errors": issues.iter().filter(|i| i.error).count(),
+            "number": d.as_ref().map(|d| d["number"].clone()),
+            "active": d.as_ref().is_some_and(|d| d["active"] == 1),
+            "changed": d.as_ref().is_some_and(|d| d["snapshot"]["yaml"] != t.as_str()),
+            "problem": problem,
+            "recent": recent,
+        }))
+    }
+
+    pub(super) fn pipeline(&self, id: &str) -> Result<Value> {
+        let t = self.ws.pipeline_text(id)?;
+        let (p, issues) = self.ws.resolve(&t);
+        let d = self.latest(id)?;
+        let states: Vec<Value> = p.iter().flat_map(|p| &p.triggers).map(|t| self.trigger_state(id, t)).collect();
+        let versions = self.db.rows(
+            "SELECT number, created_at FROM deployments WHERE pipeline = ?1 ORDER BY number DESC LIMIT 50",
+            [id],
+        )?;
+        Ok(json!({
+            "id": id,
+            "text": t,
+            "pipeline": p,
+            "issues": issues,
+            "number": d.as_ref().map(|d| d["number"].clone()),
+            "active": d.as_ref().is_some_and(|d| d["active"] == 1),
+            "deployed": d.map(|d| d["snapshot"]["yaml"].clone()),
+            "triggers": states,
+            "versions": versions,
+        }))
+    }
+
+    /// When a trigger ran last and runs next, and what went wrong.
+    fn trigger_state(&self, pipeline: &str, t: &Trigger) -> Value {
+        let k = key(t);
+        let mut s = self
+            .db
+            .row(
+                "SELECT next_at, last_at, error FROM triggers WHERE pipeline = ?1 AND trigger = ?2",
+                params![pipeline, k],
+            )
+            .ok()
+            .flatten()
+            .unwrap_or(json!({}));
+        s["use"] = t.uses.clone().into();
+        s
+    }
+
+    pub(super) fn check_pipeline(&self, yaml: &str) -> Result<Value> {
+        let (pl, issues) = self.ws.resolve(yaml);
+        Ok(json!({"pipeline": pl, "issues": issues}))
+    }
+
+    pub(super) fn create(&self, p: &P) -> Result<Value> {
+        let id = p.s("id")?;
+        if self.ws.pipelines().iter().any(|x| x == id) {
+            bail!("there is already a pipeline called `{id}`")
+        }
+        let mut t = match p.o("text") {
+            Some(t) => t.to_string(),
+            None => template(p.s("template")?).context("no such template")?,
+        };
+        if let Some(n) = p.o("name") {
+            let n: String = serde_json::to_string(n)?;
+            t = t
+                .lines()
+                .map(|l| if l.starts_with("name:") { format!("name: {n}") } else { l.to_string() })
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n"
+        }
+        if let Some(r) = p.o("repository")
+            && !t.contains("\nrepository:")
+        {
+            t = t.replacen("\ntriggers:", &format!("\nrepository: {r}\ntriggers:"), 1)
+        }
+        self.ws.save_pipeline(id, &t)?;
+        self.pipeline(id)
+    }
+
+    /// Saves the text as long as it can be read. Other mistakes are shown, not refused.
+    pub(super) fn save_pipeline_text(&self, p: &P) -> Result<Value> {
+        let t = p.s("text")?;
+        parse::<Pipeline>(t)
+            .map_err(|i| anyhow::anyhow!("{}{}", i.line.map_or(String::new(), |l| format!("line {l}: ")), i.message))?;
+        self.ws.save_pipeline(p.s("id")?, t)?;
+        self.pipeline(p.s("id")?)
+    }
+
+    pub(super) fn deploy(&self, id: &str) -> Result<Value> {
+        let snap = self.ws.snapshot(id, &self.ws.pipeline_text(id)?, false)?;
+        let body = serde_json::to_string(&snap)?;
+        let n = self.db.tx(|t| {
+            let last = crate::store::row(
+                t,
+                "SELECT number, snapshot FROM deployments WHERE pipeline = ?1 ORDER BY number DESC LIMIT 1",
+                [id],
+            )?;
+            if let Some(l) = &last
+                && l["snapshot"] == serde_json::from_str::<Value>(&body)?
+            {
+                t.execute("UPDATE deployments SET active = 1 WHERE pipeline = ?1", [id])?;
+                return Ok(l["number"].as_i64().unwrap());
+            }
+            let n = last.map_or(1, |l| l["number"].as_i64().unwrap() + 1);
+            t.execute(
+                "INSERT INTO deployments(pipeline, number, snapshot, created_at) VALUES(?1, ?2, ?3, ?4)",
+                params![id, n, body, now()],
+            )?;
+            audit(t, None, &me(), "deploy", json!({"pipeline": id, "number": n}))?;
+            Ok(n)
+        })?;
+        Ok(json!({"number": n}))
+    }
+
+    pub(super) fn toggle_pipeline(&self, p: &P) -> Result<Value> {
+        self.db.exec("UPDATE deployments SET active = ?2 WHERE pipeline = ?1", params![p.s("id")?, p.b("on")])?;
+        Ok(json!({}))
+    }
+
+    pub(super) fn delete_pipeline(&self, id: &str) -> Result<Value> {
+        self.ws.delete_pipeline(id)?;
+        self.db.exec("UPDATE deployments SET active = 0 WHERE pipeline = ?1", [id])?;
+        Ok(json!({}))
+    }
+
+    /// Writes to the file `to`, or hands the bytes back when there is none.
+    pub(super) fn export_pipeline(&self, p: &P) -> Result<Value> {
+        let (n, b) = bundle::export(&self.ws, p.s("id")?, p.b("all"))?;
+        Ok(match p.o("to") {
+            Some(to) => {
+                std::fs::write(to, b)?;
+                json!({"name": n, "to": to})
+            }
+            None => json!({"name": n, "body": B64.encode(b)}),
+        })
+    }
+
+    pub(super) fn preview_import(&self, p: &P) -> Result<Value> {
+        bundle::preview(&self.ws, &body(p)?)
+    }
+
+    pub(super) fn import_pipeline(&self, p: &P) -> Result<Value> {
+        bundle::import(
+            &self.ws,
+            &body(p)?,
+            p.s("id")?,
+            &serde_json::from_value(p.0["swap"].clone()).unwrap_or_default(),
+            p.o("repository"),
+        )
+    }
+
+    pub(super) fn standard(&self, p: &P) -> Result<Value> {
+        Ok(json!({"text": self.ws.standard_text(p.s("id")?, p.n("version")? as u32)?}))
+    }
+
+    pub(super) fn save_standard(&self, p: &P) -> Result<Value> {
+        let t = p.s("text")?;
+        let (pl, issues) = self.ws.resolve(t);
+        // A standard has no steps to run or repository of its own, so those two may be missing.
+        let blocking = issues
+            .iter()
+            .find(|i| i.error && !i.message.contains("has no `") && !i.message.contains("say which `repository:`"));
+        if let Some(i) = blocking {
+            bail!("{}", i.message)
+        }
+        if pl.is_none_or(|x| x.extends.is_some()) {
+            bail!("a team standard cannot extend another one")
+        }
+        Ok(json!({"version": self.ws.save_standard(p.s("id")?, t)?}))
+    }
+}
+
+/// The text of a built-in pipeline template.
+fn template(id: &str) -> Option<String> {
+    PIPELINES.iter().find(|(f, _)| *f == format!("pipelines/{id}.yml")).map(|(_, t)| t.to_string())
+}
+
+/// The bytes of a bundle to read: from a file, as text, or as base64.
+fn body(p: &P) -> Result<Vec<u8>> {
+    if let Some(f) = p.o("from") {
+        if std::fs::metadata(f)?.len() > 20 << 20 {
+            bail!("that file is too large")
+        }
+        return Ok(std::fs::read(f)?);
+    }
+    match p.o("text") {
+        Some(t) => Ok(t.as_bytes().to_vec()),
+        None => Ok(B64.decode(p.s("body")?)?),
+    }
+}

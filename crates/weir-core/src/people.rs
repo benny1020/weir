@@ -51,8 +51,18 @@ impl Core {
         if free {
             advance(st);
             self.db.tx(|t| {
-                t.execute("INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) VALUES(?1, ?2, 1, 'done', ?3, ?4, ?4)", params![id, step.id, json!({"approved": "not needed", "risk": change["risk"]}).to_string(), now()])?;
-                audit(t, Some(id), "weir", "no approval needed", json!({"step": step.id, "risk": change["risk"], "files": change["files"]}))?;
+                t.execute(
+                    "INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) \
+                     VALUES(?1, ?2, 1, 'done', ?3, ?4, ?4)",
+                    params![id, step.id, json!({"approved": "not needed", "risk": change["risk"]}).to_string(), now()],
+                )?;
+                audit(
+                    t,
+                    Some(id),
+                    "weir",
+                    "no approval needed",
+                    json!({"step": step.id, "risk": change["risk"], "files": change["files"]}),
+                )?;
                 save_state(t, id, st)
             })?;
             return Ok(false);
@@ -100,10 +110,20 @@ impl Core {
         let ahead: Vec<&Step> = snap.pipeline.steps[idx + 1..].iter().filter(|s| !never(s, &ctx)).collect();
         let next = ahead.iter().take_while(|s| !s.is_approval()).any(|s| self.changes_outside(snap, s));
         let undo = step.undo_window.unwrap_or(if next { 60 } else { 0 });
+        let artifacts: Vec<Value> = shown
+            .iter()
+            .map(|a| json!({"step": a["step"], "version": a["version"], "title": a["data"]["title"]}))
+            .collect();
+        let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
         let payload = json!({
-            "artifacts": shown.iter().map(|a| json!({"step": a["step"], "version": a["version"], "title": a["data"]["title"]})).collect::<Vec<_>>(),
-            "sha": run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok()), "decisions": decisions, "must_view": look, "undo": undo, "change": change,
-            "chat_with": step.chat_with, "next": ahead.first().map(|s| s.title()),
+            "artifacts": artifacts,
+            "sha": sha,
+            "decisions": decisions,
+            "must_view": look,
+            "undo": undo,
+            "change": change,
+            "chat_with": step.chat_with,
+            "next": ahead.first().map(|s| s.title()),
         });
         let due = step.due.as_deref().and_then(duration).map(after);
         let w = self.db.tx(|t| open_wait(t, id, step, "approval", payload, due))?;
@@ -190,8 +210,26 @@ impl Core {
                 }
                 let undo = p["undo"].as_i64().unwrap_or(0);
                 self.db.tx(|t| {
-                    if t.execute("UPDATE waits SET status = 'approved', decision = ?2, decided_at = ?3, effective_at = ?4 WHERE id = ?1 AND status = 'open'", params![wait, json!({"action": "approve", "choices": picked, "by": me()}).to_string(), now(), after(chrono::Duration::seconds(undo))])? != 1 { bail!("this was already decided") }
-                    audit(t, Some(id), &me(), "approve", json!({"step": step.id, "artifacts": p["artifacts"], "sha": sha, "choices": picked}))
+                    if t.execute(
+                        "UPDATE waits SET status = 'approved', decision = ?2, decided_at = ?3, effective_at = ?4 \
+                         WHERE id = ?1 AND status = 'open'",
+                        params![
+                            wait,
+                            json!({"action": "approve", "choices": picked, "by": me()}).to_string(),
+                            now(),
+                            after(chrono::Duration::seconds(undo))
+                        ],
+                    )? != 1
+                    {
+                        bail!("this was already decided")
+                    }
+                    audit(
+                        t,
+                        Some(id),
+                        &me(),
+                        "approve",
+                        json!({"step": step.id, "artifacts": p["artifacts"], "sha": sha, "choices": picked}),
+                    )
                 })?;
                 if undo == 0 {
                     self.proceed(wait)?;
@@ -226,7 +264,21 @@ impl Core {
                     said.push(json!([q["question"], a]));
                 }
                 if step.uses == "core/ask" {
-                    self.db.tx(|t| { t.execute("INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) VALUES(?1, ?2, 1, 'done', ?3, ?4, ?5)", params![id, step.id, json!({"answer": text(&d["answers"][0]), "text": text(&d["answers"][0])}).to_string(), w["created_at"].as_str(), now()]).map(drop).map_err(Into::into) })?;
+                    self.db.tx(|t| {
+                        t.execute(
+                            "INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) \
+                             VALUES(?1, ?2, 1, 'done', ?3, ?4, ?5)",
+                            params![
+                                id,
+                                step.id,
+                                json!({"answer": text(&d["answers"][0]), "text": text(&d["answers"][0])}).to_string(),
+                                w["created_at"].as_str(),
+                                now()
+                            ],
+                        )
+                        .map(drop)
+                        .map_err(Into::into)
+                    })?;
                     advance(&mut st);
                 }
                 self.db.tx(|t| {
@@ -266,8 +318,18 @@ impl Core {
                 advance(&mut st);
                 self.db.tx(|t| {
                     close(t, "done")?;
-                    t.execute("INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) VALUES(?1, ?2, 1, 'done', ?3, ?4, ?4)", params![id, step.id, json!({"confirmed_by": me(), "kind": w["kind"]}).to_string(), now()])?;
-                    audit(t, Some(id), &me(), if w["kind"] == "unclear" { "confirmed" } else { "skipped" }, json!({"step": step.id, "message": w["payload"]["message"]}))?;
+                    t.execute(
+                        "INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) \
+                         VALUES(?1, ?2, 1, 'done', ?3, ?4, ?4)",
+                        params![id, step.id, json!({"confirmed_by": me(), "kind": w["kind"]}).to_string(), now()],
+                    )?;
+                    audit(
+                        t,
+                        Some(id),
+                        &me(),
+                        if w["kind"] == "unclear" { "confirmed" } else { "skipped" },
+                        json!({"step": step.id, "message": w["payload"]["message"]}),
+                    )?;
                     go(t, &st)
                 })?;
             }
@@ -311,8 +373,25 @@ impl Core {
         st.choices.extend(chosen);
         advance(&mut st);
         let gone = self.db.tx(|t| {
-            if t.execute("UPDATE waits SET status = 'done' WHERE id = ?1 AND status = 'approved'", [wait])? != 1 { return Ok(true) }
-            t.execute("INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) VALUES(?1, ?2, 1, 'done', ?3, ?4, ?5)", params![id, w["step"].as_str(), json!({"approved": w["decision"]["by"], "artifacts": w["payload"]["artifacts"], "sha": w["payload"]["sha"]}).to_string(), w["created_at"].as_str(), w["decided_at"].as_str()])?;
+            if t.execute("UPDATE waits SET status = 'done' WHERE id = ?1 AND status = 'approved'", [wait])? != 1 {
+                return Ok(true);
+            }
+            let approved = json!({
+                "approved": w["decision"]["by"],
+                "artifacts": w["payload"]["artifacts"],
+                "sha": w["payload"]["sha"],
+            });
+            t.execute(
+                "INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) \
+                 VALUES(?1, ?2, 1, 'done', ?3, ?4, ?5)",
+                params![
+                    id,
+                    w["step"].as_str(),
+                    approved.to_string(),
+                    w["created_at"].as_str(),
+                    w["decided_at"].as_str()
+                ],
+            )?;
             save_state(t, id, &st)?;
             t.execute("UPDATE runs SET status = 'running' WHERE id = ?1", [id])?;
             Ok(false)
@@ -327,7 +406,14 @@ impl Core {
     pub fn undo(&self, wait: i64) -> Result<()> {
         let w = self.wait(wait)?;
         self.db.tx(|t| {
-            if t.execute("UPDATE waits SET status = 'open', decision = NULL, decided_at = NULL, effective_at = NULL WHERE id = ?1 AND status = 'approved' AND effective_at > ?2", params![wait, now()])? != 1 { bail!("it already went on") }
+            if t.execute(
+                "UPDATE waits SET status = 'open', decision = NULL, decided_at = NULL, effective_at = NULL \
+                 WHERE id = ?1 AND status = 'approved' AND effective_at > ?2",
+                params![wait, now()],
+            )? != 1
+            {
+                bail!("it already went on")
+            }
             audit(t, w["run_id"].as_i64(), &me(), "took the approval back", json!({"step": w["step"]}))
         })?;
         self.changed(w["run_id"].as_i64().unwrap());
@@ -342,11 +428,22 @@ impl Core {
 
     pub async fn stop(&self, run: i64) -> Result<()> {
         // The state first: while it still says running, the engine would pick the run up again.
-        if self.db.exec("UPDATE runs SET status = 'stopped', ended_at = ?2 WHERE id = ?1 AND status NOT IN ('done', 'rejected', 'stopped')", params![run, now()])? == 0 { return Ok(()) }
+        if self.db.exec(
+            "UPDATE runs SET status = 'stopped', ended_at = ?2 WHERE id = ?1 \
+             AND status NOT IN ('done', 'rejected', 'stopped')",
+            params![run, now()],
+        )? == 0
+        {
+            return Ok(());
+        }
         self.halt(run).await;
         self.db.tx(|t| {
             t.execute("UPDATE waits SET status = 'void' WHERE run_id = ?1 AND status IN ('open', 'approved')", [run])?;
-            t.execute("UPDATE step_runs SET status = 'cancelled', ended_at = ?2 WHERE run_id = ?1 AND status IN ('running', 'sleeping')", params![run, now()])?;
+            t.execute(
+                "UPDATE step_runs SET status = 'cancelled', ended_at = ?2 WHERE run_id = ?1 \
+                 AND status IN ('running', 'sleeping')",
+                params![run, now()],
+            )?;
             audit(t, Some(run), &me(), "stop", json!({}))
         })?;
         self.changed(run);
@@ -385,7 +482,15 @@ impl Core {
         if snap.repository.is_some() {
             // Back to the commit from before the first of these steps.
             let ids: Vec<&str> = after_it.iter().map(|s| s.id.as_str()).collect();
-            let first = self.db.rows("SELECT step, start_sha FROM step_runs WHERE run_id = ?1 AND stale = 0 AND start_sha IS NOT NULL ORDER BY id", [run])?.into_iter().find(|s| ids.contains(&s["step"].as_str().unwrap_or("")));
+            let first = self
+                .db
+                .rows(
+                    "SELECT step, start_sha FROM step_runs WHERE run_id = ?1 AND stale = 0 AND start_sha IS NOT NULL \
+                     ORDER BY id",
+                    [run],
+                )?
+                .into_iter()
+                .find(|s| ids.contains(&s["step"].as_str().unwrap_or("")));
             let sha = if clean {
                 r["base_sha"].as_str().map(str::to_string)
             } else {
@@ -411,11 +516,22 @@ impl Core {
         }
         self.db.tx(|t| {
             t.execute("UPDATE waits SET status = 'void' WHERE run_id = ?1 AND status IN ('open', 'approved')", [run])?;
-            t.execute("UPDATE step_runs SET status = 'cancelled', ended_at = ?2 WHERE run_id = ?1 AND status IN ('running', 'sleeping')", params![run, now()])?;
+            t.execute(
+                "UPDATE step_runs SET status = 'cancelled', ended_at = ?2 WHERE run_id = ?1 \
+                 AND status IN ('running', 'sleeping')",
+                params![run, now()],
+            )?;
             stale(t, run, after_it)?;
-            audit(t, Some(run), &me(), if clean { "start over" } else { "run again" }, json!({"from": snap.pipeline.steps[i].id, "note": note}))?;
+            audit(
+                t,
+                Some(run),
+                &me(),
+                if clean { "start over" } else { "run again" },
+                json!({"from": snap.pipeline.steps[i].id, "note": note}),
+            )?;
             save_state(t, run, &st)?;
-            t.execute("UPDATE runs SET status = 'running', error = NULL, ended_at = NULL WHERE id = ?1", [run]).map_err(Into::into)
+            t.execute("UPDATE runs SET status = 'running', error = NULL, ended_at = NULL WHERE id = ?1", [run])
+                .map_err(Into::into)
         })?;
         self.drive(run);
         self.changed(run);
@@ -437,8 +553,16 @@ impl Core {
             bail!("the agent is still answering")
         }
         let m = self.db.tx(|t| {
-            t.execute("INSERT INTO messages(run_id, step, role, body, quote, status, created_at) VALUES(?1, ?2, 'person', ?3, ?4, 'sent', ?5)", params![id, with, body, quote, now()])?;
-            t.execute("INSERT INTO messages(run_id, step, role, body, status, created_at) VALUES(?1, ?2, 'agent', '', 'pending', ?3)", params![id, with, now()])?;
+            t.execute(
+                "INSERT INTO messages(run_id, step, role, body, quote, status, created_at) VALUES(?1, ?2, \
+                 'person', ?3, ?4, 'sent', ?5)",
+                params![id, with, body, quote, now()],
+            )?;
+            t.execute(
+                "INSERT INTO messages(run_id, step, role, body, status, created_at) VALUES(?1, ?2, 'agent', '', \
+                 'pending', ?3)",
+                params![id, with, now()],
+            )?;
             Ok(t.last_insert_rowid())
         })?;
         let (core, body, quote) = (self.clone(), body.to_string(), quote.map(str::to_string));
@@ -469,7 +593,14 @@ impl Core {
         let step = snap.pipeline.steps.iter().find(|s| s.id == with).context("step")?;
         let u = step.agents.first().context("no agent")?;
         let agent = self.placed(&snap, u)?;
-        let last = self.db.row("SELECT * FROM agent_runs WHERE run_id = ?1 AND step = ?2 AND agent = ?3 AND session IS NOT NULL ORDER BY id DESC LIMIT 1", params![id, with, u.uses])?.context("that agent has not run yet")?;
+        let last = self
+            .db
+            .row(
+                "SELECT * FROM agent_runs WHERE run_id = ?1 AND step = ?2 AND agent = ?3 AND session IS NOT NULL \
+                 ORDER BY id DESC LIMIT 1",
+                params![id, with, u.uses],
+            )?
+            .context("that agent has not run yet")?;
         let art = self.artifacts(id)?.into_iter().find(|a| a["step"] == with).context("there is no document yet")?;
         let ctx = self.values(&run, &snap, &st)?;
         let token = CancellationToken::new();
@@ -477,9 +608,13 @@ impl Core {
         let s = Scene { run: &run, snap: &snap, st: &st, step, ctx: &ctx, sr, token: &token };
         let code = step.writes_code();
         let how = if code {
-            "You cannot change files during this conversation. When a change is wanted, describe it in `task` so that it can be carried out after the person agrees. Leave `edits` empty."
+            "You cannot change files during this conversation. When a change is wanted, describe it in \
+             `task` so that it can be carried out after the person agrees. Leave `edits` empty."
         } else {
-            "When a change to the document is wanted, put it in `edits`: `find` is text copied exactly from the current body or conclusion, long enough to appear once, and `replace` is what it becomes. If the change is too large for that, leave `edits` empty and describe it in `task`."
+            "When a change to the document is wanted, put it in `edits`: \
+             `find` is text copied exactly from the current body or conclusion, long enough to appear once, \
+             and `replace` is what it becomes. If the change is too large for that, leave `edits` empty and \
+             describe it in `task`."
         };
         let now_doc = format!(
             "# The document as it is now (version {})\n\n{}\n\n{}",
@@ -488,7 +623,10 @@ impl Core {
             text(&art["data"]["body"])
         );
         let ask = format!(
-            "A person is reading your result and says:\n\n{}{body}\n\nAnswer in `reply`, briefly and honestly. If they only ask something, just answer. Do not agree with something that is wrong: say why. {how} Nothing changes until the person accepts it, and you cannot approve anything.",
+            "A person is reading your result and says:\n\n{}{body}\n\n\
+             Answer in `reply`, briefly and honestly. If they only ask something, just answer. \
+             Do not agree with something that is wrong: say why. {how} Nothing changes until the person \
+             accepts it, and you cannot approve anything.",
             quote.map_or(String::new(), |q| format!("> {}\n\n", q.replace('\n', "\n> ")))
         );
         let system = text(&last["system"]);
@@ -511,7 +649,17 @@ impl Core {
         let d = match first {
             // The command line tool forgot the session. Everything needed is in the database.
             Err(Trouble::SessionGone) => {
-                let talk = self.db.rows("SELECT role, body FROM messages WHERE run_id = ?1 AND step = ?2 AND status != 'pending' ORDER BY id", params![id, with])?.iter().map(|m| format!("{}: {}", text(&m["role"]), text(&m["body"]))).collect::<Vec<_>>().join("\n\n");
+                let talk = self
+                    .db
+                    .rows(
+                        "SELECT role, body FROM messages WHERE run_id = ?1 AND step = ?2 AND status != 'pending' \
+                         ORDER BY id",
+                        params![id, with],
+                    )?
+                    .iter()
+                    .map(|m| format!("{}: {}", text(&m["role"]), text(&m["body"])))
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
                 self.ask(
                     &s,
                     &agent,
@@ -549,9 +697,12 @@ impl Core {
         } else if !task.is_empty() {
             Some(json!({"version": art["version"], "task": task}))
         } else if !edits.is_empty() {
-            Some(
-                json!({"version": art["version"], "task": edits.iter().map(|e| format!("Change \"{}\" to \"{}\"", text(&e["find"]), text(&e["replace"]))).collect::<Vec<_>>().join("\n")}),
-            )
+            // Too large to apply as it is, so the edits become the task.
+            let changes: Vec<String> = edits
+                .iter()
+                .map(|e| format!("Change \"{}\" to \"{}\"", text(&e["find"]), text(&e["replace"])))
+                .collect();
+            Some(json!({"version": art["version"], "task": changes.join("\n")}))
         } else {
             None
         };
@@ -646,7 +797,12 @@ impl Core {
         self.db.rows("SELECT * FROM messages WHERE run_id = ?1 ORDER BY id", [run])
     }
     pub fn open_waits(&self) -> Result<Vec<Value>> {
-        self.db.rows("SELECT w.id, w.run_id, w.step, w.kind, w.status, w.payload, w.created_at, w.due_at, w.effective_at, r.title, r.pipeline, r.repository, r.test FROM waits w JOIN runs r ON r.id = w.run_id WHERE w.status IN ('open', 'approved') ORDER BY coalesce(w.due_at, '9999'), w.id", [])
+        self.db.rows(
+            "SELECT w.id, w.run_id, w.step, w.kind, w.status, w.payload, w.created_at, w.due_at, w.effective_at, \
+             r.title, r.pipeline, r.repository, r.test FROM waits w JOIN runs r ON r.id = w.run_id \
+             WHERE w.status IN ('open', 'approved') ORDER BY coalesce(w.due_at, '9999'), w.id",
+            [],
+        )
     }
     pub fn current_wait(&self, run: i64) -> Result<Option<Value>> {
         self.db.tx(|t| {

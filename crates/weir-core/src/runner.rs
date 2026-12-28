@@ -522,7 +522,16 @@ async fn codex(job: AgentJob<'_>) -> Result<Done, Trouble> {
 
 async fn external(job: AgentJob<'_>, x: &Extension) -> Result<Done, Trouble> {
     let on = job.on;
-    let params = json!({"system": job.system, "prompt": job.prompt, "schema": job.schema, "model": model_name(job.agent, &job.connection), "effort": job.agent.effort, "dir": job.walls.tree, "write": job.write, "resume": job.resume});
+    let params = json!({
+        "system": job.system,
+        "prompt": job.prompt,
+        "schema": job.schema,
+        "model": model_name(job.agent, &job.connection),
+        "effort": job.agent.effort,
+        "dir": job.walls.tree,
+        "write": job.write,
+        "resume": job.resume,
+    });
     let id = at(&job.agent.runner).0.split_once('/').map_or("", |(_, i)| i);
     let mut hear = |v: Value| {
         on(match (v["say"].as_str(), v["tool"].as_str()) {
@@ -566,10 +575,17 @@ async fn script(job: AgentJob<'_>, demo: &Value, key: &str) -> Result<Done, Trou
     for l in &lines {
         let s = l.as_str().unwrap_or("");
         (job.on)(if let Some(x) = s.strip_prefix("> ") { Note::Tool(x.into()) } else { Note::Say(s.into()) });
-        tokio::select! { _ = job.cancel.cancelled() => return Err(Trouble::Cancelled), _ = tokio::time::sleep(Duration::from_millis(total / lines.len().max(1) as u64)) => {} }
+        let pause = Duration::from_millis(total / lines.len().max(1) as u64);
+        tokio::select! {
+            _ = job.cancel.cancelled() => return Err(Trouble::Cancelled),
+            _ = tokio::time::sleep(pause) => {}
+        }
     }
     if lines.is_empty() && total > 0 {
-        tokio::select! { _ = job.cancel.cancelled() => return Err(Trouble::Cancelled), _ = tokio::time::sleep(Duration::from_millis(total)) => {} }
+        tokio::select! {
+            _ = job.cancel.cancelled() => return Err(Trouble::Cancelled),
+            _ = tokio::time::sleep(Duration::from_millis(total)) => {}
+        }
     }
     if let Some(e) = t["error"].as_str() {
         return Err(classify(e, None));
@@ -630,16 +646,29 @@ pub fn schema() -> Value {
     let b = json!({"type": "boolean"});
     let list = |props: Value| {
         let req: Vec<String> = props.as_object().unwrap().keys().cloned().collect();
-        json!({"type": "array", "items": {"type": "object", "properties": props, "required": req, "additionalProperties": false}})
+        json!({
+            "type": "array",
+            "items": {"type": "object", "properties": props, "required": req, "additionalProperties": false},
+        })
     };
     let props = json!({
         "title": s, "conclusion": s, "body": s,
-        "decisions": list(json!({"id": s, "question": s, "why": s, "options": list(json!({"id": s, "label": s, "detail": s, "recommended": b}))})),
+        "decisions": list(json!({
+            "id": s,
+            "question": s,
+            "why": s,
+            "options": list(json!({"id": s, "label": s, "detail": s, "recommended": b})),
+        })),
         "risks": list(json!({"text": s, "level": {"type": "string", "enum": ["low", "medium", "high"]}})),
         "checks": list(json!({"text": s, "ok": b, "evidence": s})),
         "files": list(json!({"path": s, "change": {"type": "string", "enum": ["add", "modify", "delete"]}, "why": s})),
         "questions": list(json!({"question": s, "options": {"type": "array", "items": s}})),
-        "findings": list(json!({"text": s, "severity": {"type": "string", "enum": ["must", "should"]}, "file": s, "line": {"type": "integer"}})),
+        "findings": list(json!({
+            "text": s,
+            "severity": {"type": "string", "enum": ["must", "should"]},
+            "file": s,
+            "line": {"type": "integer"},
+        })),
         "verdict": {"type": "string", "enum": ["pass", "fail", "none"]}
     });
     let req: Vec<String> = props.as_object().unwrap().keys().cloned().collect();
@@ -647,11 +676,22 @@ pub fn schema() -> Value {
 }
 
 pub fn chat_schema() -> Value {
-    json!({"type": "object", "additionalProperties": false, "required": ["reply", "edits", "task"], "properties": {
-        "reply": {"type": "string"},
-        "edits": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["find", "replace"], "properties": {"find": {"type": "string"}, "replace": {"type": "string"}}}},
-        "task": {"type": "string"}
-    }})
+    let edit = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["find", "replace"],
+        "properties": {"find": {"type": "string"}, "replace": {"type": "string"}},
+    });
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reply", "edits", "task"],
+        "properties": {
+            "reply": {"type": "string"},
+            "edits": {"type": "array", "items": edit},
+            "task": {"type": "string"},
+        },
+    })
 }
 
 /// Whether a command line tool is there and signed in, without spending anything.
@@ -686,7 +726,8 @@ pub async fn probe(runner: &str) -> Value {
         let n = |s: &str| s.split('.').map(|x| x.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
         n(&version) < n(tested)
     };
-    json!({"installed": true, "version": version, "tested": tested, "old": old, "signed_in": a.0 && !a.1.contains("\"loggedIn\": false")})
+    let signed_in = a.0 && !a.1.contains("\"loggedIn\": false");
+    json!({"installed": true, "version": version, "tested": tested, "old": old, "signed_in": signed_in})
 }
 
 #[cfg(test)]

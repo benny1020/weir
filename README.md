@@ -1,0 +1,141 @@
+<h1 align="center"><img src="docs/images/icon.svg" alt="" width="72" valign="middle" /> Weir</h1>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/license-Apache--2.0-2E69F5?style=flat" alt="License: Apache 2.0" />
+  <img src="https://img.shields.io/badge/macOS-13%2B-444?style=flat" alt="macOS 13 or later" />
+  <img src="https://img.shields.io/badge/Rust%20%2B%20Tauri%20%2B%20React-107569?style=flat" alt="Made with Rust, Tauri and React" />
+</p>
+
+<p align="center"><sub><b>English</b> · <a href="README.ko.md">한국어</a></sub></p>
+
+<h2 align="center">Agents do the work. People decide where it matters.</h2>
+
+<p align="center">
+  A weir is a low dam that evens out the level of a river. This one does it for a team:<br />
+  every change goes through the same steps, whoever asked for it and whichever model wrote it.
+</p>
+
+<p align="center">
+  <img src="docs/images/en/run.gif" alt="A run on the pipeline map. Agents work from step to step, and the run stops at the approval." width="960" />
+</p>
+
+You describe a pipeline: who analyses, who designs, who reviews, what has to pass, and where a person decides. Weir runs it on your own Claude Code or Codex, in a checkout of its own, and stops when it needs you. It is a Mac app. Settings, records and keys stay on your computer, and what agents read goes only to the model you chose.
+
+## What it does
+
+<table>
+<tr>
+<td width="42%" valign="middle">
+
+### Approve by talking
+
+The plan is in front of you and its author beside it. Pick between the options that are really yours to decide. Say what you do not like, see the exact change, and take it or leave it. Talking never approves anything. Only the button does, for exactly the versions and the commit you were looking at.
+
+</td>
+<td width="58%"><img src="docs/images/en/approve.gif" alt="Choosing an option, asking for a change in the chat, applying it and approving" width="100%" /></td>
+</tr>
+<tr>
+<td valign="middle">
+
+### A harness for every agent
+
+Not instructions that an agent may forget, but limits that Weir checks itself: commands that have to pass, paths it may touch, how large the change may be, what it has to hand in. If one does not hold, the work goes back to the agent. Nothing goes on until all of them do.
+
+</td>
+<td><img src="docs/images/en/harness.gif" alt="Setting an agent's harness, and seeing the checks of a finished step" width="100%" /></td>
+</tr>
+<tr>
+<td valign="middle">
+
+### The map is the pipeline
+
+Lanes show who acts: people, agents, or nobody. Add a step on a line, play the flow before you run it, and watch the same map while it runs. Underneath is one readable YAML file. Change either side and the other follows, comments included.
+
+</td>
+<td><img src="docs/images/en/edit.gif" alt="Adding a step on the map, playing the flow and looking at the YAML" width="100%" /></td>
+</tr>
+<tr>
+<td valign="middle">
+
+### Your own triggers and steps
+
+A folder, a small `extension.yml` and a program in any language. Weir draws the settings form, checks your examples on every save and calls it when it is needed. GitHub, Jira and messenger extensions are included, and made the same way.
+
+[Write one in five minutes →](docs/extensions.md)
+
+</td>
+<td><img src="docs/images/en/extend.gif" alt="Making a trigger, checking it and trying it out" width="100%" /></td>
+</tr>
+<tr>
+<td valign="middle">
+
+### Start from how others work
+
+Templates follow what OpenAI and Anthropic have published about their own development, each with its source: harness engineering, Symphony, the Claude Code team, staged documents. Or start from the team standard, whose locked steps no repository can weaken.
+
+</td>
+<td><img src="docs/images/en/templates.png" alt="Choosing a template, with its map, what it is for and where it comes from" width="100%" /></td>
+</tr>
+</table>
+
+**Also in there**
+
+- **Agents of your own**, declared once and placed into steps, several at a time if you like. Each has its own model, effort, instructions, context, tools, MCP servers, limits and versions. See exactly what an agent will be told before you run it.
+- **Claude and OpenAI models**, through the accounts signed in on your computer or through your own endpoint and key. Let one company's model review what the other's wrote.
+- **Runs that survive.** Quit in the middle, or lose power: the next start picks up at the right step. Whatever changes something outside is never repeated without asking.
+- **A record** of who decided what, on which commit. It cannot be edited.
+- **Pipelines that travel.** Export one with its agents and rules as a file. Keys never leave the keychain.
+
+## Get started
+
+You need a Mac with macOS 13 or later, Git, and [Claude Code](https://code.claude.com/docs) or [Codex](https://developers.openai.com/codex), signed in. Node 20 or later runs the included extensions, and the [GitHub CLI](https://cli.github.com) opens pull requests.
+
+There is no signed download yet, so build it once. That takes [Rust](https://rustup.rs) and about two minutes:
+
+```bash
+git clone https://github.com/benny1020/weir && cd weir/apps/desktop
+npm ci && npm run app
+```
+
+Then open `target/release/bundle/macos/Weir.app`. **See a demo first** plays the whole flow with prepared answers. It calls no model and costs nothing.
+
+For your own work: add a repository (a Git folder you already have), look at the pipeline Weir made for it, press **Deploy**, then **New work**. [A first change, step by step →](docs/first-change.md)
+
+## A pipeline is a file
+
+```yaml
+version: 1
+name: Development
+repository: order-service
+triggers:
+  - use: core/manual
+  - use: jira-ticket/ticket@1
+    with: { site: https://your-team.atlassian.net, project: ORDER, status: Ready }
+    inputs: { title: "${{ event.summary }}", request: "${{ event.description }}" }
+steps:
+  - { id: design, use: core/agent, agents: [architect@1] }
+  - id: review
+    use: core/agent
+    run: parallel
+    agents: [architecture-reviewer@1, security-reviewer@1]
+    on_fail: { back_to: design, max: 2 }
+  - { id: approve, use: core/approval, show: [design, review], chat_with: design }
+  - { id: build, use: core/agent, writes: code, agents: [developer@1] }
+  - { id: pr, use: github/pr@1 }
+```
+
+It lives in `~/Weir` with your agents and rules. Put that folder into Git to share it with your team. [All keys →](docs/yaml.md)
+
+## What it can and cannot promise
+
+Approvals hold back agents and pipelines. They do not hold back other programs on your computer. Agents write only to their own checkout and never commit, push or merge themselves, but they are not in a virtual machine. To be sure about merges, protect your base branch on GitHub. [What is enforced, and how it was tested →](docs/security.md)
+
+This is a first version for one person on one Mac. It has no webhooks, team server or signed builds yet, and Windows and Linux are untested.
+
+## Under the hood
+
+A Rust core with its own small engine on SQLite, a Tauri window and a React interface. `weir serve` shows the same window in a browser. [How it is built →](docs/architecture.md) · [Contributing →](CONTRIBUTING.md)
+
+## License
+
+[Apache 2.0](LICENSE). Weir is an independent project. It is not affiliated with Anthropic or OpenAI. The templates retell what they have published, and the prompts are ours.

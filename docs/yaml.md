@@ -1,0 +1,159 @@
+# The files
+
+[한국어](yaml.ko.md)
+
+Everything you set up is a file in `~/Weir`. The app reads and writes the same files, and keeps your comments and spacing. An unknown key is an error with a line number, never a setting that silently does nothing. Check a file without the app: `weir check pipeline.yml`.
+
+```
+~/Weir/
+  weir.yml                      name, language, model connections (without keys), team rules
+  pipelines/shop.yml            one file for each pipeline
+  agents/architect/1.yml        one file for each version. A version that was used never changes
+  standards/development/1.yml   what every repository has to keep to
+  repositories/shop.yml         path, base branch, commands, protected paths
+  rules/code-style.md           documents that agents read
+  extensions/github/1.0.0/      installed extensions
+```
+
+Editing a file does not change a running pipeline. **Deploy** takes a snapshot of the pipeline, its agents, rules and extension versions, and runs only use that.
+
+## A pipeline
+
+```yaml
+version: 1
+name: Development
+description: What it is for
+extends: development@1             # a team standard to build on
+repository: shop                   # leave out for work without code
+instructions: Told to every agent here
+context: [rules/code-style.md]
+limits: { cost_usd: 30 }           # stops and asks when a run reaches it
+triggers:
+  - use: core/manual
+  - use: core/schedule
+    with: { cron: "0 9 * * 1-5" }
+  - use: jira-ticket/ticket@1      # extension/id@major version
+    with: { project: ORDER, status: Ready }
+    inputs: { title: "${{ event.summary }}", request: "${{ event.description }}" }
+    start_from: now                # existing also starts what is already there
+notify:
+  - use: core/desktop
+  - use: http-notify/post@1
+    with: { url: SLACK_WEBHOOK }   # the name of a saved secret
+    on: [waiting, failed]          # waiting, failed, done. All of them if left out
+steps: []
+```
+
+## Steps
+
+Keys that every step has:
+
+| Key | Meaning |
+| --- | --- |
+| `id`, `name`, `group` | `id` is how others refer to it. Steps with the same `group` stand together on the map |
+| `use` | `core/agent`, `core/approval`, `core/command`, `core/http`, `core/ask`, `core/wait`, or `extension/id@1` |
+| `when` | Left out unless this is true, such as `${{ !change.small }}` |
+| `on_fail` | `{ back_to: design, max: 2, then: ask }`. Goes back up to `max` times, then asks a person or stops (`then: stop`) |
+| `mode: observe` | Writes down a failure but blocks nothing. Good for trying out a new check |
+| `limits` | `{ minutes: 20, cost_usd: 5 }` |
+| `lock`, `after` | For team standards, below |
+
+**core/agent**
+
+```yaml
+- id: review
+  use: core/agent
+  agents:
+    - architect@1
+    - use: security-reviewer@2
+      add:                         # for this step only
+        instructions: Look at payments first
+        context: [docs/payment.md]
+        effort: xhigh
+        harness: { require: [risks] }   # can only be stricter
+  run: parallel                    # or sequence
+  pass: all                        # or any. Counts agents that give a verdict
+  instructions: What to do in this step
+  input: ["${{ steps.impact.output }}"]   # all earlier results if left out
+  writes: code                     # may change the checkout. Reads only if left out
+  save_as: docs/plans/${{ run.id }}.md    # keep the result as a file in the repository
+```
+
+**core/approval**
+
+```yaml
+- id: approve
+  use: core/approval
+  show: [design, review]           # results to put in front of the person
+  chat_with: design                # whose agent answers in the chat
+  seats: risk                      # 1 (default), 0, or risk: only when the change is risky
+  due: 1d                          # shown, and reminded of an hour before
+  undo_window: 60                  # seconds to take it back. 60 before a step that changes something outside, else 0
+```
+
+**The others**
+
+```yaml
+- { id: test, use: core/command, with: { run: "${{ repository.commands.test }}", env: { CI: "1" } } }
+- { id: hook, use: core/http, with: { url: https://example.com/x, method: POST, body: { id: "${{ run.id }}" } } }
+- { id: which, use: core/ask, with: { question: Which region?, options: [EU, US] } }
+- { id: later, use: core/wait, with: { for: 30m } }
+```
+
+`run` is a command for the shell. Values from a run reach it as variables through `env`, never pasted into the command, so text from outside cannot become a command.
+
+## Values
+
+`${{ }}` holds paths, texts, numbers, `== != < > <= >= && || !` and `contains(a, b)`. It cannot call code or read files.
+
+| Path | What it is |
+| --- | --- |
+| `steps.<id>.output` | A result: `title`, `conclusion`, `body`, `files`, `risks`, … or what an extension gave |
+| `event.*` | What the trigger sent. Marked as material when it reaches an agent |
+| `run.id`, `run.title`, `run.branch`, `run.triggered` | This run |
+| `change.small` | Three files or fewer (`small_files` in `weir.yml`), 200 lines or fewer, no protected path, started by hand |
+| `change.risk` | `low`, `medium` or `high` |
+| `change.files`, `change.lines`, `change.protected` | From the investigator's list at first, and from the real diff once code is written |
+| `repository.commands.*`, `repository.github` | From the repository settings |
+
+If steps were left out because a change looked small and the real change turns out bigger, Weir runs those steps before it goes on.
+
+## Agents
+
+```yaml
+name: Developer
+runner: claude-code                # claude-code, codex, or a runner extension
+model: claude-opus-5-6
+effort: high                       # low, medium, high, xhigh, max
+connection: company-gateway        # from weir.yml. The signed-in account if left out
+instructions: |
+  Build the plan as approved.
+context:
+  - rules/code-style.md
+  - { name: Glossary, text: An order is never called a purchase }
+  - { name: API, url: https://example.com/openapi.json }
+tools: [WebSearch]                 # more Claude Code tools
+mcp:
+  jira: { command: npx, args: [-y, "@company/jira-mcp"], allow: [get_issue], secrets: { JIRA_TOKEN: JIRA_TOKEN } }
+limits: { minutes: 30, cost_usd: 5 }
+harness:
+  before: [npm ci]                 # run first. The agent gets the output
+  checks:                          # have to pass before it may finish
+    - { name: Lint, run: "${{ repository.commands.lint }}" }
+    - ./scripts/check.sh           # can read WEIR_RESULT and WEIR_CHANGED
+  max_rounds: 3                    # how often a failure goes back to the agent. 2 if left out
+  allow_paths: ["src/**", "test/**"]
+  deny_paths: [".github/**"]       # changes there are undone
+  max_files: 20
+  max_lines: 800
+  network: false                   # internet for the commands it runs
+  require: [risks, checks]         # may not be empty in what it hands in
+```
+
+Always on, whatever the file says: existing tests cannot be deleted, keys and tokens cannot end up in the change, and nothing outside the checkout can be written.
+
+## Team standards
+
+A standard is a pipeline that others build on with `extends`. In your pipeline, use the same `id` to add settings to one of its steps, or `after: <id>` to put in a step of your own.
+
+A step with `lock: true` cannot be removed, moved, set to `observe`, given a `when`, or left with fewer reviewers or a weaker `pass`. Trying to is an error when you deploy and again when a run starts.

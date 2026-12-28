@@ -1,0 +1,11 @@
+version: 1
+name: New pipeline
+triggers:
+  - use: core/manual
+notify:
+  - use: core/desktop
+steps:
+  - id: work
+    name: First step
+    use: core/agent
+    agents: [requirements@1]

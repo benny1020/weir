@@ -100,7 +100,14 @@ fn lines(p: &Path, what: &str) -> usize {
 
 #[test]
 fn a_run_survives_being_killed_over_and_over() {
-    let steps: String = (1..=6).map(|i| format!("  - {{ id: s{i}, use: core/command, with: {{ run: \"echo s{i} >> COUNT; sleep 0.25; echo e{i} >> COUNT\" }} }}\n")).collect();
+    let steps: String = (1..=6)
+        .map(|i| {
+            format!(
+                "  - {{ id: s{i}, use: core/command, with: {{ run: \"echo s{i} >> COUNT; sleep 0.25; \
+        echo e{i} >> COUNT\" }} }}\n"
+            )
+        })
+        .collect();
     let (d, count) = lab(&format!("version: 1\nname: P\nsteps:\n{steps}"));
     let mut w = Weir::start(d.path());
     w.call("pipelines.deploy", json!({"id": "p"}));
@@ -127,9 +134,12 @@ fn a_run_survives_being_killed_over_and_over() {
 
 #[test]
 fn what_a_crash_leaves_running_is_ended_and_outside_work_is_not_repeated() {
-    let (d, count) = lab(
-        "version: 1\nname: P\nsteps:\n  - { id: send, use: x/send@1 }\n  - { id: after, use: core/command, with: { run: \"echo after >> COUNT\" } }\n",
-    );
+    let (d, count) = lab(r#"version: 1
+name: P
+steps:
+  - { id: send, use: x/send@1 }
+  - { id: after, use: core/command, with: { run: "echo after >> COUNT" } }
+"#);
     let w = Weir::start(d.path());
     w.call("pipelines.deploy", json!({"id": "p"}));
     let id = w.call("runs.start", json!({"pipeline": "p", "request": "go"}))["run"].clone();

@@ -392,7 +392,7 @@ function Import({ onClose }: { onClose: () => void }) {
       setLook(p);
       if (p.ok) {
         setId(freeId(p.taken, slug(p.name) || "imported"));
-        setRepo(p.repository.state === "here" ? p.repository.name : (p.choices[0] ?? ""));
+        setRepo(p.repository.state === "here" ? p.repository.name : (p.repository.choices[0] ?? ""));
         setSwap({});
       }
     });
@@ -569,7 +569,7 @@ function Import({ onClose }: { onClose: () => void }) {
               <div style={{ width: 220 }}>
                 <Labelled label={t("이 컴퓨터의 레포지토리", "Repository here")}>
                   <select value={repo} onChange={(e) => setRepo(e.target.value)}>
-                    {look.choices.map((c: string) => (
+                    {look.repository.choices.map((c: string) => (
                       <option key={c}>{c}</option>
                     ))}
                   </select>

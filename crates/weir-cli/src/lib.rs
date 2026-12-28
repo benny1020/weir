@@ -152,7 +152,11 @@ async fn go() -> Result<bool> {
             );
         }
         Some("export") => {
-            let r = open(&a)?.call("pipelines.export", json!({"id": a.word(1, "the pipeline")?, "all": a.flags.contains_key("all"), "to": format!("{}.{}", a.word(1, "")?, if a.flags.contains_key("all") { "zip" } else { "yml" })})).await?;
+            let core = open(&a)?;
+            let id = a.word(1, "the pipeline")?;
+            let all = a.flags.contains_key("all");
+            let to = format!("{id}.{}", if all { "zip" } else { "yml" });
+            let r = core.call("pipelines.export", json!({"id": id, "all": all, "to": to})).await?;
             println!("Wrote {}", r["to"].as_str().unwrap_or(""))
         }
         Some("import") => {

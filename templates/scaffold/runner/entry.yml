@@ -1,0 +1,4 @@
+runners:                   # experimental: this part of the contract may still change
+  - id: echo
+    title: Echo
+    description: Runs an agent another way

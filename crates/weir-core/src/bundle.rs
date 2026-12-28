@@ -141,13 +141,54 @@ pub fn preview(ws: &Workspace, body: &[u8]) -> Result<Value> {
         if ext.iter().any(|x: &Value| x["use"] == n.as_str()) {
             continue;
         }
-        ext.push(json!({"use": n, "name": split(n).map(|s| s.0), "state": if have.is_none() { "missing" } else if have == v { "here" } else { "other version" }}));
+        let state = if have.is_none() {
+            "missing"
+        } else if have == v {
+            "here"
+        } else {
+            "other version"
+        };
+        ext.push(json!({"use": n, "name": split(n).map(|s| s.0), "state": state}));
     }
-    let std = own.extends.clone().map(|e| { let (n, v) = at(&e); let v = v.unwrap_or(0); json!({"use": e, "state": if files.contains_key(&format!("standards/{n}/{v}.yml")) { "new" } else if ws.standard_text(n, v).is_ok() { "here" } else { "missing" }}) });
+    let std = own.extends.clone().map(|e| {
+        let (n, v) = at(&e);
+        let v = v.unwrap_or(0);
+        let state = if files.contains_key(&format!("standards/{n}/{v}.yml")) {
+            "new"
+        } else if ws.standard_text(n, v).is_ok() {
+            "here"
+        } else {
+            "missing"
+        };
+        json!({"use": e, "state": state})
+    });
+    let steps: Vec<Value> = full.steps.iter().map(|s| json!({"id": s.id, "name": s.title(), "use": s.uses})).collect();
+    let repository = match &full.repository {
+        None => "none",
+        Some(r) if ws.repository(r).is_ok() => "here",
+        Some(_) => "missing",
+    };
+    let rules: Vec<Value> = files
+        .keys()
+        .filter(|k| k.starts_with("rules/"))
+        .map(|k| {
+            let state = match ws.doc(k) {
+                None => "new",
+                Some(t) if t == files[k] => "same",
+                _ => "differs",
+            };
+            json!({"file": k, "state": state})
+        })
+        .collect();
     Ok(json!({
-        "ok": true, "name": own.name, "steps": full.steps.iter().map(|s| json!({"id": s.id, "name": s.title(), "use": s.uses})).collect::<Vec<_>>(), "agents": agents, "extensions": ext, "standard": std,
-        "repository": {"name": full.repository, "state": match &full.repository { None => "none", Some(r) => if ws.repository(r).is_ok() { "here" } else { "missing" } }, "choices": ws.repositories()},
-        "rules": files.keys().filter(|k| k.starts_with("rules/")).map(|k| json!({"file": k, "state": match ws.doc(k) { None => "new", Some(t) if t == files[k] => "same", _ => "differs" }})).collect::<Vec<_>>(),
+        "ok": true,
+        "name": own.name,
+        "steps": steps,
+        "agents": agents,
+        "extensions": ext,
+        "standard": std,
+        "repository": {"name": full.repository, "state": repository, "choices": ws.repositories()},
+        "rules": rules,
         "taken": ws.pipelines(),
     }))
 }
@@ -197,11 +238,7 @@ pub fn import(
                     crate::ws::write(&ws.home.join("standards").join(s).join(v), t)?
                 }
             }
-            ["rules", _] => {
-                if ws.doc(name).is_none() {
-                    ws.save_doc(name, t)?
-                }
-            }
+            ["rules", _] if ws.doc(name).is_none() => ws.save_doc(name, t)?,
             _ => {}
         }
     }
@@ -256,7 +293,17 @@ mod tests {
         let w = Workspace { home: d.path().into() };
         (d, w)
     }
-    const P: &str = "version: 1\nname: Dev # keep this comment\nextends: base@1\nsteps:\n  - id: extra\n    after: a\n    use: core/agent\n    agents: [dev@1, { use: dev@12 }]\n    run: sequence\n";
+    const P: &str = "\
+version: 1
+name: Dev # keep this comment
+extends: base@1
+steps:
+  - id: extra
+    after: a
+    use: core/agent
+    agents: [dev@1, { use: dev@12 }]
+    run: sequence
+";
 
     #[test]
     fn a_bundle_arrives_the_way_it_left() {

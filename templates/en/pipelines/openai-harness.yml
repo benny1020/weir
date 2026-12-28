@@ -1,0 +1,79 @@
+version: 1
+name: OpenAI harness engineering
+description: The plan stays in the repository and agents fix their work until it passes. People are called only for a judgement.
+limits: { cost_usd: 40 }
+triggers:
+  - use: core/manual
+notify:
+  - use: core/desktop
+steps:
+  - id: plan
+    name: Plan file
+    group: Plan
+    use: core/agent
+    agents: [architect@1]
+    save_as: docs/exec-plans/${{ run.id }}.md
+    instructions: |
+      Write a plan that somebody who knows nothing of this conversation could carry on from.
+      Divide body under these headings: Purpose, State today, Work (in steps that can be checked), Acceptance (as behaviour a person can see), How to undo it, Decisions.
+  - id: reproduce
+    name: Reproduce
+    group: Plan
+    use: core/agent
+    agents:
+      - use: investigator@1
+        add: { tools: ["Bash"] }
+    instructions: |
+      See for yourself how it behaves before the change. For a bug, put the command that shows it and its output into checks. For a feature, show that it does not work yet.
+  - id: build
+    name: Build and verify
+    group: Build
+    use: core/agent
+    writes: code
+    agents:
+      - use: developer@1
+        add:
+          instructions: |
+            Do not finish until you have checked each acceptance point yourself. Put the commands and their output into checks.
+          harness: { require: [checks] }
+    on_fail: { max: 1 }
+  - id: before-after
+    name: Before and after
+    group: Build
+    use: core/agent
+    agents:
+      - use: investigator@1
+        add: { tools: ["Bash"] }
+    instructions: |
+      Repeat the same steps on the changed code and show before and after side by side. If any acceptance point does not hold, the verdict is fail.
+    on_fail: { back_to: build, max: 2 }
+  - id: review
+    name: Agent review
+    group: Build
+    use: core/agent
+    run: parallel
+    agents: [code-reviewer@1, security-reviewer@1]
+    on_fail: { back_to: build, max: 3 }
+  - id: pr
+    name: Open the PR
+    group: Finish
+    use: github/pr@1
+    when: ${{ repository.github }}
+  - id: checks
+    name: PR checks
+    group: Finish
+    use: github/checks@1
+    when: ${{ repository.github }}
+    on_fail: { back_to: build, max: 2 }
+  - id: judgement
+    name: A person, if judgement is needed
+    group: Finish
+    use: core/approval
+    seats: risk
+    show: [build, before-after, review]
+    chat_with: build
+  - id: merge
+    name: Merge
+    group: Finish
+    use: github/merge@1
+    when: ${{ repository.github }}

@@ -70,7 +70,7 @@ export const makeLayout = (steps: Step[], triggers: Trigger[], crew: (use: strin
       back: (s) =>
         t(`실패하면 되돌아감, ${s.on_fail?.max ?? 2}번까지`, `Back on failure, up to ${s.on_fail?.max ?? 2}×`),
       review: () => t("의견을 반영하면 다시 검사", "Checked again after a change"),
-      away: (to) => t(`${to.name || to.id} 스텝으로 되돌아감`, `Goes back to ${to.name || to.id}`),
+      away: (to) => t(`${to.name || to.id}부터 다시`, `Back to ${to.name || to.id}`),
     },
     fold,
   );
@@ -126,7 +126,7 @@ export function PipelineMap({
     const b = box.current;
     if (!b || !b.clientWidth) return;
     const room = b.clientHeight - (still ? 10 : 60),
-      k = Math.min(1, Math.max(still ? 0.25 : 0.6, Math.min((b.clientWidth - 20) / l.width, room / l.height)));
+      k = Math.min(1, Math.max(still ? 0.25 : 0.42, Math.min((b.clientWidth - 20) / l.width, room / l.height)));
     setView({ k, x: Math.max(6, (b.clientWidth - l.width * k) / 2), y: Math.max(5, (room - l.height * k) / 2.4) });
   }, [l.width, l.height, still]);
   useLayoutEffect(() => {
@@ -438,9 +438,9 @@ const NodeBox = memo(function NodeBox({
         </span>
       )}
       {n.away && status !== "skipped" && (
-        <span className="tip away cut" title={n.away}>
+        <span className="tip away" title={n.away}>
           <Icon name="undo" size={12} width={2} />
-          {n.away}
+          <span className="cut">{n.away}</span>
         </span>
       )}
       {status === "skipped" && <span className="tip">{t("건너뜀", "Skipped")}</span>}

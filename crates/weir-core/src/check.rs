@@ -284,16 +284,17 @@ pub fn check(p: &Pipeline, text: &str, known: &Known) -> Vec<Issue> {
                 _ => {}
             }
         }
-        if let Some(d) = &s.due {
-            if duration(d).is_none() {
-                bad("`due` looks like `4h` or `1d`".into())
-            }
+        if let Some(d) = &s.due
+            && duration(d).is_none()
+        {
+            bad("`due` looks like `4h` or `1d`".into())
         }
         if let Some(f) = &s.on_fail {
-            if let Some(b) = &f.back_to {
-                if !before(b) && b != &s.id {
-                    bad(format!("`back_to: {b}` has to be this step or an earlier one"))
-                }
+            if let Some(b) = &f.back_to
+                && !before(b)
+                && b != &s.id
+            {
+                bad(format!("`back_to: {b}` has to be this step or an earlier one"))
             }
             if f.max > 10 {
                 bad("`max` can be 10 at most".into())
@@ -463,10 +464,10 @@ pub fn check_agent(a: &Agent, connections: &[Connection], known: &Known) -> Vec<
         "codex" if m.starts_with("claude") => bad(format!("Codex cannot run `{}`", a.model)),
         _ => {}
     }
-    if let Some(e) = &a.effort {
-        if !EFFORTS.contains(&e.as_str()) {
-            bad(format!("`effort` is one of {}", EFFORTS.join(", ")))
-        }
+    if let Some(e) = &a.effort
+        && !EFFORTS.contains(&e.as_str())
+    {
+        bad(format!("`effort` is one of {}", EFFORTS.join(", ")))
     }
     if let Some(c) = &a.connection {
         match connections.iter().find(|x| &x.id == c) {
@@ -490,7 +491,13 @@ pub fn check_agent(a: &Agent, connections: &[Connection], known: &Known) -> Vec<
     }
     harness(&a.harness, &mut bad);
     if a.harness.network == Some(true) && a.runner == "claude-code" {
-        out.push(Issue::plain("with `network: true` this agent's shell can reach the internet and the sign-ins saved on this computer").warn());
+        out.push(
+            Issue::plain(
+                "with `network: true` this agent's shell can reach the internet and the sign-ins saved on this \
+                 computer",
+            )
+            .warn(),
+        );
     }
     out
 }
@@ -578,7 +585,11 @@ pub fn check_manifest(m: &Manifest) -> Vec<String> {
                 out.push(format!("two entries are called `{}`", e.id))
             }
             if kind == "trigger" && e.mode != "poll" {
-                out.push(format!("trigger `{}` needs `mode: poll`. This version of Weir asks for news and cannot be called from outside", e.id))
+                out.push(format!(
+                    "trigger `{}` needs `mode: poll`. This version of Weir asks for news and cannot be called \
+                     from outside",
+                    e.id
+                ))
             }
             if !e.every.is_empty() && duration(&e.every).is_none() {
                 out.push(format!("`every: {}` looks like `5m`", e.every))
@@ -607,7 +618,29 @@ mod tests {
         }
         k
     }
-    const BASE: &str = "version: 1\nname: base\nsteps:\n  - id: design\n    use: core/agent\n    agents: [architect@2]\n  - id: review\n    use: core/agent\n    agents: [reviewer@1, security@1]\n    pass: all\n    lock: true\n  - id: plan\n    use: core/approval\n    show: [design, review]\n    chat_with: design\n    seats: 1\n    lock: true\n  - id: dev\n    use: core/agent\n    writes: code\n    agents: [developer@1]\n";
+    const BASE: &str = "\
+version: 1
+name: base
+steps:
+  - id: design
+    use: core/agent
+    agents: [architect@2]
+  - id: review
+    use: core/agent
+    agents: [reviewer@1, security@1]
+    pass: all
+    lock: true
+  - id: plan
+    use: core/approval
+    show: [design, review]
+    chat_with: design
+    seats: 1
+    lock: true
+  - id: dev
+    use: core/agent
+    writes: code
+    agents: [developer@1]
+";
 
     #[test]
     fn a_correct_file_has_no_issues() {
@@ -642,7 +675,21 @@ mod tests {
 
     #[test]
     fn a_locked_step_can_be_made_stricter_and_steps_can_be_added() {
-        let text = "version: 1\nname: mine\nextends: base@1\nsteps:\n  - id: review\n    agents: [reviewer@2, security@2, architect@1]\n  - id: lint\n    after: dev\n    use: core/command\n    with: { run: make lint }\n  - id: unit\n    use: core/command\n    with: { run: make test }\n";
+        let text = "\
+version: 1
+name: mine
+extends: base@1
+steps:
+  - id: review
+    agents: [reviewer@2, security@2, architect@1]
+  - id: lint
+    after: dev
+    use: core/command
+    with: { run: make lint }
+  - id: unit
+    use: core/command
+    with: { run: make test }
+";
         let (p, issues) = join(parse(text).unwrap(), parse(BASE).unwrap(), text);
         assert_eq!(issues, vec![]);
         assert_eq!(
@@ -672,7 +719,13 @@ mod tests {
 
     #[test]
     fn outside_text_cannot_reach_a_command_line() {
-        let t = "version: 1\nname: x\nsteps:\n  - id: a\n    use: core/command\n    with: { run: \"echo ${{ event.body }}\" }\n";
+        let t = r#"version: 1
+name: x
+steps:
+  - id: a
+    use: core/command
+    with: { run: "echo ${{ event.body }}" }
+"#;
         let p: Pipeline = parse(t).unwrap();
         assert!(check(&p, t, &known())[0].message.contains("with.env"));
     }

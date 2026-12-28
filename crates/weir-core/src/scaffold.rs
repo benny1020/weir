@@ -23,62 +23,29 @@ pub fn create(dir: &Path, name: &str, kind: &str, lang: &str) -> Result<PathBuf>
         "shell" => "[sh, main.sh]",
         _ => bail!("the language is js, python or shell"),
     };
-    let (entry, method, fixture) = match kind {
-        "trigger" => (
-            "triggers:\n  - id: item\n    title: New item\n    description: When something new appears\n    mode: poll\n    every: 5m\n    config:                # Weir builds the settings form from this\n      list: { type: string, title: Which list, default: inbox }\n    output:\n      title: { type: string }\n      text:  { type: text }\n",
-            "poll:item",
-            r#"{ "params": { "config": { "list": "inbox" } }, "emits": 1 }"#,
-        ),
-        "step" => (
-            "steps:\n  - id: greet\n    title: Say hello\n    description: Takes a name and returns a greeting\n    # changes_outside: true   # add this when the step sends, writes or deletes something elsewhere\n    config:                # Weir builds the settings form from this\n      name: { type: string, title: Name, required: true }\n    output:\n      text: { type: string }\n",
-            "run:greet",
-            r#"{ "params": { "config": { "name": "Weir" } }, "expect": { "output": { "text": "Hello, Weir" } } }"#,
-        ),
-        "notifier" => (
-            "notifiers:\n  - id: send\n    title: Send a message\n    description: Says when someone has to decide, or when a run failed or finished\n    config:\n      to: { type: string, title: To whom, default: team }\n",
-            "notify:send",
-            r#"{ "params": { "event": { "kind": "waiting", "title": "Example" } }, "expect": {} }"#,
-        ),
-        "runner" => (
-            "runners:                   # experimental: this part of the contract may still change\n  - id: echo\n    title: Echo\n    description: Runs an agent another way\n",
-            "agent:echo",
-            r#"{ "params": { "prompt": "Say hi" } }"#,
-        ),
-        _ => bail!("the kind is trigger, step, notifier or runner"),
-    };
-    let id = method.split(':').nth(1).unwrap();
+    let kind = template(kind)?;
+    let (entry, id) = (kind.entry, kind.id);
     let manifest = format!(
-        "api: 1\nname: {name}\nversion: 0.1.0\ntitle: {name}\ndescription: What this extension is for, in one line\nrun: {run}\n\n{entry}\npermissions:\n  network: []              # hosts it talks to, shown to whoever installs it\n  secrets: []              # names of saved secrets it needs, such as API_TOKEN\n"
+        r#"api: 1
+name: {name}
+version: 0.1.0
+title: {name}
+description: What this extension is for, in one line
+run: {run}
+
+{entry}
+permissions:
+  network: []              # hosts it talks to, shown to whoever installs it
+  secrets: []              # names of saved secrets it needs, such as API_TOKEN
+"#
     );
-    let mut files = vec![
-        ("extension.yml".to_string(), manifest),
-        (format!("fixtures/{id}.example.json"), format!("{fixture}\n")),
-        ("README.md".into(), readme(name, id, lang)),
-    ];
+    let example = format!("fixtures/{id}.example.json");
+    let mut files =
+        vec![("extension.yml", manifest), (&example, kind.fixture.into()), ("README.md", readme(name, id, lang))];
     match lang {
-        "js" => {
-            files.push(("weir.mjs".into(), MJS.into()));
-            files.push(("main.mjs".into(), format!("import {{ extension }} from \"./weir.mjs\";\n\nextension({{\n{}}});\n", match kind {
-                "trigger" => "  // Called every few minutes. Emit everything you see: Weir starts one run for each id, once.\n  async \"poll:item\"({ config, secrets, cursor, emit, log }) {\n    log(`Looking at ${config.list}`);\n    emit({ id: \"example-1\", data: { title: \"Example\", text: \"What should be done\" } });\n    return { cursor };   // comes back as `cursor` the next time\n  },\n",
-                "step" => "  // Called when it is this step's turn. `dry_run` is true in a test run: change nothing outside then.\n  async \"run:greet\"({ config, dry_run, context, log }) {\n    log(`Run ${context.run_id}, attempt ${context.attempt}`);\n    return { output: { text: `Hello, ${config.name}` } };\n  },\n",
-                "notifier" => "  // `event.kind` is waiting, failed or done.\n  async \"notify:send\"({ config, event, log }) {\n    log(`${event.kind} for ${config.to}: ${event.title}`);\n    return {};\n  },\n",
-                _ => "  async \"agent:echo\"({ system, prompt, schema, model, dir, write }) {\n    const result = { title: \"Echo\", conclusion: prompt, body: prompt, decisions: [], risks: [], checks: [], files: [], questions: [], findings: [], verdict: \"none\" };\n    return { result, session: null, tokens: 0 };\n  },\n",
-            })));
-        }
-        "python" => {
-            files.push(("weir.py".into(), PY.into()));
-            files.push(("main.py".into(), match kind {
-                "trigger" => "from weir import extension\n\n\ndef poll(config, secrets, cursor, emit, log, **_):\n    \"\"\"Called every few minutes. Emit everything you see: Weir starts one run for each id, once.\"\"\"\n    log(f\"Looking at {config['list']}\")\n    emit(\"example-1\", {\"title\": \"Example\", \"text\": \"What should be done\"})\n    return {\"cursor\": cursor}  # comes back as `cursor` the next time\n\n\nextension({\"poll:item\": poll})\n",
-                "step" => "from weir import extension\n\n\ndef greet(config, dry_run, context, log, **_):\n    \"\"\"Called when it is this step's turn. `dry_run` is true in a test run: change nothing outside then.\"\"\"\n    log(f\"Run {context.get('run_id')}\")\n    return {\"output\": {\"text\": f\"Hello, {config['name']}\"}}\n\n\nextension({\"run:greet\": greet})\n",
-                "notifier" => "from weir import extension\n\n\ndef send(config, event, log, **_):\n    \"\"\"`event[\"kind\"]` is waiting, failed or done.\"\"\"\n    log(f\"{event['kind']} for {config['to']}: {event['title']}\")\n    return {}\n\n\nextension({\"notify:send\": send})\n",
-                _ => "from weir import extension\n\n\ndef echo(prompt, **_):\n    empty = {k: [] for k in (\"decisions\", \"risks\", \"checks\", \"files\", \"questions\", \"findings\")}\n    return {\"result\": {\"title\": \"Echo\", \"conclusion\": prompt, \"body\": prompt, \"verdict\": \"none\", **empty}, \"session\": None, \"tokens\": 0}\n\n\nextension({\"agent:echo\": echo})\n",
-            }.into()));
-        }
-        _ => files.push(("main.sh".into(), format!("#!/bin/sh\n# Weir writes one line of JSON to stdin and reads lines of JSON from stdout.\n# Any language that can do this can be an extension. See docs/extensions.md.\nread -r call\necho '{{\"log\":\"called\"}}'\n{}\n", match kind {
-            "trigger" => "echo '{\"emit\":{\"id\":\"example-1\",\"data\":{\"title\":\"Example\",\"text\":\"What should be done\"}}}'\necho '{\"id\":1,\"result\":{}}'",
-            "step" => "name=$(printf '%s' \"$call\" | sed -n 's/.*\"name\":\"\\([^\"]*\\)\".*/\\1/p')\necho \"{\\\"id\\\":1,\\\"result\\\":{\\\"output\\\":{\\\"text\\\":\\\"Hello, $name\\\"}}}\"",
-            _ => "echo '{\"id\":1,\"result\":{}}'",
-        }))),
+        "js" => files.extend([("weir.mjs", MJS.into()), ("main.mjs", kind.js.into())]),
+        "python" => files.extend([("weir.py", PY.into()), ("main.py", kind.python.into())]),
+        _ => files.push(("main.sh", kind.shell.into())),
     }
     for (n, t) in files {
         let p = to.join(n);
@@ -88,6 +55,64 @@ pub fn create(dir: &Path, name: &str, kind: &str, lang: &str) -> Result<PathBuf>
     Ok(to)
 }
 
+/// What differs from one kind of extension to another.
+struct Template {
+    /// The part of `extension.yml` that declares the entry.
+    entry: &'static str,
+    /// The id of that entry, which also names the example input.
+    id: &'static str,
+    /// The example input that `weir ext check` runs.
+    fixture: &'static str,
+    js: &'static str,
+    python: &'static str,
+    shell: &'static str,
+}
+
+macro_rules! file {
+    ($path:literal) => {
+        include_str!(concat!("../../../templates/scaffold/", $path))
+    };
+}
+
+fn template(kind: &str) -> Result<Template> {
+    Ok(match kind {
+        "trigger" => Template {
+            entry: file!("trigger/entry.yml"),
+            id: "item",
+            fixture: file!("trigger/fixture.json"),
+            js: file!("trigger/main.mjs"),
+            python: file!("trigger/main.py"),
+            shell: file!("trigger/main.sh"),
+        },
+        "step" => Template {
+            entry: file!("step/entry.yml"),
+            id: "greet",
+            fixture: file!("step/fixture.json"),
+            js: file!("step/main.mjs"),
+            python: file!("step/main.py"),
+            shell: file!("step/main.sh"),
+        },
+        "notifier" => Template {
+            entry: file!("notifier/entry.yml"),
+            id: "send",
+            fixture: file!("notifier/fixture.json"),
+            js: file!("notifier/main.mjs"),
+            python: file!("notifier/main.py"),
+            shell: file!("notifier/main.sh"),
+        },
+        "runner" => Template {
+            entry: file!("runner/entry.yml"),
+            id: "echo",
+            fixture: file!("runner/fixture.json"),
+            js: file!("runner/main.mjs"),
+            python: file!("runner/main.py"),
+            // The shell version only has to answer, so it is the same as the notifier.
+            shell: file!("notifier/main.sh"),
+        },
+        _ => bail!("the kind is trigger, step, notifier or runner"),
+    })
+}
+
 fn readme(name: &str, id: &str, lang: &str) -> String {
     let main = match lang {
         "js" => "main.mjs",
@@ -95,7 +120,16 @@ fn readme(name: &str, id: &str, lang: &str) -> String {
         _ => "main.sh",
     };
     format!(
-        "# {name}\n\n1. Change `extension.yml`: what it is called, which settings it needs.\n2. Write what it does in `{main}`.\n3. Put example input in `fixtures/{id}.<name>.json` and what should come out in `expect` (or the number of events in `emits`).\n4. Check it: `weir ext check .`\n5. Use it in a test run while it is still in this folder, then raise `version` and install it: `weir ext install .`\n"
+        "# {name}
+
+1. Change `extension.yml`: what it is called, which settings it needs.
+2. Write what it does in `{main}`.
+3. Put example input in `fixtures/{id}.<name>.json` and what should come out in `expect` \
+(or the number of events in `emits`).
+4. Check it: `weir ext check .`
+5. Use it in a test run while it is still in this folder, then raise `version` and install it: \
+`weir ext install .`
+"
     )
 }
 

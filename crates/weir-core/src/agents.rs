@@ -150,7 +150,12 @@ impl Core {
             let (w, start) = (run["worktree"].as_str().context("a code step needs a repository")?, self.start_sha(sr)?);
             // What really changed, not what the agent says it changed.
             let said = art["files"].as_array().cloned().unwrap_or_default();
-            art["files"] = git::changed(w.as_ref(), &start)?.iter().map(|c| json!({"path": c.path, "change": c.kind, "added": c.added, "removed": c.removed, "why": said.iter().find(|f| f["path"] == c.path.as_str()).map_or(String::new(), |f| text(&f["why"]))})).collect();
+            let changed = git::changed(w.as_ref(), &start)?;
+            let files = changed.iter().map(|c| {
+                let why = said.iter().find(|f| f["path"] == c.path.as_str()).map_or(String::new(), |f| text(&f["why"]));
+                json!({"path": c.path, "change": c.kind, "added": c.added, "removed": c.removed, "why": why})
+            });
+            art["files"] = files.collect();
         }
         let asked: Vec<Value> =
             ok.iter().flat_map(|(_, v)| v["questions"].as_array().cloned().unwrap_or_default()).collect();
@@ -342,7 +347,11 @@ impl Core {
                 );
             }
         }
-        let mine = self.db.row("SELECT a.result FROM agent_runs a JOIN step_runs s ON s.id = a.step_run_id WHERE a.run_id = ?1 AND a.step = ?2 AND a.agent = ?3 AND a.result IS NOT NULL ORDER BY a.id DESC LIMIT 1", params![id, s.step.id, name])?;
+        let mine = self.db.row(
+            "SELECT a.result FROM agent_runs a JOIN step_runs s ON s.id = a.step_run_id WHERE a.run_id = ?1 \
+             AND a.step = ?2 AND a.agent = ?3 AND a.result IS NOT NULL ORDER BY a.id DESC LIMIT 1",
+            params![id, s.step.id, name],
+        )?;
         if let Some(f) = s.st.feedback.get(&s.step.id).filter(|f| !f.is_empty()) {
             if let Some(m) = mine {
                 out += &format!("\n\n# What you handed in before\n\n{}", prompt::artifact("", &m["result"]))
@@ -362,7 +371,10 @@ impl Core {
         prior: &[(String, Value)],
     ) -> Result<Result<Value, Trouble>> {
         let (id, agent) = (s.run["id"].as_i64().unwrap(), self.placed(s.snap, u)?);
-        let _seat = tokio::select! { x = self.agents.acquire() => x?, _ = s.token.cancelled() => return Ok(Err(Trouble::Cancelled)) };
+        let _seat = tokio::select! {
+            x = self.agents.acquire() => x?,
+            _ = s.token.cancelled() => return Ok(Err(Trouble::Cancelled)),
+        };
         let system = prompt::system(&self.layers(s.snap, s.step, u, &agent, s.run["base_sha"].as_str()).await?);
         let mut task = self.task(s, &u.uses, prior)?;
         let source = agent.name.clone();
@@ -380,7 +392,14 @@ impl Core {
                 if end == End::Exit(0) { "worked" } else { "failed" }
             );
         }
-        let ar = self.db.tx(|t| { t.execute("INSERT INTO agent_runs(step_run_id, run_id, step, agent, status, model, prompt, system, started_at) VALUES(?1, ?2, ?3, ?4, 'running', ?5, ?6, ?7, ?8)", params![s.sr, id, s.step.id, u.uses, agent.model, task, system, now()])?; Ok(t.last_insert_rowid()) })?;
+        let ar = self.db.tx(|t| {
+            t.execute(
+                "INSERT INTO agent_runs(step_run_id, run_id, step, agent, status, model, prompt, system, started_at) \
+                 VALUES(?1, ?2, ?3, ?4, 'running', ?5, ?6, ?7, ?8)",
+                params![s.sr, id, s.step.id, u.uses, agent.model, task, system, now()],
+            )?;
+            Ok(t.last_insert_rowid())
+        })?;
         self.say(json!({"type": "run", "run": id}));
         let out = self.rounds(s, u, &agent, ar, system, task).await;
         let (status, err) = match &out {
@@ -463,7 +482,8 @@ impl Core {
             }
             round += 1;
             say = format!(
-                "# Not finished yet\n\nThe platform checked your work and these did not hold:\n\n{list}\n\nFix them, then hand in the full result again."
+                "# Not finished yet\n\nThe platform checked your work and these did not hold:\n\n{list}\n\n\
+                 Fix them, then hand in the full result again."
             );
             resume = d.session;
         }
@@ -521,9 +541,21 @@ impl Core {
             self.note(id, s.sr, &format!("{source}\u{1f}{k}"), hide.text(t))
         };
         let turn = if let Some(step) = key.strip_suffix(":chat") {
-            self.db.row("SELECT count(*) AS n FROM messages WHERE run_id = ?1 AND step = ?2 AND role = 'agent' AND status != 'pending'", params![id, step])?.map_or(0, |r| r["n"].as_i64().unwrap_or(0))
+            self.db
+                .row(
+                    "SELECT count(*) AS n FROM messages WHERE run_id = ?1 AND step = ?2 AND role = 'agent' \
+                     AND status != 'pending'",
+                    params![id, step],
+                )?
+                .map_or(0, |r| r["n"].as_i64().unwrap_or(0))
         } else {
-            self.db.row("SELECT coalesce(sum(coalesce(json_array_length(rounds), 0)), 0) AS n FROM agent_runs WHERE run_id = ?1 AND step = ?2 AND agent = ?3", params![id, key, u.uses])?.map_or(0, |r| r["n"].as_i64().unwrap_or(0))
+            self.db
+                .row(
+                    "SELECT coalesce(sum(coalesce(json_array_length(rounds), 0)), 0) AS n FROM agent_runs \
+                     WHERE run_id = ?1 AND step = ?2 AND agent = ?3",
+                    params![id, key, u.uses],
+                )?
+                .map_or(0, |r| r["n"].as_i64().unwrap_or(0))
         };
         let demo = self.demo.lock().unwrap().clone();
         let who = at(&u.uses).0;
@@ -584,8 +616,17 @@ impl Core {
     fn month_over(&self, c: &Connection) -> Result<Option<String>> {
         let Some(max) = c.monthly_usd else { return Ok(None) };
         let from = chrono::Utc::now().format("%Y-%m-01").to_string();
-        let used = self.db.rows("SELECT a.agent, a.cost_usd, r.snapshot FROM agent_runs a JOIN runs r ON r.id = a.run_id WHERE a.started_at >= ?1 AND a.cost_usd > 0", [from])?.iter()
-            .filter(|r| r["snapshot"]["agents"][r["agent"].as_str().unwrap_or("")]["connection"] == c.id.as_str()).filter_map(|r| r["cost_usd"].as_f64()).sum::<f64>();
+        let used = self
+            .db
+            .rows(
+                "SELECT a.agent, a.cost_usd, r.snapshot FROM agent_runs a JOIN runs r ON r.id = a.run_id \
+                 WHERE a.started_at >= ?1 AND a.cost_usd > 0",
+                [from],
+            )?
+            .iter()
+            .filter(|r| r["snapshot"]["agents"][r["agent"].as_str().unwrap_or("")]["connection"] == c.id.as_str())
+            .filter_map(|r| r["cost_usd"].as_f64())
+            .sum::<f64>();
         Ok((used >= max).then(|| format!("connection {} has used ${used:.2} of its ${max:.2} for this month", c.name)))
     }
 
@@ -785,12 +826,37 @@ fn combine(step: &Step, all: &[(String, Value)]) -> Value {
             })
             .collect()
     };
+    let conclusion: Vec<String> = all.iter().map(|(n, v)| format!("{n}: {}", text(&v["conclusion"]))).collect();
+    let conclusion = conclusion.join(" ");
+    let body: Vec<String> = all.iter().map(|(n, v)| format!("## {n}\n\n{}", text(&v["body"]))).collect();
+    let body = body.join("\n\n");
+    let any = |verdict: &str| all.iter().any(|(_, v)| v["verdict"] == verdict);
+    // One failed review is enough to fail the step.
+    let verdict = if any("fail") {
+        "fail"
+    } else if any("pass") {
+        "pass"
+    } else {
+        "none"
+    };
+    let reviews: Vec<Value> = all
+        .iter()
+        .map(|(n, v)| {
+            json!({"agent": n, "verdict": v["verdict"], "conclusion": v["conclusion"], "findings": v["findings"]})
+        })
+        .collect();
     json!({
-        "title": step.title(), "conclusion": all.iter().map(|(n, v)| format!("{n}: {}", text(&v["conclusion"]))).collect::<Vec<_>>().join(" "),
-        "body": all.iter().map(|(n, v)| format!("## {n}\n\n{}", text(&v["body"]))).collect::<Vec<_>>().join("\n\n"),
-        "decisions": each("decisions"), "risks": each("risks"), "checks": each("checks"), "files": each("files"), "questions": each("questions"), "findings": each("findings"),
-        "verdict": if all.iter().any(|(_, v)| v["verdict"] == "fail") { "fail" } else if all.iter().any(|(_, v)| v["verdict"] == "pass") { "pass" } else { "none" },
-        "reviews": all.iter().map(|(n, v)| json!({"agent": n, "verdict": v["verdict"], "conclusion": v["conclusion"], "findings": v["findings"]})).collect::<Vec<_>>(),
+        "title": step.title(),
+        "conclusion": conclusion,
+        "body": body,
+        "decisions": each("decisions"),
+        "risks": each("risks"),
+        "checks": each("checks"),
+        "files": each("files"),
+        "questions": each("questions"),
+        "findings": each("findings"),
+        "verdict": verdict,
+        "reviews": reviews,
     })
 }
 

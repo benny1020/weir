@@ -83,7 +83,10 @@ impl Walls {
         hide.extend(self.hidden.clone());
         // Later rules win, so the walls come after the openings.
         format!(
-            "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* {})\n(deny file-write* (literal {git}) (subpath {git}))\n(deny file-read* file-write* {})\n(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\") (global-name \"com.apple.secd\"))\n",
+            "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* {})\n\
+             (deny file-write* (literal {git}) (subpath {git}))\n(deny file-read* file-write* {})\n\
+             (deny mach-lookup (global-name \"com.apple.SecurityServer\") \
+             (global-name \"com.apple.securityd.xpc\") (global-name \"com.apple.secd\"))\n",
             sub(write),
             sub(hide),
             git = quoted(&self.tree.join(".git")).unwrap_or_else(|| "\"/dev/null/none\"".into())
@@ -114,7 +117,10 @@ impl Walls {
             CACHES.iter().map(|c| home().join(c)).chain(self.writable.clone()).map(|p| abs(&p)).collect();
         json!({
             "sandbox": {
-                "enabled": true, "failIfUnavailable": true, "autoAllowBashIfSandboxed": write, "allowUnsandboxedCommands": false,
+                "enabled": true,
+                "failIfUnavailable": true,
+                "autoAllowBashIfSandboxed": write,
+                "allowUnsandboxedCommands": false,
                 "filesystem": { "denyRead": hidden, "denyWrite": [format!("{tree}/.git")], "allowWrite": writable },
                 "network": { "allowedDomains": if network { vec!["*"] } else { vec![] } }
             },
@@ -142,10 +148,10 @@ pub fn leaked(line: &str) -> Option<&'static str> {
         ("glpat-", 20, "a GitLab token"),
         ("AIza", 35, "a Google key"),
     ] {
-        if let Some(i) = line.find(mark) {
-            if long(&line[i + mark.len()..], n) {
-                return Some(what);
-            }
+        if let Some(i) = line.find(mark)
+            && long(&line[i + mark.len()..], n)
+        {
+            return Some(what);
         }
     }
     line.contains("-----BEGIN ").then(|| line.contains("PRIVATE KEY-----")).filter(|x| *x).map(|_| "a private key")

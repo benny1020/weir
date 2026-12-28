@@ -1,0 +1,142 @@
+<h1 align="center"><img src="docs/images/icon.svg" alt="" width="72" valign="middle" /> Weir</h1>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/license-Apache--2.0-2E69F5?style=flat" alt="라이선스: Apache 2.0" />
+  <img src="https://img.shields.io/badge/macOS-13%2B-444?style=flat" alt="macOS 13 이상" />
+  <img src="https://img.shields.io/badge/Rust%20%2B%20Tauri%20%2B%20React-107569?style=flat" alt="Rust, Tauri, React로 만듦" />
+</p>
+
+<p align="center"><sub><a href="README.md">English</a> · <b>한국어</b></sub></p>
+
+<h2 align="center">에이전트가 일하고, 중요한 곳에서 사람이 결정합니다</h2>
+
+<p align="center">
+  위어(weir)는 강물의 높이를 고르게 맞추는 낮은 보입니다. 이 앱은 팀의 개발 품질을 고르게 맞춥니다.<br />
+  누가 요청했든 어떤 모델이 썼든, 모든 변경이 같은 단계를 거칩니다.
+</p>
+
+<p align="center">
+  <img src="docs/images/ko/run.gif" alt="파이프라인 지도 위의 실행. 에이전트가 스텝을 따라 일하고 승인에서 멈춥니다." width="960" />
+</p>
+
+누가 분석하고, 누가 설계하고, 누가 검토하고, 무엇을 통과해야 하고, 어디서 사람이 정하는지를 파이프라인으로 만듭니다. Weir는 여러분의 Claude Code나 Codex로 별도 복사본에서 일을 시키고, 여러분이 필요할 때 멈춥니다. 맥 앱입니다. 설정과 기록과 키는 이 컴퓨터에 남고, 에이전트가 읽는 내용은 여러분이 고른 모델에만 갑니다.
+
+## 할 수 있는 일
+
+<table>
+<tr>
+<td width="42%" valign="middle">
+
+### 대화하며 승인하기
+
+계획이 앞에 있고 옆에는 그걸 쓴 에이전트가 있습니다. 정말 사람이 정해야 할 것만 고르면 됩니다. 마음에 안 드는 점을 말하면 무엇이 어떻게 바뀌는지 그대로 보여 주고, 받을지 말지는 여러분이 정합니다. 채팅으로는 승인되지 않습니다. 승인은 버튼으로만, 지금 보고 있는 그 버전과 커밋에 대해서만 됩니다.
+
+</td>
+<td width="58%"><img src="docs/images/ko/approve.gif" alt="선택지를 고르고, 채팅으로 고쳐 달라고 하고, 적용한 뒤 승인하는 모습" width="100%" /></td>
+</tr>
+<tr>
+<td valign="middle">
+
+### 에이전트마다 다른 하네스
+
+에이전트가 잊을 수 있는 부탁이 아니라 Weir가 직접 확인하는 한계입니다. 통과해야 할 명령, 건드려도 되는 경로, 변경의 크기, 꼭 내야 할 내용을 에이전트마다 정합니다. 하나라도 어긋나면 에이전트에게 돌려보내고, 모두 지켜야 다음으로 갑니다.
+
+</td>
+<td><img src="docs/images/ko/harness.gif" alt="에이전트의 하네스를 정하고, 끝난 스텝의 확인 결과를 보는 모습" width="100%" /></td>
+</tr>
+<tr>
+<td valign="middle">
+
+### 지도가 곧 파이프라인
+
+줄마다 누가 움직이는지 보입니다. 사람, 에이전트, 자동입니다. 선 위에서 스텝을 넣고, 돌리기 전에 흐름을 재생해 보고, 도는 동안에도 같은 지도로 봅니다. 그 밑에는 읽기 쉬운 YAML 파일 하나가 있습니다. 어느 쪽을 고쳐도 다른 쪽이 따라오고, 주석도 그대로 남습니다.
+
+</td>
+<td><img src="docs/images/ko/edit.gif" alt="지도에서 스텝을 넣고, 흐름을 재생하고, YAML을 보는 모습" width="100%" /></td>
+</tr>
+<tr>
+<td valign="middle">
+
+### 트리거와 스텝을 직접 만들기
+
+폴더 하나, 짧은 `extension.yml`, 아무 언어로 쓴 프로그램 하나면 됩니다. 설정 화면은 Weir가 그리고, 저장할 때마다 예시로 점검하고, 필요할 때 부릅니다. GitHub, Jira, 메신저 확장이 들어 있고 똑같은 방식으로 만들었습니다.
+
+[5분 만에 만들기 →](docs/extensions.ko.md)
+
+</td>
+<td><img src="docs/images/ko/extend.gif" alt="트리거를 만들고, 점검하고, 시험하는 모습" width="100%" /></td>
+</tr>
+<tr>
+<td valign="middle">
+
+### 잘하는 팀의 방식에서 시작하기
+
+OpenAI와 Anthropic이 자기네 개발 방식에 대해 공개한 내용을 템플릿으로 옮겼고, 저마다 출처를 달았습니다. 하네스 엔지니어링, Symphony, Claude Code 팀, 문서 단계 방식입니다. 팀 표준에서 시작할 수도 있습니다. 표준이 잠근 스텝은 어느 레포지토리에서도 약하게 할 수 없습니다.
+
+</td>
+<td><img src="docs/images/ko/templates.png" alt="템플릿을 고르는 화면. 지도와 쓰임새, 출처가 함께 보입니다" width="100%" /></td>
+</tr>
+</table>
+
+**그 밖에**
+
+- **나만의 에이전트.** 한 번 만들어 두고 스텝에 골라 넣습니다. 여러 명을 동시에 넣어도 됩니다. 모델, 추론 강도, 지침, 컨텍스트, 도구, MCP 서버, 한도, 버전이 에이전트마다 따로입니다. 실제로 무엇이 전달되는지 돌리기 전에 볼 수 있습니다.
+- **Claude와 OpenAI 모델.** 이 컴퓨터에 로그인된 계정이나 사내 엔드포인트와 키로 씁니다. 한 회사 모델이 쓴 것을 다른 회사 모델이 검토하게 할 수 있습니다.
+- **끊겨도 이어지는 실행.** 중간에 앱을 끄거나 전원이 나가도 다음에 켜면 맞는 스텝부터 이어 갑니다. 밖을 바꾸는 일은 묻지 않고 되풀이하지 않습니다.
+- **기록.** 누가 어느 커밋에서 무엇을 결정했는지 남고, 고칠 수 없습니다.
+- **옮길 수 있는 파이프라인.** 에이전트와 규칙까지 파일 하나로 내보냅니다. 키는 키체인을 떠나지 않습니다.
+
+## 시작하기
+
+macOS 13 이상, Git, 그리고 로그인된 [Claude Code](https://code.claude.com/docs)나 [Codex](https://developers.openai.com/codex)가 필요합니다. 함께 들어 있는 확장은 Node 20 이상으로 돌고, PR은 [GitHub CLI](https://cli.github.com)로 만듭니다.
+
+아직 서명된 설치 파일이 없어서 한 번 빌드해야 합니다. [Rust](https://rustup.rs)가 필요하고 2분쯤 걸립니다.
+
+```bash
+git clone https://github.com/benny1020/weir && cd weir/apps/desktop
+npm ci && npm run app
+```
+
+`target/release/bundle/macos/Weir.app`을 엽니다. **시연 먼저 보기**를 누르면 준비된 답으로 전체 흐름을 보여 줍니다. 모델을 부르지 않아 비용이 들지 않습니다.
+
+내 일에 쓰려면 이미 받아 둔 Git 폴더를 레포지토리로 추가하고, Weir가 만들어 준 파이프라인을 살펴본 다음 **배포**를 누르고 **새 업무**를 시작하세요. [첫 변경을 끝까지 해 보기 →](docs/first-change.ko.md)
+
+## 파이프라인은 파일입니다
+
+```yaml
+version: 1
+name: 개발
+repository: order-service
+triggers:
+  - use: core/manual
+  - use: jira-ticket/ticket@1
+    with: { site: https://your-team.atlassian.net, project: ORDER, status: 개발 준비 }
+    inputs: { title: "${{ event.summary }}", request: "${{ event.description }}" }
+steps:
+  - { id: design, name: 설계, use: core/agent, agents: [architect@1] }
+  - id: review
+    name: 설계 리뷰
+    use: core/agent
+    run: parallel
+    agents: [architecture-reviewer@1, security-reviewer@1]
+    on_fail: { back_to: design, max: 2 }
+  - { id: approve, name: 계획 승인, use: core/approval, show: [design, review], chat_with: design }
+  - { id: build, name: 개발, use: core/agent, writes: code, agents: [developer@1] }
+  - { id: pr, name: PR 만들기, use: github/pr@1 }
+```
+
+에이전트, 규칙과 함께 `~/Weir` 폴더에 있습니다. 그 폴더를 Git에 올리면 팀과 나눌 수 있습니다. [모든 항목 →](docs/yaml.ko.md)
+
+## 지킬 수 있는 것과 없는 것
+
+승인은 에이전트와 파이프라인을 멈춥니다. 이 컴퓨터의 다른 프로그램까지 막지는 못합니다. 에이전트는 자기 복사본에만 쓰고 커밋, 푸시, 병합을 직접 하지 않지만, 가상 머신 안에 있는 것은 아닙니다. 병합을 확실히 지키려면 GitHub에서 기준 브랜치를 보호하세요. [무엇을 강제하고 어떻게 시험했나 →](docs/security.ko.md)
+
+혼자 맥 한 대에서 쓰는 첫 버전입니다. 웹훅, 팀 서버, 서명된 설치 파일은 아직 없고, Windows와 Linux는 확인하지 않았습니다.
+
+## 만든 방식
+
+SQLite 위의 작은 자체 엔진을 가진 Rust 코어, Tauri 창, React 화면입니다. `weir serve`로 같은 화면을 브라우저에서도 볼 수 있습니다. [구조 →](docs/architecture.md) · [기여하기 →](CONTRIBUTING.md)
+
+## 라이선스
+
+[Apache 2.0](LICENSE). Weir는 독립 프로젝트이고 Anthropic, OpenAI와 관계가 없습니다. 템플릿은 두 회사가 공개한 내용을 옮긴 것이고 지침은 우리가 썼습니다.

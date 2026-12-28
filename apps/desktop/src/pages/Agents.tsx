@@ -27,7 +27,9 @@ export const MODELS: Record<string, string[]> = {
 
 export function AgentsPage({ id }: { id?: string }) {
   const { data } = useCore<AgentInfo[]>("agents.list"),
-    [making, setMaking] = useState(false);
+    [making, setMaking] = useState(false),
+    // Outlives the editor, which starts over with the new version.
+    [saved, setSaved] = useState<Saved | null>(null);
   // The demo's agents have the same names as the real ones, so they come last and under their own heading.
   const demo = (a: AgentInfo) => a.agent?.runner === "demo",
     list = data && [...data.filter((a) => !demo(a)), ...data.filter(demo)],
@@ -103,20 +105,24 @@ export function AgentsPage({ id }: { id?: string }) {
               </Fragment>
             ))}
           </div>
-          {now && <AgentEditor key={`${now.id}@${now.version}`} info={now} />}
+          {now && <AgentEditor key={`${now.id}@${now.version}`} info={now} onSaved={setSaved} />}
         </div>
       )}
+      {saved && <Move {...saved} onClose={() => setSaved(null)} />}
       {making && <NewAgent taken={data?.map((a) => a.id) ?? []} onClose={() => setMaking(false)} />}
     </div>
   );
 }
 const Mark = ({ a }: { a: Agent }) => <ProviderMark provider={providerOf(a.runner, a.model)} />;
 
-function AgentEditor({ info }: { info: AgentInfo }) {
+type Saved = { info: AgentInfo; version: number };
+function AgentEditor({ info, onSaved }: { info: AgentInfo; onSaved: (s: Saved) => void }) {
   const [version, setVersion] = useState(info.version),
     { data } = useCore<Json>("agents.get", { id: info.id, version });
   if (!data) return <Loading />;
-  return <Form key={version} info={info} version={version} text0={data.text} onVersion={setVersion} />;
+  return (
+    <Form key={version} info={info} version={version} text0={data.text} onVersion={setVersion} onSaved={onSaved} />
+  );
 }
 
 function Form({
@@ -124,11 +130,13 @@ function Form({
   version,
   text0,
   onVersion,
+  onSaved,
 }: {
   info: AgentInfo;
   version: number;
   text0: string;
   onVersion: (v: number) => void;
+  onSaved: (s: Saved) => void;
 }) {
   const [text, setText] = useState(text0),
     [look, setLook] = useState<{ agent: Agent | null; issues: Issue[] }>({
@@ -136,7 +144,6 @@ function Form({
       issues: [],
     }),
     [tab, setTab] = useState<"form" | "yaml">("form"),
-    [after, setAfter] = useState<number | null>(null),
     [typing, setTyping] = useState(false),
     [busy, run] = useAction();
   const { data: conns } = useCore<Json[]>("connections.list"),
@@ -164,7 +171,7 @@ function Form({
     run(async () => {
       const r = await call("agents.save", { id: info.id, text });
       refresh("agents.", "pipelines.");
-      if (info.used.length && r.version !== version) setAfter(r.version);
+      if (info.used.length && r.version !== version) onSaved({ info, version: r.version });
       else toast(t(`v${r.version}으로 저장했습니다`, `Saved as v${r.version}`));
     });
   if (!a)
@@ -540,7 +547,6 @@ function Form({
         </div>
       </div>
       <Preview text={text} info={info} />
-      {after !== null && <Move info={info} version={after} onClose={() => setAfter(null)} />}
     </>
   );
 }

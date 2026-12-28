@@ -18,13 +18,23 @@ fn runs(l: &Lab) -> Vec<Value> {
     l.core.db.rows("SELECT * FROM runs ORDER BY id", []).unwrap()
 }
 
-const POLL: &str = "version: 1\nname: Tickets\ntriggers:\n  - use: x/ticket@1\n    inputs: { request: \"${{ event.text }}\", title: \"${{ event.key }}\" }\nsteps:\n  - { id: look, use: core/agent, agents: [helper@1] }\n";
+const POLL: &str = r#"version: 1
+name: Tickets
+triggers:
+  - use: x/ticket@1
+    inputs: { request: "${{ event.text }}", title: "${{ event.key }}" }
+steps:
+  - { id: look, use: core/agent, agents: [helper@1] }
+"#;
 
 #[tokio::test]
 async fn switching_a_trigger_on_does_not_start_everything_that_exists() {
     let list = tempfile::NamedTempFile::new().unwrap();
     let body = format!(
-        "read l; while read k; do echo \"{{\\\"emit\\\":{{\\\"id\\\":\\\"$k\\\",\\\"data\\\":{{\\\"key\\\":\\\"$k\\\",\\\"text\\\":\\\"do $k\\\"}}}}}}\"; done < {}; echo '{{\"id\":1,\"result\":{{\"cursor\":\"c\"}}}}'",
+        "read l; while read k; do \
+         echo \"{{\\\"emit\\\":{{\\\"id\\\":\\\"$k\\\",\
+         \\\"data\\\":{{\\\"key\\\":\\\"$k\\\",\\\"text\\\":\\\"do $k\\\"}}}}}}\"; \
+         done < {}; echo '{{\"id\":1,\"result\":{{\"cursor\":\"c\"}}}}'",
         list.path().display()
     );
     std::fs::write(list.path(), "OLD-1\nOLD-2\n").unwrap();
@@ -56,7 +66,16 @@ async fn switching_a_trigger_on_does_not_start_everything_that_exists() {
 
 #[tokio::test]
 async fn a_schedule_that_was_missed_runs_once() {
-    let l = Lab::new("version: 1\nname: Daily\ntriggers: [{ use: core/schedule, with: { cron: \"0 9 * * *\" } }]\nsteps:\n  - { id: look, use: core/agent, agents: [helper@1] }\n", json!({"look": [says("Seen", "")]})).await;
+    let l = Lab::new(
+        r#"version: 1
+name: Daily
+triggers: [{ use: core/schedule, with: { cron: "0 9 * * *" } }]
+steps:
+  - { id: look, use: core/agent, agents: [helper@1] }
+"#,
+        json!({"look": [says("Seen", "")]}),
+    )
+    .await;
     l.deploy();
     settle().await;
     assert_eq!(runs(&l).len(), 0);
@@ -66,7 +85,13 @@ async fn a_schedule_that_was_missed_runs_once() {
     assert_eq!(runs(&l).len(), 1);
 }
 
-const SEND: &str = "version: 1\nname: Send\nsteps:\n  - { id: ok, use: core/approval }\n  - { id: send, use: x/send@1, with: { to: team } }\n";
+const SEND: &str = "\
+version: 1
+name: Send
+steps:
+  - { id: ok, use: core/approval }
+  - { id: send, use: x/send@1, with: { to: team } }
+";
 
 #[tokio::test]
 async fn a_step_that_changes_something_outside_is_never_repeated_on_its_own() {
@@ -100,8 +125,19 @@ async fn a_step_that_changes_something_outside_is_never_repeated_on_its_own() {
 
 #[tokio::test]
 async fn a_test_run_sends_nothing() {
-    let body = "read l; case \"$l\" in *'\"dry_run\":true'*) echo '{\"id\":1,\"result\":{\"output\":{\"would\":\"send\"}}}';; *) exit 1;; esac";
-    let l = Lab::with("version: 1\nname: Send\nsteps:\n  - { id: send, use: x/send@1 }\n  - { id: post, use: core/http, with: { url: \"http://127.0.0.1:9/x\", method: POST } }\n", json!({}), |h| ext(h, "steps:\n  - { id: send, changes_outside: true }\n", body)).await;
+    let body = "read l; case \"$l\" in *'\"dry_run\":true'*) echo \
+        '{\"id\":1,\"result\":{\"output\":{\"would\":\"send\"}}}';; *) exit 1;; esac";
+    let l = Lab::with(
+        r#"version: 1
+name: Send
+steps:
+  - { id: send, use: x/send@1 }
+  - { id: post, use: core/http, with: { url: "http://127.0.0.1:9/x", method: POST } }
+"#,
+        json!({}),
+        |h| ext(h, "steps:\n  - { id: send, changes_outside: true }\n", body),
+    )
+    .await;
     let id = l.start("go");
     l.core.db.exec("UPDATE runs SET test = 1", []).unwrap();
     l.until(id, "done").await;
@@ -111,7 +147,10 @@ async fn a_test_run_sends_nothing() {
 async fn an_extension_can_wait_for_the_outside() {
     let n = tempfile::NamedTempFile::new().unwrap();
     let body = format!(
-        "read l; echo x >> {0}; if [ $(wc -l < {0}) -lt 3 ]; then echo '{{\"id\":1,\"wait\":{{\"seconds\":5,\"reason\":\"checks are running\"}}}}'; else echo \"{{\\\"id\\\":1,\\\"result\\\":{{\\\"output\\\":{{\\\"key\\\":\\\"$(echo \"$l\" | grep -o 'weir-[^\\\"]*')\\\"}}}}}}\"; fi",
+        "read l; echo x >> {0}; if [ $(wc -l < {0}) -lt 3 ]; then echo \
+            '{{\"id\":1,\"wait\":{{\"seconds\":5,\"reason\":\"checks are running\"}}}}'; \
+            else echo \"{{\\\"id\\\":1,\\\"result\\\":{{\\\"output\\\":{{\\\"key\\\":\\\"$(echo \"$l\" | grep \
+            -o 'weir-[^\\\"]*')\\\"}}}}}}\"; fi",
         n.path().display()
     );
     let l = Lab::with("version: 1\nname: Wait\nsteps:\n  - { id: send, use: x/send@1 }\n", json!({}), |h| {
@@ -136,7 +175,18 @@ async fn an_extension_can_wait_for_the_outside() {
 async fn a_run_stops_at_its_cost_limit() {
     let mut a = says("One", "");
     a["cost_usd"] = json!(3.0);
-    let l = Lab::new("version: 1\nname: Cost\nlimits: { cost_usd: 2 }\nsteps:\n  - { id: one, use: core/agent, agents: [helper@1] }\n  - { id: two, use: core/agent, agents: [helper@1] }\n", json!({"one": [a.clone()], "two": [a]})).await;
+    let l = Lab::new(
+        "\
+version: 1
+name: Cost
+limits: { cost_usd: 2 }
+steps:
+  - { id: one, use: core/agent, agents: [helper@1] }
+  - { id: two, use: core/agent, agents: [helper@1] }
+",
+        json!({"one": [a.clone()], "two": [a]}),
+    )
+    .await;
     let id = l.start("go");
     let w = l.asked(id, "limit").await;
     let wid = w["id"].as_i64().unwrap();
@@ -172,10 +222,25 @@ async fn stop_and_pause_end_the_agent_that_is_working() {
 async fn people_are_told_once_and_only_what_they_asked_for() {
     let out = tempfile::NamedTempFile::new().unwrap();
     let body = format!(
-        "read l; for k in waiting done failed; do case \"$l\" in *'\"kind\":\"'$k'\"'*'\"to\":\"all\"'*|*'\"to\":\"all\"'*'\"kind\":\"'$k'\"'*) echo all $k >> {0};; *'\"kind\":\"'$k'\"'*) echo end $k >> {0};; esac; done; echo '{{\"id\":1,\"result\":{{}}}}'",
+        "read l; for k in waiting done failed; do case \"$l\" in \
+            *'\"kind\":\"'$k'\"'*'\"to\":\"all\"'*|*'\"to\":\"all\"'*'\"kind\":\"'$k'\"'*) echo all $k >> {0};; \
+            *'\"kind\":\"'$k'\"'*) echo end $k >> {0};; esac; done; echo '{{\"id\":1,\"result\":{{}}}}'",
         out.path().display()
     );
-    let l = Lab::with("version: 1\nname: Tell\nnotify:\n  - { use: x/tell@1, with: { to: all } }\n  - { use: x/tell@1, on: [done], with: { to: end } }\nsteps:\n  - { id: ok, use: core/approval }\n", json!({}), |h| ext(h, "notifiers:\n  - { id: tell, config: { to: { type: string } } }\n", &body)).await;
+    let l = Lab::with(
+        "\
+version: 1
+name: Tell
+notify:
+  - { use: x/tell@1, with: { to: all } }
+  - { use: x/tell@1, on: [done], with: { to: end } }
+steps:
+  - { id: ok, use: core/approval }
+",
+        json!({}),
+        |h| ext(h, "notifiers:\n  - { id: tell, config: { to: { type: string } } }\n", &body),
+    )
+    .await;
     let mut bus = l.core.bus.subscribe();
     let id = l.start("go");
     let w = l.asked(id, "approval").await;
@@ -197,7 +262,15 @@ async fn people_are_told_once_and_only_what_they_asked_for() {
 
 #[tokio::test]
 async fn an_extension_can_speak_several_languages() {
-    let l = Lab::with(SEND, json!({}), |h| ext(h, "steps:\n  - { id: send, title: { en: Send, ko: 보내기 }, config: { title: { type: string, title: { en: Subject, ko: 제목 } }, to: { type: string, title: Who } } }\n", "")).await;
+    let l = Lab::with(SEND, json!({}), |h| {
+        ext(
+            h,
+            "steps:\n  - { id: send, title: { en: Send, ko: 보내기 }, config: { title: { type: string, title: { en: \
+        Subject, ko: 제목 } }, to: { type: string, title: Who } } }\n",
+            "",
+        )
+    })
+    .await;
     let see = async |lang: &str| {
         let mut s = l.core.ws.settings().unwrap();
         s.language = lang.into();
@@ -233,7 +306,10 @@ async fn nobody_waits_for_a_step_that_will_be_left_out() {
 async fn a_repeated_call_carries_the_same_key() {
     let keys = tempfile::NamedTempFile::new().unwrap();
     let body = format!(
-        "read l; echo \"$l\" | sed 's/.*\"idempotency_key\":\"\\([^\"]*\\)\".*/\\1/' >> {0}; if [ $(wc -l < {0}) -lt 3 ]; then echo '{{\"id\":1,\"error\":{{\"message\":\"no\",\"retry\":false}}}}'; else echo '{{\"id\":1,\"result\":{{}}}}'; fi",
+        "read l; echo \"$l\" | sed 's/.*\"idempotency_key\":\"\\([^\"]*\\)\".*/\\1/' >> {0}; \
+            if [ $(wc -l < {0}) -lt 3 ]; then echo \
+            '{{\"id\":1,\"error\":{{\"message\":\"no\",\"retry\":false}}}}'; \
+            else echo '{{\"id\":1,\"result\":{{}}}}'; fi",
         keys.path().display()
     );
     let l = Lab::with("version: 1\nname: Send\nsteps:\n  - { id: send, use: x/send@1 }\n", json!({}), |h| {

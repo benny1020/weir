@@ -1,89 +1,96 @@
 // Starts Weir on a throwaway folder and opens it in a headless browser.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 
 const root = new URL("../../..", import.meta.url).pathname;
+
 function browserPath() {
   if (process.env.CHROME) return process.env.CHROME;
   const cache = join(homedir(), "Library/Caches/ms-playwright");
-  const dir =
-    existsSync(cache) &&
-    readdirSync(cache)
-      .filter((d) => d.startsWith("chromium_headless_shell-"))
-      .sort()
-      .pop();
-  return dir
-    ? join(cache, dir, "chrome-headless-shell-mac-arm64/chrome-headless-shell")
+  const shells = existsSync(cache) ? readdirSync(cache).filter((d) => d.startsWith("chromium_headless_shell-")) : [];
+  const newest = shells.sort().pop();
+  return newest
+    ? join(cache, newest, "chrome-headless-shell-mac-arm64/chrome-headless-shell")
     : "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 }
-export async function open({ width = 1440, height = 900, scale = 1, fast = false, video } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "weir-e2e-"));
-  const bin = process.env.WEIR_BIN ?? join(root, "target/debug/weir");
+
+/** `fast` plays the demo's answers without the pauses that make it look alive. */
+export async function open({
+  width = 1440,
+  height = 900,
+  fast = true,
+  setup = true,
+  language = "ko",
+  env = () => ({}),
+} = {}) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "weir-e2e-")));
+  const args = ["serve", "--port", "0", "--home", join(dir, "home"), "--data", join(dir, "data")];
   const core = spawn(
-    bin,
-    [
-      "serve",
-      "--port",
-      "0",
-      "--home",
-      join(dir, "home"),
-      "--data",
-      join(dir, "data"),
-      "--ui",
-      join(root, "apps/desktop/dist"),
-    ],
-    { env: { ...process.env, ...(fast ? { WEIR_DEMO_FAST: "1" } : {}) } },
+    process.env.WEIR_BIN ?? join(root, "target/debug/weir"),
+    [...args, "--ui", join(root, "apps/desktop/dist")],
+    { env: { ...process.env, WEIR_NO_LOGIN_PATH: "1", ...(fast ? { WEIR_DEMO_FAST: "1" } : {}), ...env(dir) } },
   );
   const url = await new Promise((resolve, reject) => {
     let out = "";
     core.stdout.on("data", (d) => {
-      out += d;
-      const m = /http:\S+/.exec(out);
-      if (m) resolve(m[0]);
+      const found = /http:\S+/.exec((out += d));
+      if (found) resolve(found[0]);
     });
     core.stderr.on("data", (d) => process.stderr.write(d));
     core.on("exit", () => reject(new Error("weir stopped")));
   });
+  const [address, token] = url.split("/#");
+  const call = async (method, params = {}) => {
+    const answer = await fetch(`${address}/api/call`, {
+      method: "POST",
+      headers: { "x-weir-token": token },
+      body: JSON.stringify({ method, params }),
+    });
+    const body = await answer.json();
+    if (body.error) throw new Error(`${method}: ${body.error}`);
+    return body.ok;
+  };
+  if (setup) await call("setup", { name: "Weir", language, provider: "both" });
+
   const browser = await chromium.launch({ executablePath: browserPath() });
-  const context = await browser.newContext({
-    viewport: { width, height },
-    deviceScaleFactor: scale,
-    ...(video ? { recordVideo: { dir: video, size: { width, height } } } : {}),
-  });
-  const page = await context.newPage(),
-    problems = [];
+  const context = await browser.newContext({ viewport: { width, height } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(12_000);
+  const problems = [];
   page.on("pageerror", (e) => problems.push(`page: ${e.message}`));
-  page.on("console", (m) => {
-    if (m.type() === "error") problems.push(`console: ${m.text()}`);
-  });
+  page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
   await page.goto(url);
-  const call = (method, params = {}) =>
-    page.evaluate(
-      async ([m, p]) => {
-        const r = await fetch("/api/call", {
-          method: "POST",
-          headers: { "x-weir-token": sessionStorage.getItem("weir-token") },
-          body: JSON.stringify({ method: m, params: p }),
-        });
-        const b = await r.json();
-        if (b.error) throw new Error(b.error);
-        return b.ok;
-      },
-      [method, params],
-    );
   return {
     page,
     call,
     problems,
     dir,
+    button: (name, more = {}) => page.getByRole("button", { name, ...more }).first(),
+    go: async (hash) => {
+      await page.evaluate((h) => (location.hash = h), hash);
+      await page.waitForTimeout(150);
+    },
     close: async () => {
-      await context.close();
       await browser.close();
       core.kill();
+      await new Promise((r) => core.on("exit", r));
       rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+/** Asks until the answer is good, or fails with what it last saw. */
+export async function until(what, look, seconds = 15) {
+  let last;
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) {
+    try {
+      if ((last = await look())) return last;
+    } catch (e) {
+      last = e.message;
+    }
+  }
+  throw new Error(`${what}: still ${JSON.stringify(last)}`);
 }

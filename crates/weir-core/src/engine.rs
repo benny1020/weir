@@ -191,24 +191,46 @@ impl Core {
         for c in self.db.rows("SELECT * FROM children", [])? {
             let pgid = c["pgid"].as_i64().unwrap_or(0) as i32;
             // The same number can belong to a new, unrelated program by now.
-            if let (Some(was), Some(is)) = (c["started"].as_str(), proc::started(pgid)) {
-                if was == is {
-                    proc::end_group(pgid)
-                }
+            if let (Some(was), Some(is)) = (c["started"].as_str(), proc::started(pgid))
+                && was == is
+            {
+                proc::end_group(pgid)
             }
         }
         self.db.exec("DELETE FROM children", [])?;
-        for s in self.db.rows("SELECT s.*, r.snapshot, r.worktree, r.status AS run_status FROM step_runs s JOIN runs r ON r.id = s.run_id WHERE s.status = 'running'", [])? {
+        for s in self.db.rows(
+            "SELECT s.*, r.snapshot, r.worktree, r.status AS run_status FROM step_runs s \
+             JOIN runs r ON r.id = s.run_id WHERE s.status = 'running'",
+            [],
+        )? {
             let (run, sr) = (s["run_id"].as_i64().unwrap(), s["id"].as_i64().unwrap());
             let snap: Snapshot = serde_json::from_value(s["snapshot"].clone())?;
             let step = snap.pipeline.steps.iter().find(|x| x.id == s["step"].as_str().unwrap_or(""));
             let effect = step.is_some_and(|x| self.changes_outside(&snap, x));
-            if let (Some(w), Some(sha), false) = (s["worktree"].as_str(), s["start_sha"].as_str(), effect) { let _ = git::reset(w.as_ref(), sha); }
+            if let (Some(w), Some(sha), false) = (s["worktree"].as_str(), s["start_sha"].as_str(), effect) {
+                let _ = git::reset(w.as_ref(), sha);
+            }
             self.db.tx(|t| {
-                t.execute("UPDATE step_runs SET status = ?2, error = 'the app closed while this step was running', ended_at = ?3 WHERE id = ?1", params![sr, if effect { "unclear" } else { "interrupted" }, now()])?;
-                t.execute("UPDATE agent_runs SET status = 'interrupted', ended_at = ?2 WHERE step_run_id = ?1 AND status = 'running'", params![sr, now()])?;
+                t.execute(
+                    "UPDATE step_runs SET status = ?2, error = 'the app closed while this step was running', \
+                     ended_at = ?3 WHERE id = ?1",
+                    params![sr, if effect { "unclear" } else { "interrupted" }, now()],
+                )?;
+                t.execute(
+                    "UPDATE agent_runs SET status = 'interrupted', ended_at = ?2 WHERE step_run_id = ?1 \
+                     AND status = 'running'",
+                    params![sr, now()],
+                )?;
                 if effect && s["run_status"] == "running" {
-                    open_wait(t, run, step.unwrap(), "unclear", json!({"message": "The app closed while this step was changing something outside. Check whether it went through."}), None)?;
+                    open_wait(
+                        t,
+                        run,
+                        step.unwrap(),
+                        "unclear",
+                        json!({"message": "The app closed while this step was changing something outside. \
+                            Check whether it went through."}),
+                        None,
+                    )?;
                 }
                 Ok(())
             })?;
@@ -236,12 +258,20 @@ impl Core {
         for w in self.db.rows("SELECT id FROM waits WHERE status = 'approved' AND effective_at <= ?1", [now()])? {
             self.proceed(w["id"].as_i64().unwrap())?;
         }
-        for s in self.db.rows("SELECT s.id, s.run_id FROM step_runs s JOIN runs r ON r.id = s.run_id WHERE s.status = 'sleeping' AND s.wake_at <= ?1 AND r.status = 'sleeping'", [now()])? {
+        for s in self.db.rows(
+            "SELECT s.id, s.run_id FROM step_runs s JOIN runs r ON r.id = s.run_id WHERE s.status = 'sleeping' \
+             AND s.wake_at <= ?1 AND r.status = 'sleeping'",
+            [now()],
+        )? {
             let run = s["run_id"].as_i64().unwrap();
             self.db.exec("UPDATE runs SET status = 'running' WHERE id = ?1 AND status = 'sleeping'", [run])?;
             self.drive(run);
         }
-        for w in self.db.rows("SELECT w.id, w.run_id, w.kind, r.title FROM waits w JOIN runs r ON r.id = w.run_id WHERE w.status = 'open' AND w.reminded = 0 AND w.due_at <= ?1", [after(chrono::Duration::hours(1))])? {
+        for w in self.db.rows(
+            "SELECT w.id, w.run_id, w.kind, r.title FROM waits w JOIN runs r ON r.id = w.run_id \
+             WHERE w.status = 'open' AND w.reminded = 0 AND w.due_at <= ?1",
+            [after(chrono::Duration::hours(1))],
+        )? {
             self.db.exec("UPDATE waits SET reminded = 1 WHERE id = ?1", [w["id"].as_i64()])?;
             self.notify("waiting", &w["title"], w["run_id"].as_i64().unwrap(), w["id"].as_i64(), "due");
         }
@@ -267,8 +297,17 @@ impl Core {
             let out = futures_catch(out).await;
             if let Err(e) = out {
                 let _ = core.db.tx(|t| {
-                    t.execute("UPDATE step_runs SET status = 'failed', error = ?2, ended_at = ?3 WHERE run_id = ?1 AND status = 'running'", params![run, format!("{e:#}"), now()])?;
-                    t.execute("UPDATE runs SET status = 'failed', error = ?2, ended_at = ?3 WHERE id = ?1 AND status = 'running'", params![run, format!("{e:#}"), now()]).map_err(Into::into)
+                    t.execute(
+                        "UPDATE step_runs SET status = 'failed', error = ?2, ended_at = ?3 WHERE run_id = ?1 \
+                         AND status = 'running'",
+                        params![run, format!("{e:#}"), now()],
+                    )?;
+                    t.execute(
+                        "UPDATE runs SET status = 'failed', error = ?2, ended_at = ?3 WHERE id = ?1 \
+                         AND status = 'running'",
+                        params![run, format!("{e:#}"), now()],
+                    )
+                    .map_err(Into::into)
                 });
             }
             core.live().remove(&run);
@@ -334,19 +373,23 @@ impl Core {
             };
             let Some(step) = steps.get(idx) else { return self.finish(&run, &snap) };
             let ctx = self.values(&run, &snap, &st)?;
-            if let (Some(w), true) = (&step.when, st.late.is_empty()) {
-                if !expr::is_true(w, &ctx)? {
-                    if w.contains("change.small") {
-                        st.skipped.push(step.id.clone())
-                    }
-                    st.at += 1;
-                    self.db.tx(|t| {
-                        t.execute("INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) VALUES(?1, ?2, 1, 'skipped', ?3, ?4, ?4)", params![id, step.id, json!({"when": w}).to_string(), now()])?;
-                        save_state(t, id, &st)
-                    })?;
-                    self.say(json!({"type": "run", "run": id}));
-                    continue;
+            if let (Some(w), true) = (&step.when, st.late.is_empty())
+                && !expr::is_true(w, &ctx)?
+            {
+                if w.contains("change.small") {
+                    st.skipped.push(step.id.clone())
                 }
+                st.at += 1;
+                self.db.tx(|t| {
+                    t.execute(
+                        "INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) \
+                         VALUES(?1, ?2, 1, 'skipped', ?3, ?4, ?4)",
+                        params![id, step.id, json!({"when": w}).to_string(), now()],
+                    )?;
+                    save_state(t, id, &st)
+                })?;
+                self.say(json!({"type": "run", "run": id}));
+                continue;
             }
             match step.uses.as_str() {
                 "core/approval" => {
@@ -355,7 +398,9 @@ impl Core {
                     }
                 }
                 "core/ask" => {
-                    let q = json!([{"question": text(&expr::fill_all(&step.with["question"], &ctx)?), "options": step.with.get("options").cloned().unwrap_or(json!([]))}]);
+                    let question = text(&expr::fill_all(&step.with["question"], &ctx)?);
+                    let options = step.with.get("options").cloned().unwrap_or(json!([]));
+                    let q = json!([{"question": question, "options": options}]);
                     let w = self.db.tx(|t| open_wait(t, id, step, "question", json!({"questions": q}), None))?;
                     self.notify("waiting", &run["title"], id, Some(w), "question");
                     return Ok(());
@@ -427,12 +472,24 @@ impl Core {
         let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
         self.db.tx(|t| {
             // A sleeping step wakes up as the same attempt, so its idempotency key stays the same.
-            if let Some(s) = row(t, "SELECT id FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status = 'sleeping' AND stale = 0", params![id, step.id])? {
+            if let Some(s) = row(
+                t,
+                "SELECT id FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status = 'sleeping' AND stale = 0",
+                params![id, step.id],
+            )? {
                 t.execute("UPDATE step_runs SET status = 'running', wake_at = NULL WHERE id = ?1", [s["id"].as_i64()])?;
                 return Ok(s["id"].as_i64().unwrap());
             }
-            let n: i64 = t.query_row("SELECT count(*) FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status != 'skipped'", params![id, step.id], |r| r.get(0))?;
-            t.execute("INSERT INTO step_runs(run_id, step, attempt, status, start_sha, started_at) VALUES(?1, ?2, ?3, 'running', ?4, ?5)", params![id, step.id, n + 1, sha, now()])?;
+            let n: i64 = t.query_row(
+                "SELECT count(*) FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status != 'skipped'",
+                params![id, step.id],
+                |r| r.get(0),
+            )?;
+            t.execute(
+                "INSERT INTO step_runs(run_id, step, attempt, status, start_sha, started_at) VALUES(?1, ?2, ?3, \
+                 'running', ?4, ?5)",
+                params![id, step.id, n + 1, sha, now()],
+            )?;
             Ok(t.last_insert_rowid())
         })
     }
@@ -462,16 +519,38 @@ impl Core {
             }
         }
         let repo = snap.repository.as_ref();
+        let change = self.change(run, snap)?;
+        let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
+        let repository = repo.map(|r| {
+            let github = git::github(&crate::sandbox::expand(&r.path)).is_some();
+            json!({"name": r.name, "base": r.base, "commands": r.commands, "github": github})
+        });
         Ok(json!({
-            "steps": steps, "inputs": run["inputs"], "event": st.event, "change": self.change(run, snap)?,
-            "run": {"id": id, "title": run["title"], "branch": run["branch"], "base": repo.map(|r| r.base.clone()), "sha": run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok()), "test": run["test"] == 1, "source": run["source"], "triggered": run["source"] != "manual"},
-            "repository": repo.map(|r| json!({"name": r.name, "base": r.base, "commands": r.commands, "github": git::github(&crate::sandbox::expand(&r.path)).is_some()})),
+            "steps": steps,
+            "inputs": run["inputs"],
+            "event": st.event,
+            "change": change,
+            "run": {
+                "id": id,
+                "title": run["title"],
+                "branch": run["branch"],
+                "base": repo.map(|r| r.base.clone()),
+                "sha": sha,
+                "test": run["test"] == 1,
+                "source": run["source"],
+                "triggered": run["source"] != "manual",
+            },
+            "repository": repository,
         }))
     }
 
     /// The newest valid version of each step's artifact.
     pub fn artifacts(&self, run: i64) -> Result<Vec<Value>> {
-        self.db.rows("SELECT * FROM artifacts a WHERE run_id = ?1 AND stale = 0 AND version = (SELECT max(version) FROM artifacts b WHERE b.run_id = a.run_id AND b.step = a.step AND b.stale = 0) ORDER BY id", [run])
+        self.db.rows(
+            "SELECT * FROM artifacts a WHERE run_id = ?1 AND stale = 0 AND version = (SELECT max(version) \
+             FROM artifacts b WHERE b.run_id = a.run_id AND b.step = a.step AND b.stale = 0) ORDER BY id",
+            [run],
+        )
     }
 
     /// How big the change is. The core works this out from the files, never an agent's word on it.
@@ -486,10 +565,10 @@ impl Core {
                 && r["status"] == "done"
                 && snap.pipeline.steps.iter().any(|s| r["step"] == s.id.as_str() && s.writes_code())
         });
-        if let (Some(w), Some(b), true) = (run["worktree"].as_str(), run["base_sha"].as_str(), coded) {
-            if std::path::Path::new(w).exists() {
-                real = git::changed(w.as_ref(), b)?;
-            }
+        if let (Some(w), Some(b), true) = (run["worktree"].as_str(), run["base_sha"].as_str(), coded)
+            && std::path::Path::new(w).exists()
+        {
+            real = git::changed(w.as_ref(), b)?;
         }
         // Documents a step saved are records of the work, not the work.
         let saved: Vec<&str> = rows.iter().filter_map(|r| r["output"]["saved"].as_str()).collect();
@@ -559,6 +638,7 @@ impl Core {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // one step of one run, with everything it needs
     async fn perform(
         self: &Arc<Self>,
         run: &Value,
@@ -608,8 +688,9 @@ impl Core {
             }
             "core/http" => {
                 if run["test"] == 1 && self.changes_outside(snap, step) {
+                    let would_send = expr::fill_all(&Value::Object(step.with.clone()), ctx)?;
                     Outcome::Done {
-                        output: json!({"dry_run": true, "would_send": expr::fill_all(&Value::Object(step.with.clone()), ctx)?}),
+                        output: json!({"dry_run": true, "would_send": would_send}),
                         artifact: None,
                         failed: None,
                     }
@@ -653,10 +734,10 @@ impl Core {
                 }
             }
         }
-        if let Outcome::Done { artifact: Some(a), output, failed: None } = &mut out {
-            if let Some(p) = self.save_document(run, snap, step, ctx, a, &[])? {
-                output["saved"] = p.into()
-            }
+        if let Outcome::Done { artifact: Some(a), output, failed: None } = &mut out
+            && let Some(p) = self.save_document(run, snap, step, ctx, a, &[])?
+        {
+            output["saved"] = p.into()
         }
         Ok(out)
     }
@@ -745,7 +826,8 @@ impl Core {
             |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace(['\n', '\r'], " "));
         // Through a config on stdin: arguments are visible to every program on the computer.
         let mut conf = format!(
-            "url = {}\nrequest = {}\nsilent\nshow-error\nlocation\nproto-redir = \"=https\"\nmax-time = 60\nmax-filesize = 5000000\nwrite-out = \"\\n%{{http_code}}\"\n",
+            "url = {}\nrequest = {}\nsilent\nshow-error\nlocation\nproto-redir = \"=https\"\nmax-time = 60\n\
+             max-filesize = 5000000\nwrite-out = \"\\n%{{http_code}}\"\n",
             quote(&url),
             quote(&method)
         );
@@ -795,6 +877,7 @@ impl Core {
         Ok(Outcome::Done { output: json!({"code": code, "body": body}), artifact: None, failed })
     }
 
+    #[allow(clippy::too_many_arguments)] // one step of one run, with everything it needs
     async fn extension_step(
         self: &Arc<Self>,
         run: &Value,
@@ -816,10 +899,10 @@ impl Core {
         let hide = Redact::new(secrets.values().cloned());
         let mut config = Value::Object(cfg);
         for (k, f) in &e.config {
-            if f.kind == "secret" {
-                if let Some(v) = config[k].as_str().and_then(|n| self.secrets.get(n)) {
-                    config[k] = v.into()
-                }
+            if f.kind == "secret"
+                && let Some(v) = config[k].as_str().and_then(|n| self.secrets.get(n))
+            {
+                config[k] = v.into()
             }
         }
         let attempt = self
@@ -834,10 +917,26 @@ impl Core {
                 params![id, step.id, sr],
             )?
             .map_or(json!(0), |r| r["n"].clone());
+        let report = self.report(run, snap, st)?;
         let params = json!({
-            "config": config, "dry_run": run["test"] == 1, "report": self.report(run, snap, st)?,
-            "context": {"run_id": id, "step_id": step.id, "attempt": attempt, "idempotency_key": format!("weir-{id}-{}-{turn}", step.id)},
-            "run": {"title": run["title"], "request": run["inputs"]["request"], "branch": run["branch"], "base": ctx["run"]["base"], "sha": ctx["run"]["sha"], "dir": run["worktree"], "event": st.event},
+            "config": config,
+            "dry_run": run["test"] == 1,
+            "report": report,
+            "context": {
+                "run_id": id,
+                "step_id": step.id,
+                "attempt": attempt,
+                "idempotency_key": format!("weir-{id}-{}-{turn}", step.id),
+            },
+            "run": {
+                "title": run["title"],
+                "request": run["inputs"]["request"],
+                "branch": run["branch"],
+                "base": ctx["run"]["base"],
+                "sha": ctx["run"]["sha"],
+                "dir": run["worktree"],
+                "event": st.event,
+            },
         });
         let limit =
             Duration::from_secs_f64(step.limits.as_ref().and_then(|l| l.minutes).or(e.minutes).unwrap_or(10.0) * 60.0);
@@ -875,7 +974,10 @@ impl Core {
                 // A step that changes something outside is never repeated on its own.
                 Err(e2) if e2.retry && !e.changes_outside && tries < 4 => {
                     self.note(id, sr, name, format!("{} Trying again.", hide.text(&e2.message)));
-                    tokio::select! { _ = token.cancelled() => return Ok(Outcome::Cancelled), _ = tokio::time::sleep(Duration::from_secs(2u64.pow(tries))) => {} }
+                    tokio::select! {
+                        _ = token.cancelled() => return Ok(Outcome::Cancelled),
+                        _ = tokio::time::sleep(Duration::from_secs(2u64.pow(tries))) => {}
+                    }
                 }
                 Err(e2) => return Ok(Outcome::Failed(hide.text(&e2.message))),
             }
@@ -897,12 +999,11 @@ impl Core {
             })
             .collect();
         for (k, f) in fields {
-            if f.kind == "secret" {
-                if let Some((n, v)) =
+            if f.kind == "secret"
+                && let Some((n, v)) =
                     cfg.get(k).and_then(Value::as_str).and_then(|n| self.secrets.get(n).map(|v| (n.to_string(), v)))
-                {
-                    s.insert(n, v);
-                }
+            {
+                s.insert(n, v);
             }
         }
         s
@@ -980,25 +1081,59 @@ impl Core {
         let observe = step.mode == Some(Mode::Observe);
         let mut told: Option<(i64, &str)> = None;
         let more = self.db.tx(|t| {
-            let close = |status: &str, output: Option<&Value>, error: Option<&str>| t.execute("UPDATE step_runs SET status = ?2, output = ?3, error = ?4, end_sha = ?5, ended_at = ?6 WHERE id = ?1", params![sr, status, output.map(Value::to_string), error, sha, now()]);
+            let close = |status: &str, output: Option<&Value>, error: Option<&str>| {
+                t.execute(
+                    "UPDATE step_runs SET status = ?2, output = ?3, error = ?4, end_sha = ?5, ended_at = ?6 \
+                     WHERE id = ?1",
+                    params![sr, status, output.map(Value::to_string), error, sha, now()],
+                )
+            };
             match out {
-                Outcome::Cancelled => { close("cancelled", None, None)?; Ok(false) }
+                Outcome::Cancelled => {
+                    close("cancelled", None, None)?;
+                    Ok(false)
+                }
                 Outcome::Sleep { seconds, reason } => {
-                    t.execute("UPDATE step_runs SET status = 'sleeping', output = ?2, wake_at = ?3 WHERE id = ?1", params![sr, json!({"slept": true, "reason": reason}).to_string(), after(chrono::Duration::seconds(seconds as i64))])?;
+                    t.execute(
+                        "UPDATE step_runs SET status = 'sleeping', output = ?2, wake_at = ?3 WHERE id = ?1",
+                        params![
+                            sr,
+                            json!({"slept": true, "reason": reason}).to_string(),
+                            after(chrono::Duration::seconds(seconds as i64))
+                        ],
+                    )?;
                     t.execute("UPDATE runs SET status = 'sleeping' WHERE id = ?1 AND status = 'running'", [id])?;
                     Ok(false)
                 }
                 Outcome::Ask { questions, artifact } => {
                     close("asked", Some(&artifact), None)?;
-                    told = Some((open_wait(t, id, step, "question", json!({"questions": questions, "summary": artifact["conclusion"]}), None)?, "question"));
+                    told = Some((
+                        open_wait(
+                            t,
+                            id,
+                            step,
+                            "question",
+                            json!({"questions": questions, "summary": artifact["conclusion"]}),
+                            None,
+                        )?,
+                        "question",
+                    ));
                     Ok(false)
                 }
-                Outcome::Limit(m) => { close("cancelled", None, Some(&m))?; told = Some((open_wait(t, id, step, "limit", json!({"message": m}), None)?, "limit")); Ok(false) }
+                Outcome::Limit(m) => {
+                    close("cancelled", None, Some(&m))?;
+                    told = Some((open_wait(t, id, step, "limit", json!({"message": m}), None)?, "limit"));
+                    Ok(false)
+                }
                 Outcome::Done { output, artifact, failed } if failed.is_none() || observe => {
                     let mut output = output;
-                    if let (Some(f), Some(o)) = (&failed, output.as_object_mut()) { o.insert("observed".into(), f.clone().into()); }
+                    if let (Some(f), Some(o)) = (&failed, output.as_object_mut()) {
+                        o.insert("observed".into(), f.clone().into());
+                    }
                     close("done", Some(&output), None)?;
-                    if let Some(a) = artifact { add_artifact(t, id, &step.id, &a, "agent")?; }
+                    if let Some(a) = artifact {
+                        add_artifact(t, id, &step.id, &a, "agent")?;
+                    }
                     st.feedback.remove(&step.id);
                     advance(&mut st);
                     save_state(t, id, &st)?;
@@ -1007,10 +1142,20 @@ impl Core {
                 Outcome::Done { output, artifact, failed } => {
                     let m = failed.unwrap_or_default();
                     close("failed", Some(&output), Some(&m))?;
-                    if let Some(a) = artifact { add_artifact(t, id, &step.id, &a, "agent")?; }
+                    if let Some(a) = artifact {
+                        add_artifact(t, id, &step.id, &a, "agent")?;
+                    }
                     failed_step(t, id, snap, step, idx, &mut st, m, &mut told)
                 }
-                Outcome::Failed(m) => { close("failed", None, Some(&m))?; if observe { advance(&mut st); save_state(t, id, &st)?; return Ok(true) } failed_step(t, id, snap, step, idx, &mut st, m, &mut told) }
+                Outcome::Failed(m) => {
+                    close("failed", None, Some(&m))?;
+                    if observe {
+                        advance(&mut st);
+                        save_state(t, id, &st)?;
+                        return Ok(true);
+                    }
+                    failed_step(t, id, snap, step, idx, &mut st, m, &mut told)
+                }
             }
         })?;
         if let Some((w, what)) = told {
@@ -1106,7 +1251,11 @@ pub(crate) fn open_wait(
     due: Option<String>,
 ) -> Result<i64> {
     t.execute("UPDATE waits SET status = 'void' WHERE run_id = ?1 AND status IN ('open', 'approved')", [run])?;
-    t.execute("INSERT INTO waits(run_id, step, kind, status, payload, created_at, due_at) VALUES(?1, ?2, ?3, 'open', ?4, ?5, ?6)", params![run, step.id, kind, payload.to_string(), now(), due])?;
+    t.execute(
+        "INSERT INTO waits(run_id, step, kind, status, payload, created_at, due_at) VALUES(?1, ?2, ?3, 'open', \
+         ?4, ?5, ?6)",
+        params![run, step.id, kind, payload.to_string(), now(), due],
+    )?;
     let w = t.last_insert_rowid();
     t.execute("UPDATE runs SET status = 'waiting' WHERE id = ?1", [run])?;
     Ok(w)
@@ -1122,7 +1271,7 @@ pub(crate) fn stale(t: &Transaction, run: i64, steps: &[Step]) -> Result<()> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn failed_step<'a>(
+fn failed_step(
     t: &Transaction,
     id: i64,
     snap: &Snapshot,
@@ -1130,7 +1279,7 @@ fn failed_step<'a>(
     idx: usize,
     st: &mut State,
     message: String,
-    told: &mut Option<(i64, &'a str)>,
+    told: &mut Option<(i64, &str)>,
 ) -> Result<bool> {
     let f = step.on_fail.clone().unwrap_or(OnFail { back_to: None, max: 0, then: Then::Ask });
     let used = st.loops.entry(step.id.clone()).or_default();

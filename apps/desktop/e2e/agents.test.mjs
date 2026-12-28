@@ -1,0 +1,91 @@
+// Agents: a harness made in the form is what the engine enforces.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { open, until } from "./lib.mjs";
+
+test("a harness is set in the form, saved as a new version and moved into the pipelines", async () => {
+  const w = await open();
+  const { page: p, button: b, call } = w;
+  try {
+    await call("demo");
+    await call("pipelines.create", { id: "own", template: "openai-harness", repository: "demo-shop" });
+    const used = (await call("agents.list")).find((a) => a.id === "developer").used;
+    assert.ok(
+      used.some((u) => u.pipeline === "own"),
+      "the template uses the developer",
+    );
+    await p.reload();
+    await w.go("/agents/developer");
+
+    const harness = p.locator('section[aria-label="하네스"]');
+    const type = async (label, value) => {
+      await harness.getByLabel(label).fill(value);
+      await harness.getByLabel(label).blur();
+    };
+    await type("이 경로만 바꿀 수 있음", "src/**\ntest/**");
+    await type("바꿀 수 있는 파일 수", "12");
+    await type("시작하기 전에 돌릴 명령", "npm ci");
+    await harness.getByRole("button", { name: "다른 명령" }).click();
+    await harness.getByRole("button", { name: "위험" }).click();
+    await p.getByRole("radio", { name: "매우 높음" }).or(b("매우 높음")).first().click();
+    await b(/v2 저장/).click();
+
+    // Pipelines keep the old version until someone moves them.
+    const dialog = p.getByRole("dialog");
+    await dialog.getByText("v1 → v2").waitFor();
+    assert.ok((await call("pipelines.get", { id: "own" })).text.includes("developer@1"));
+    await dialog.getByRole("button", { name: "올리기" }).click();
+    await until("the pipeline moved", async () =>
+      (await call("pipelines.get", { id: "own" })).text.includes("developer@2"),
+    );
+
+    const { agent } = await call("agents.get", { id: "developer", version: 2 });
+    assert.equal(agent.effort, "xhigh");
+    assert.deepEqual(agent.harness.allow_paths, ["src/**", "test/**"]);
+    assert.deepEqual(agent.harness.before, ["npm ci"]);
+    assert.equal(agent.harness.max_files, 12);
+    assert.equal(agent.harness.max_rounds, 3, "what was not touched stays");
+    assert.ok(agent.harness.checks.some((c) => c.run === "./scripts/check.sh"));
+    assert.ok(agent.harness.require.includes("risks"));
+    assert.equal((await call("agents.get", { id: "developer", version: 1 })).agent.effort, "high");
+    assert.deepEqual(w.problems, []);
+  } finally {
+    await w.close();
+  }
+});
+
+test("a new agent gets its own context, tools and MCP server", async () => {
+  const w = await open();
+  const { page: p, button: b, call } = w;
+  try {
+    await w.go("/agents");
+    await b("새 에이전트").click();
+    const dialog = p.getByRole("dialog");
+    await dialog.getByLabel("이름", { exact: true }).fill("A11y reviewer");
+    await dialog.getByRole("button", { name: "만들기" }).click();
+    await until("it opens", async () => p.url().endsWith("a11y-reviewer"));
+
+    await p.getByRole("button", { name: "더하기" }).first().click();
+    await p.getByLabel("이름", { exact: true }).last().fill("Glossary");
+    await p.getByLabel("내용").fill("An order is never called a purchase.");
+    await b("넣기", { exact: true }).click();
+    await b("연결", { exact: true }).click();
+    await p.getByLabel("이름", { exact: true }).last().fill("jira");
+    await p.getByLabel("명령이나 주소").fill("npx -y @company/jira-mcp");
+    await p.getByRole("button", { name: "연결", exact: true }).last().click();
+    await p.getByLabel("쓸 수 있는 도구").fill("get_issue");
+    await p.getByLabel("쓸 수 있는 도구").blur();
+    await b(/v2 저장/).click();
+    const { agent } = await until("it is saved", () => call("agents.get", { id: "a11y-reviewer", version: 2 }));
+    assert.equal(agent.context[0].text, "An order is never called a purchase.");
+    assert.deepEqual(agent.mcp.jira, { command: "npx", args: ["-y", "@company/jira-mcp"], allow: ["get_issue"] });
+
+    // The words are in what it will be told.
+    await b("저장됨").waitFor();
+    await p.getByRole("button", { name: /^Glossary/ }).click();
+    await p.getByText("An order is never called a purchase.").first().waitFor();
+    assert.deepEqual(w.problems, []);
+  } finally {
+    await w.close();
+  }
+});

@@ -1,0 +1,9 @@
+steps:
+  - id: greet
+    title: Say hello
+    description: Takes a name and returns a greeting
+    # changes_outside: true   # add this when the step sends, writes or deletes something elsewhere
+    config:                # Weir builds the settings form from this
+      name: { type: string, title: Name, required: true }
+    output:
+      text: { type: string }

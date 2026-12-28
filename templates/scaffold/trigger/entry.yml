@@ -1,0 +1,11 @@
+triggers:
+  - id: item
+    title: New item
+    description: When something new appears
+    mode: poll
+    every: 5m
+    config:                # Weir builds the settings form from this
+      list: { type: string, title: Which list, default: inbox }
+    output:
+      title: { type: string }
+      text:  { type: text }

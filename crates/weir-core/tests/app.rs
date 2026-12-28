@@ -46,7 +46,10 @@ async fn the_demo_runs_to_the_end() {
     let v = until(&c, id, |v| v["messages"].as_array().unwrap().last().is_some_and(|m| m["status"] == "ready")).await;
     c.call("chat.apply", json!({"id": v["messages"][1]["id"]})).await.unwrap();
     let v = until(&c, id, |v| v["wait"]["kind"] == "approval" && v["wait"]["id"] != w).await;
-    c.call("waits.decide", json!({"id": v["wait"]["id"], "decision": {"action": "approve", "choices": {"design/0": "history", "design/1": "none"}}})).await.unwrap();
+    let choices = json!({"design/0": "history", "design/1": "none"});
+    c.call("waits.decide", json!({"id": v["wait"]["id"], "decision": {"action": "approve", "choices": choices}}))
+        .await
+        .unwrap();
     let v = until(&c, id, |v| v["wait"]["step"] == "final-approval").await;
     // The migration and the changed test have to be looked at.
     let look: Vec<&str> =
@@ -70,7 +73,8 @@ async fn the_demo_runs_to_the_end() {
         .as_str()
         .unwrap()
         .to_string();
-    assert!(plan.contains("다음 작업으로 남깁니다") && plan.contains("취소 이력 테이블 만들기"), "{plan}");
+    assert!(plan.contains("다음 작업으로 남깁니다"), "{plan}");
+    assert!(plan.contains("취소 이력 테이블 만들기"), "{plan}");
     let l = c.call("runs.list", json!({})).await.unwrap();
     assert!(l[0]["steps"].as_array().unwrap().iter().all(|s| s["status"] == "done"));
 }
@@ -119,7 +123,7 @@ async fn every_template_is_valid_and_can_be_deployed() {
     assert!(c.ws.pipeline_text("openai-harness").unwrap().contains("developer@1"));
     c.call("agents.upgrade", json!({"id": "developer", "version": 2, "pipelines": ["openai-harness"]})).await.unwrap();
     let t = c.ws.pipeline_text("openai-harness").unwrap();
-    assert!(t.contains("use: developer@2") && t.contains("# 세 번") == false && t.contains("인지") == false);
+    assert!(t.contains("use: developer@2") && !t.contains("# 세 번") && !t.contains("인지"));
 }
 
 #[tokio::test]
@@ -150,7 +154,14 @@ async fn a_new_extension_can_be_tried_installed_and_used() {
     assert!(checks.as_array().unwrap().iter().all(|f| f["ok"] == true), "{checks:#}");
     let r = c.call("extensions.try", json!({"use": "tickets/item@0", "config": {"list": "inbox"}})).await.unwrap();
     assert_eq!((r["ok"].as_bool(), r["count"].as_i64()), (Some(true), Some(1)), "{r:#}");
-    let y = "version: 1\nname: T\ntriggers:\n  - use: tickets/item@0\n    inputs: { request: \"${{ event.text }}\" }\nsteps:\n  - { id: a, use: core/approval }\n";
+    let y = r#"version: 1
+name: T
+triggers:
+  - use: tickets/item@0
+    inputs: { request: "${{ event.text }}" }
+steps:
+  - { id: a, use: core/approval }
+"#;
     c.call("pipelines.create", json!({"id": "t", "text": y})).await.unwrap();
     assert!(
         c.call("pipelines.deploy", json!({"id": "t"})).await.unwrap_err().to_string().contains("still being developed")

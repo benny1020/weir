@@ -1,0 +1,6 @@
+notifiers:
+  - id: send
+    title: Send a message
+    description: Says when someone has to decide, or when a run failed or finished
+    config:
+      to: { type: string, title: To whom, default: team }

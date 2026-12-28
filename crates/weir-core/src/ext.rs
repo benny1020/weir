@@ -304,15 +304,15 @@ pub async fn self_check(dir: &Path) -> Vec<Finding> {
             if ids.len() == 2 && ids[0] != ids[1] {
                 return Err("the same input gave different event ids, so one event could start two runs".into());
             }
-            if let Some(n) = fx.get("emits").and_then(Value::as_u64) {
-                if n as usize != last.emits.len() {
-                    return Err(format!("expected {n} events, got {}", last.emits.len()));
-                }
+            if let Some(n) = fx.get("emits").and_then(Value::as_u64)
+                && n as usize != last.emits.len()
+            {
+                return Err(format!("expected {n} events, got {}", last.emits.len()));
             }
-            if let Some(want) = fx.get("expect") {
-                if let Some(d) = differs(want, &last.result, "result") {
-                    return Err(d);
-                }
+            if let Some(want) = fx.get("expect")
+                && let Some(d) = differs(want, &last.result, "result")
+            {
+                return Err(d);
             }
             Ok(if kind == Kind::Trigger { format!("{} events", last.emits.len()) } else { "ok".to_string() })
         }
@@ -379,7 +379,20 @@ mod tests {
 
     fn make(body: &str) -> (tempfile::TempDir, Extension) {
         let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join("extension.yml"), "api: 1\nname: t\nversion: 1.0.0\nrun: [sh, main.sh]\nsteps:\n  - id: go\npermissions:\n  secrets: [ALLOWED]\n").unwrap();
+        std::fs::write(
+            d.path().join("extension.yml"),
+            "\
+api: 1
+name: t
+version: 1.0.0
+run: [sh, main.sh]
+steps:
+  - id: go
+permissions:
+  secrets: [ALLOWED]
+",
+        )
+        .unwrap();
         std::fs::write(d.path().join("main.sh"), body).unwrap();
         let x = Extension::load(d.path(), true).unwrap();
         (d, x)
@@ -405,7 +418,8 @@ mod tests {
     #[tokio::test]
     async fn answers_logs_and_events_are_told_apart() {
         let (_d, x) = make(
-            "read l; echo 'plain text'; echo '{\"log\":\"hi\"}'; echo '{\"emit\":{\"id\":7,\"data\":{\"k\":1}}}'; echo \"{\\\"id\\\":1,\\\"result\\\":$l}\"",
+            "read l; echo 'plain text'; echo '{\"log\":\"hi\"}'; echo \
+             '{\"emit\":{\"id\":7,\"data\":{\"k\":1}}}'; echo \"{\\\"id\\\":1,\\\"result\\\":$l}\"",
         );
         let (r, heard) = go(&x, 5.0).await;
         let r = r.unwrap();

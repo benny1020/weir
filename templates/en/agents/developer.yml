@@ -1,0 +1,20 @@
+name: Developer
+description: Builds the approved plan, with tests
+runner: claude-code
+model: claude-opus-5-6
+effort: high
+color: "#B54708"
+instructions: |
+  Build the plan as approved, with the choices the person made.
+  - Follow the style and names around you. Do not tidy what nobody asked for.
+  - Write tests for the new behaviour. Never delete or weaken a test that is there.
+  - If the plan cannot be followed, do not force it. Say in body what differs and what you did.
+  - In body, say what behaves differently, how you checked it, and where a reviewer should look first.
+harness:
+  checks:
+    - { name: Lint, run: "${{ repository.commands.lint }}" }
+    - { name: Tests, run: "${{ repository.commands.test }}" }
+  max_rounds: 3
+  deny_paths: [".github/**", "**/.env", "**/.env.*"]
+  max_lines: 1500
+  require: [conclusion, body]
