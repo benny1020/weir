@@ -1,0 +1,59 @@
+version: 1
+name: OpenAI Symphony 방식
+description: 티켓마다 에이전트 하나가 끝까지 맡습니다. 사람은 일을 올릴 때와 병합하기 전에 봅니다.
+limits: { cost_usd: 30 }
+triggers:
+  - use: core/manual
+notify:
+  - use: core/desktop
+steps:
+  - id: admit
+    name: 할 일로 올리기
+    group: 준비
+    use: core/approval
+    when: ${{ run.triggered }}          # 사람이 직접 시작한 일은 이미 올린 것으로 봅니다
+  - id: plan
+    name: 계획과 합격 기준
+    group: 작업
+    use: core/agent
+    agents: [architect@1]
+    instructions: |
+      할 일 목록, 합격 기준, 확인 방법을 한 문서로 쓰세요. 티켓에 확인 방법이 적혀 있으면 빠짐없이 옮깁니다.
+      쓴 뒤에 책임 엔지니어의 눈으로 다시 읽고 고칩니다.
+  - id: build
+    name: 구현
+    group: 작업
+    use: core/agent
+    writes: code
+    agents: [developer@1]
+    on_fail: { max: 1 }
+  - id: self-check
+    name: 자체 검증
+    group: 작업
+    use: core/agent
+    agents: [code-reviewer@1]
+    instructions: |
+      계획의 할 일과 합격 기준이 모두 끝났는지 하나씩 확인하세요. 끝나지 않은 것이 있으면 verdict를 fail로 합니다.
+    on_fail: { back_to: build, max: 3 }
+  - id: pr
+    name: PR 만들기
+    group: 작업
+    use: github/pr@1
+    when: ${{ repository.github }}
+  - id: checks
+    name: PR 검사
+    group: 작업
+    use: github/checks@1
+    when: ${{ repository.github }}
+    on_fail: { back_to: build, max: 2 }
+  - id: human-review
+    name: 사람 검토
+    group: 마무리
+    use: core/approval
+    show: [plan, build, self-check]
+    chat_with: build
+  - id: merge
+    name: 병합
+    group: 마무리
+    use: github/merge@1
+    when: ${{ repository.github }}

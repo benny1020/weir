@@ -1,0 +1,121 @@
+//! Everything a run knows lives in SQLite. Memory can be thrown away at any time.
+
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+use anyhow::{Context, Result, bail};
+use rusqlite::{Connection, Row, Transaction, types::ValueRef};
+use serde_json::{Map, Value};
+
+const SCHEMA: &[&str] = &[r#"
+CREATE TABLE deployments(pipeline TEXT NOT NULL, number INTEGER NOT NULL, snapshot TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, PRIMARY KEY(pipeline, number));
+CREATE TABLE runs(id INTEGER PRIMARY KEY AUTOINCREMENT, pipeline TEXT NOT NULL, number INTEGER NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL,
+  source TEXT NOT NULL, inputs TEXT NOT NULL, state TEXT NOT NULL, snapshot TEXT NOT NULL, repository TEXT, worktree TEXT, branch TEXT, base_sha TEXT,
+  test INTEGER NOT NULL DEFAULT 0, error TEXT, cost_usd REAL NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0, extra_usd REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, ended_at TEXT);
+CREATE INDEX runs_status ON runs(status);
+CREATE TABLE step_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step TEXT NOT NULL, attempt INTEGER NOT NULL, status TEXT NOT NULL,
+  start_sha TEXT, end_sha TEXT, output TEXT, error TEXT, stale INTEGER NOT NULL DEFAULT 0, cost_usd REAL NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0,
+  wake_at TEXT, started_at TEXT NOT NULL, ended_at TEXT);
+CREATE INDEX step_runs_run ON step_runs(run_id, step);
+CREATE TABLE agent_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, step_run_id INTEGER NOT NULL REFERENCES step_runs(id) ON DELETE CASCADE, run_id INTEGER NOT NULL, step TEXT NOT NULL, agent TEXT NOT NULL,
+  status TEXT NOT NULL, session TEXT, model TEXT, prompt TEXT, system TEXT, result TEXT, rounds TEXT, error TEXT, cost_usd REAL, tokens INTEGER NOT NULL DEFAULT 0, started_at TEXT NOT NULL, ended_at TEXT);
+CREATE INDEX agent_runs_run ON agent_runs(run_id, step);
+CREATE TABLE artifacts(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step TEXT NOT NULL, version INTEGER NOT NULL, data TEXT NOT NULL,
+  stale INTEGER NOT NULL DEFAULT 0, by TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(run_id, step, version));
+CREATE TABLE waits(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
+  payload TEXT NOT NULL, decision TEXT, created_at TEXT NOT NULL, due_at TEXT, decided_at TEXT, effective_at TEXT, reminded INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX waits_status ON waits(status);
+CREATE TABLE messages(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step TEXT NOT NULL, role TEXT NOT NULL, body TEXT NOT NULL,
+  quote TEXT, proposal TEXT, status TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, pipeline TEXT NOT NULL, trigger TEXT NOT NULL, event TEXT NOT NULL, data TEXT NOT NULL, run_id INTEGER, created_at TEXT NOT NULL, UNIQUE(pipeline, trigger, event));
+CREATE TABLE triggers(pipeline TEXT NOT NULL, trigger TEXT NOT NULL, cursor TEXT, next_at TEXT, last_at TEXT, error TEXT, primed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(pipeline, trigger));
+CREATE TABLE logs(id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE, step_run_id INTEGER NOT NULL, source TEXT NOT NULL, line TEXT NOT NULL, at TEXT NOT NULL);
+CREATE INDEX logs_step ON logs(step_run_id, id);
+CREATE TABLE children(pgid INTEGER PRIMARY KEY, started TEXT, step_run_id INTEGER);
+CREATE TABLE audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, run_id INTEGER, who TEXT NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL);
+CREATE TRIGGER audit_keep BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'the approval record cannot be deleted'); END;
+CREATE TRIGGER audit_fixed BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'the approval record cannot be changed'); END;
+"#];
+
+pub struct Store(Mutex<Connection>);
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Store> {
+        if let Some(p) = path.parent() { std::fs::create_dir_all(p)?; }
+        let mut c = Connection::open(path).with_context(|| format!("could not open {}", path.display()))?;
+        c.busy_timeout(std::time::Duration::from_secs(10))?;
+        c.pragma_update(None, "journal_mode", "WAL")?;
+        c.pragma_update(None, "synchronous", "FULL")?;
+        c.pragma_update(None, "foreign_keys", true)?;
+        let have: usize = c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? as usize;
+        if have > SCHEMA.len() { bail!("this data was written by a newer version of Weir. Update the app to open it") }
+        if have > 0 && have < SCHEMA.len() { c.execute("VACUUM INTO ?1", [path.with_extension(format!("v{have}.bak")).to_string_lossy()])?; }
+        for (i, sql) in SCHEMA.iter().enumerate().skip(have) {
+            let tx = c.transaction()?;
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+            tx.commit()?;
+        }
+        Ok(Store(Mutex::new(c)))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Connection> { self.0.lock().unwrap_or_else(|e| e.into_inner()) }
+
+    /// All of `f` or none of it.
+    pub fn tx<T>(&self, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+        let mut c = self.lock();
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let out = f(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    }
+    pub fn rows(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Value>> { rows(&self.lock(), sql, p) }
+    pub fn row(&self, sql: &str, p: impl rusqlite::Params) -> Result<Option<Value>> { Ok(self.rows(sql, p)?.into_iter().next()) }
+    pub fn exec(&self, sql: &str, p: impl rusqlite::Params) -> Result<usize> { Ok(self.lock().execute(sql, p)?) }
+}
+
+/// Columns that hold JSON come back as JSON.
+const JSON: [&str; 13] = ["snapshot", "inputs", "state", "output", "result", "rounds", "data", "payload", "decision", "proposal", "cursor", "detail", "extra"];
+
+pub fn rows(c: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Value>> {
+    let mut st = c.prepare_cached(sql)?;
+    let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
+    let read = |r: &Row| -> rusqlite::Result<Value> {
+        let mut m = Map::new();
+        for (i, n) in names.iter().enumerate() {
+            m.insert(n.clone(), match r.get_ref(i)? {
+                ValueRef::Null | ValueRef::Blob(_) => Value::Null,
+                ValueRef::Integer(x) => x.into(),
+                ValueRef::Real(x) => x.into(),
+                ValueRef::Text(t) => { let s = String::from_utf8_lossy(t); if JSON.contains(&n.as_str()) { serde_json::from_str(&s).unwrap_or(Value::Null) } else { Value::String(s.into_owned()) } }
+            });
+        }
+        Ok(Value::Object(m))
+    };
+    Ok(st.query_map(p, read)?.collect::<rusqlite::Result<_>>()?)
+}
+pub fn row(c: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Option<Value>> { Ok(rows(c, sql, p)?.into_iter().next()) }
+
+pub fn now() -> String { stamp(chrono::Utc::now()) }
+pub fn stamp(t: chrono::DateTime<chrono::Utc>) -> String { t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true) }
+pub fn after(d: chrono::Duration) -> String { stamp(chrono::Utc::now() + d) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_change_leaves_nothing_behind_and_the_record_is_permanent() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::open(&d.path().join("x/weir.db")).unwrap();
+        let add = "INSERT INTO audit(at, who, what, detail) VALUES('t', 'me', 'approve', '{\"a\":1}')";
+        assert!(s.tx(|t| { t.execute(add, [])?; bail!("stop") as Result<()> }).is_err());
+        assert_eq!(s.rows("SELECT * FROM audit", []).unwrap().len(), 0);
+        s.exec(add, []).unwrap();
+        assert_eq!(s.row("SELECT detail FROM audit", []).unwrap().unwrap()["detail"]["a"], 1);
+        assert!(s.exec("DELETE FROM audit", []).is_err() && s.exec("UPDATE audit SET who = 'you'", []).is_err());
+        drop(s);
+        assert_eq!(Store::open(&d.path().join("x/weir.db")).unwrap().rows("SELECT * FROM audit", []).unwrap().len(), 1);
+    }
+}

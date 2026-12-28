@@ -1,0 +1,59 @@
+version: 1
+name: Claude Code 팀 방식
+description: 문서보다 시제품을 먼저 만듭니다. 만들지 않은 에이전트들이 검사하고, 위험한 변경만 사람이 봅니다.
+limits: { cost_usd: 40 }
+triggers:
+  - use: core/manual
+notify:
+  - use: core/desktop
+steps:
+  - id: prototype
+    name: 시제품
+    group: 만들기
+    use: core/agent
+    writes: code
+    agents:
+      - use: developer@1
+        add:
+          instructions: |
+            긴 설계 문서를 쓰지 말고 바로 써 볼 수 있는 것을 만드세요. 끝내기 전에 직접 실행해 확인하고, 확인한 것을 checks에 적습니다.
+          harness: { require: [checks] }
+    on_fail: { max: 1 }
+  - id: fresh-eyes
+    name: 새 눈으로 리뷰
+    group: 만들기
+    use: core/agent
+    agents: [code-reviewer@1]
+    instructions: |
+      만든 사람의 설명을 믿지 말고 바뀐 코드만 보고 판단하세요.
+    on_fail: { back_to: prototype, max: 3 }     # 세 번 고쳐도 통과하지 못하면 사람을 부릅니다
+  - id: pr
+    name: PR 만들기
+    group: 검사
+    use: github/pr@1
+    when: ${{ repository.github }}
+  - id: checks
+    name: CI
+    group: 검사
+    use: github/checks@1
+    when: ${{ repository.github }}
+    on_fail: { back_to: prototype, max: 2 }
+  - id: deep-review
+    name: 병렬 리뷰와 보안
+    group: 검사
+    use: core/agent
+    run: parallel
+    agents: [code-reviewer@1, architecture-reviewer@1, security-reviewer@1]
+    on_fail: { back_to: prototype, max: 2 }
+  - id: approval
+    name: 위험도별 승인
+    group: 공개
+    use: core/approval
+    seats: risk
+    show: [prototype, deep-review]
+    chat_with: prototype
+  - id: merge
+    name: 병합
+    group: 공개
+    use: github/merge@1
+    when: ${{ repository.github }}

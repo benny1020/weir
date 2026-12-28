@@ -1,0 +1,7 @@
+version: 1
+name: 개발
+extends: development@1
+triggers:
+  - use: core/manual
+notify:
+  - use: core/desktop

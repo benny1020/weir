@@ -1,0 +1,11 @@
+version: 1
+name: 새 파이프라인
+triggers:
+  - use: core/manual
+notify:
+  - use: core/desktop
+steps:
+  - id: work
+    name: 첫 스텝
+    use: core/agent
+    agents: [requirements@1]

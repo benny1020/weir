@@ -1,0 +1,17 @@
+api: 1
+name: http-notify
+version: 1.0.0
+title: Messenger
+description: Posts to Slack, Teams, Dooray or anything else with an incoming webhook.
+run: [node, main.mjs]
+
+notifiers:
+  - id: post
+    title: Message to a channel
+    description: Says when someone has to decide, or when a run failed or finished
+    config:
+      url:   { type: secret, title: Webhook address, help: The name of the saved secret that holds the address, required: true }
+      field: { type: string, title: Name of the text field, default: text }
+
+permissions:
+  network: [the webhook address]

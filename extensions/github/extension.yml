@@ -1,0 +1,48 @@
+api: 1
+name: github
+version: 1.0.0
+title: GitHub
+description: Pull requests, checks and issues through the gh command line tool.
+run: [node, main.mjs]
+
+triggers:
+  - id: issue
+    title: GitHub issue
+    description: When an open issue gets a label
+    mode: poll
+    every: 5m
+    config:
+      repo:  { type: string, title: Repository, help: owner/name, required: true }
+      label: { type: string, title: Label, default: weir }
+    output:
+      number: { type: number }
+      title:  { type: string }
+      body:   { type: text }
+      url:    { type: string }
+
+steps:
+  - id: pr
+    title: Open a pull request
+    description: Pushes the branch and opens a draft, or updates the one that is there
+    changes_outside: true
+    config:
+      title: { type: string, title: Title, help: The title of the run when empty }
+      draft: { type: boolean, title: Open as a draft, default: true }
+    output:
+      number: { type: number }
+      url:    { type: string }
+  - id: checks
+    title: Wait for the checks
+    description: Goes on when every check of the pull request has passed
+    config:
+      none_ok: { type: boolean, title: Go on when the repository has no checks, default: true }
+  - id: merge
+    title: Merge the pull request
+    description: Merges exactly the commit that was approved
+    changes_outside: true
+    config:
+      method: { type: string, title: How, enum: [squash, merge, rebase], default: squash }
+
+permissions:
+  network: [github.com, api.github.com]
+  commands: [gh, git]

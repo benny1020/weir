@@ -1,0 +1,69 @@
+#![allow(dead_code)]
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use weir_core::engine::{Core, Options};
+use weir_core::git;
+use weir_core::secrets::Memory;
+use weir_core::store::now;
+use weir_core::triggers::{NewRun, queue};
+
+pub struct Lab { pub dir: tempfile::TempDir, pub core: Arc<Core> }
+
+pub const AGENTS: [&str; 5] = ["architect", "reviewer", "security", "developer", "helper"];
+
+pub fn write(p: PathBuf, s: &str) { std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(p, s).unwrap() }
+
+impl Lab {
+    pub async fn new(pipeline: &str, demo: Value) -> Lab { Self::with(pipeline, demo, |_| {}).await }
+    pub async fn with(pipeline: &str, demo: Value, more: impl FnOnce(&Path)) -> Lab {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, repo) = (dir.path().join("home"), dir.path().join("repo"));
+        std::fs::create_dir_all(&repo).unwrap();
+        git::git(&repo, &["init", "-q", "-b", "main"]).unwrap();
+        write(repo.join("src/order.txt"), "cancel()\n");
+        write(repo.join("test/order.test.txt"), "expects a reason\n");
+        write(repo.join("check.sh"), "grep -q reason src/order.txt\n");
+        git::commit_all(&repo, "init").unwrap();
+        for a in AGENTS { write(home.join(format!("agents/{a}/1.yml")), &format!("name: {a}\nrunner: demo\n")) }
+        write(home.join("repositories/shop.yml"), &format!("name: shop\npath: {}\nprotected: [\"src/pay/**\"]\ncommands: {{ test: sh check.sh }}\n", repo.display()));
+        write(home.join("pipelines/p.yml"), pipeline);
+        more(&home);
+        let core = Core::open(Options { home, data: dir.path().join("data"), secrets: Arc::new(Memory::default()), demo, tick: Duration::from_millis(20) }).unwrap();
+        Lab { dir, core }
+    }
+    pub fn repo(&self) -> PathBuf { self.dir.path().join("repo") }
+    pub fn deploy(&self) {
+        let snap = self.core.ws.snapshot("p", &self.core.ws.pipeline_text("p").unwrap(), false).unwrap();
+        self.core.db.exec("INSERT INTO deployments(pipeline, number, snapshot, created_at) VALUES('p', (SELECT coalesce(max(number), 0) + 1 FROM deployments), ?1, ?2)", [serde_json::to_string(&snap).unwrap(), now()]).unwrap();
+    }
+    pub fn start(&self, title: &str) -> i64 {
+        let snap = self.core.ws.snapshot("p", &self.core.ws.pipeline_text("p").unwrap(), true).unwrap();
+        self.core.db.tx(|t| queue(t, &NewRun { snap: &snap, number: 1, source: "manual", title: title.into(), inputs: json!({"request": title}), event: Value::Null, test: false })).unwrap()
+    }
+    pub fn run(&self, id: i64) -> Value { self.core.db.row("SELECT * FROM runs WHERE id = ?1", [id]).unwrap().unwrap() }
+    pub async fn until(&self, id: i64, status: &str) -> Value {
+        for _ in 0..750 {
+            let r = self.run(id);
+            if r["status"] == status { return r }
+            if ["failed", "done", "rejected"].contains(&r["status"].as_str().unwrap()) { break }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("wanted {status}, got {}\n{:#}\n{:#}", self.run(id)["status"], self.run(id)["error"], json!(self.steps(id)));
+    }
+    /// The open request that a person has to answer.
+    pub async fn asked(&self, id: i64, kind: &str) -> Value {
+        self.until(id, "waiting").await;
+        let w = self.core.current_wait(id).unwrap().unwrap();
+        assert_eq!(w["kind"], kind, "{w:#}");
+        w
+    }
+    pub fn steps(&self, id: i64) -> Vec<String> { self.core.db.rows("SELECT step, status, stale FROM step_runs WHERE run_id = ?1 ORDER BY id", [id]).unwrap().iter().map(|s| format!("{}:{}{}", s["step"].as_str().unwrap(), s["status"].as_str().unwrap(), if s["stale"] == 1 { "~" } else { "" })).collect() }
+    pub async fn approve(&self, w: &Value, choices: Value) -> anyhow::Result<Value> { self.core.decide(w["id"].as_i64().unwrap(), &json!({"action": "approve", "choices": choices, "viewed": w["payload"]["must_view"].as_array().unwrap().iter().map(|m| m["path"].clone()).collect::<Vec<_>>()})).await }
+}
+
+pub fn says(title: &str, body: &str) -> Value { json!({"result": {"title": title, "conclusion": format!("{title}."), "body": body, "verdict": "none"}}) }
+pub fn votes(v: &str, why: &str) -> Value { json!({"result": {"title": "Review", "conclusion": why, "body": why, "verdict": v, "findings": if v == "fail" { json!([{"text": why, "severity": "must", "file": "", "line": 0}]) } else { json!([]) }}}) }
+pub fn writes(files: Value) -> Value { json!({"write": files, "result": {"title": "Change", "conclusion": "Changed.", "body": "Done.", "verdict": "none"}}) }

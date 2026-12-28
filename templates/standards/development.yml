@@ -1,0 +1,86 @@
+version: 1
+name: 팀 표준 개발
+description: 요구사항부터 병합까지. 잠긴 스텝은 레포지토리에서 빼거나 약하게 할 수 없습니다.
+limits: { cost_usd: 30 }
+steps:
+  - id: requirements
+    name: 요구사항 분석
+    group: 계획
+    use: core/agent
+    agents: [requirements@1]
+  - id: impact
+    name: 영향도 분석
+    group: 계획
+    use: core/agent
+    agents: [investigator@1]
+  - id: design
+    name: 설계
+    group: 계획
+    use: core/agent
+    agents: [architect@1]
+    save_as: docs/plans/${{ run.id }}.md
+  - id: design-review
+    name: 설계 리뷰
+    group: 계획
+    use: core/agent
+    when: ${{ !change.small }}          # 파일 3개 이하이고 보호 경로가 없으면 건너뜁니다. 판단은 Weir가 합니다
+    run: parallel
+    agents: [architecture-reviewer@1, security-reviewer@1]
+    pass: all
+    on_fail: { back_to: design, max: 2 }
+    lock: true
+  - id: plan-approval
+    name: 계획 승인
+    group: 계획
+    use: core/approval
+    when: ${{ !change.small }}
+    show: [design, design-review, impact, requirements]
+    chat_with: design
+    due: 1d
+    lock: true
+  - id: build
+    name: 개발
+    group: 구현
+    use: core/agent
+    writes: code
+    agents: [developer@1]
+  - id: test
+    name: 테스트
+    group: 구현
+    use: core/command
+    with: { run: "${{ repository.commands.test }}" }
+    on_fail: { back_to: build, max: 2 }
+    lock: true
+  - id: code-review
+    name: 코드 리뷰
+    group: 구현
+    use: core/agent
+    run: parallel
+    agents: [code-reviewer@1, security-reviewer@1]
+    pass: all
+    on_fail: { back_to: build, max: 2 }
+    lock: true
+  - id: pr
+    name: PR 만들기
+    group: 구현
+    use: github/pr@1
+    when: ${{ repository.github }}
+  - id: checks
+    name: PR 검사
+    group: 구현
+    use: github/checks@1
+    when: ${{ repository.github }}
+    on_fail: { back_to: build, max: 2 }
+  - id: final-approval
+    name: 최종 승인
+    group: 구현
+    use: core/approval
+    show: [build, code-review]
+    chat_with: build
+    due: 1d
+    lock: true
+  - id: merge
+    name: 병합
+    group: 구현
+    use: github/merge@1
+    when: ${{ repository.github }}

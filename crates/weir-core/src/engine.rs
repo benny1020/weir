@@ -1,0 +1,643 @@
+//! Moves runs forward.
+//!
+//! One rule carries everything else: the result of a step and the move to the
+//! next one are saved in the same transaction. Kill the app at any moment and
+//! the database still says exactly what was finished.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context as _, Result, bail};
+use rusqlite::{Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::{Semaphore, broadcast, mpsc};
+use tokio_util::sync::CancellationToken;
+
+use crate::check::{duration, with_defaults};
+use crate::expr::{self, text};
+use crate::ext::{Call, call, split};
+use crate::git;
+use crate::model::*;
+use crate::proc::{self, End, Job, Redact, Track};
+use crate::prompt;
+use crate::sandbox::Walls;
+use crate::secrets::Secrets;
+use crate::store::{Store, after, now, row};
+use crate::ws::{Snapshot, Workspace};
+
+/// Where a run stands. Saved with every step.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    pub at: usize,
+    /// Steps left out because the change looked small.
+    pub skipped: Vec<String>,
+    /// Left-out steps that have to run after all, before `at`.
+    pub late: Vec<String>,
+    pub loops: BTreeMap<String, u32>,
+    pub feedback: BTreeMap<String, Vec<String>>,
+    /// What people chose, handed to every later agent.
+    pub choices: Vec<Value>,
+    pub event: Value,
+}
+
+pub enum Outcome {
+    Done { output: Value, artifact: Option<Value>, failed: Option<String> },
+    Failed(String),
+    Sleep { seconds: u64, reason: String },
+    Ask { questions: Value, artifact: Value },
+    Limit(String),
+    Cancelled,
+}
+
+pub struct Options { pub home: PathBuf, pub data: PathBuf, pub secrets: Arc<dyn Secrets>, pub demo: Value, pub tick: Duration }
+
+pub struct Core {
+    pub ws: Workspace,
+    pub data: PathBuf,
+    pub db: Store,
+    pub bus: broadcast::Sender<Value>,
+    pub secrets: Arc<dyn Secrets>,
+    pub demo: Mutex<Value>,
+    pub(crate) agents: Semaphore,
+    live: Mutex<HashMap<i64, CancellationToken>>,
+    logs: mpsc::UnboundedSender<(i64, i64, String, String)>,
+    /// Held for as long as this process is the one that moves runs.
+    lock: Option<std::fs::File>,
+    max_runs: usize,
+}
+
+fn claim(path: &std::path::Path) -> Option<std::fs::File> {
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
+    (unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&f), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(f)
+}
+
+impl Core {
+    pub fn open(o: Options) -> Result<Arc<Core>> {
+        std::fs::create_dir_all(&o.home)?;
+        std::fs::create_dir_all(&o.data)?;
+        let ws = Workspace { home: o.home.canonicalize()? };
+        let data = o.data.canonicalize()?;
+        let db = Store::open(&data.join("weir.db"))?;
+        let s = ws.settings().unwrap_or_default();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let core = Arc::new(Core {
+            ws, db, secrets: o.secrets, demo: Mutex::new(o.demo), bus: broadcast::channel(4096).0, agents: Semaphore::new(s.max_agents.unwrap_or(4).clamp(1, 32)),
+            live: Default::default(), logs: tx, lock: claim(&data.join("engine.lock")), max_runs: s.max_runs.unwrap_or(4).clamp(1, 32), data,
+        });
+        tokio::spawn(write_logs(Arc::downgrade(&core), rx));
+        if core.leads() {
+            core.recover()?;
+            let c = Arc::downgrade(&core);
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(o.tick).await;
+                    let Some(c) = c.upgrade() else { return };
+                    if let Err(e) = c.tick().await { c.say(json!({"type": "problem", "text": format!("{e:#}")})) }
+                }
+            });
+        }
+        Ok(core)
+    }
+
+    /// Whether this process moves runs. Another one only adds to the queue.
+    pub fn leads(&self) -> bool { self.lock.is_some() }
+    pub fn say(&self, v: Value) { let _ = self.bus.send(v); }
+    pub(crate) fn note(&self, run: i64, sr: i64, source: &str, line: String) { let _ = self.logs.send((run, sr, source.into(), line)); }
+    fn live(&self) -> std::sync::MutexGuard<'_, HashMap<i64, CancellationToken>> { self.live.lock().unwrap_or_else(|e| e.into_inner()) }
+
+    /// Remember each child process, so that the next start can end what a crash left behind.
+    pub(crate) fn track(self: &Arc<Self>, sr: i64) -> Track {
+        let core = Arc::downgrade(self);
+        Arc::new(move |pgid, up| {
+            let Some(c) = core.upgrade() else { return };
+            let _ = if up { c.db.exec("INSERT OR REPLACE INTO children(pgid, started, step_run_id) VALUES(?1, ?2, ?3)", params![pgid, proc::started(pgid), sr]) } else { c.db.exec("DELETE FROM children WHERE pgid = ?1", [pgid]) };
+        })
+    }
+
+    /// After a crash: end leftover processes, then decide step by step what is known.
+    fn recover(&self) -> Result<()> {
+        for c in self.db.rows("SELECT * FROM children", [])? {
+            let pgid = c["pgid"].as_i64().unwrap_or(0) as i32;
+            // The same number can belong to a new, unrelated program by now.
+            if let (Some(was), Some(is)) = (c["started"].as_str(), proc::started(pgid)) { if was == is { proc::end_group(pgid) } }
+        }
+        self.db.exec("DELETE FROM children", [])?;
+        for s in self.db.rows("SELECT s.*, r.snapshot, r.worktree, r.status AS run_status FROM step_runs s JOIN runs r ON r.id = s.run_id WHERE s.status = 'running'", [])? {
+            let (run, sr) = (s["run_id"].as_i64().unwrap(), s["id"].as_i64().unwrap());
+            let snap: Snapshot = serde_json::from_value(s["snapshot"].clone())?;
+            let step = snap.pipeline.steps.iter().find(|x| x.id == s["step"].as_str().unwrap_or(""));
+            let effect = step.is_some_and(|x| self.changes_outside(&snap, x));
+            if let (Some(w), Some(sha), false) = (s["worktree"].as_str(), s["start_sha"].as_str(), effect) { let _ = git::reset(w.as_ref(), sha); }
+            self.db.tx(|t| {
+                t.execute("UPDATE step_runs SET status = ?2, error = 'the app closed while this step was running', ended_at = ?3 WHERE id = ?1", params![sr, if effect { "unclear" } else { "interrupted" }, now()])?;
+                t.execute("UPDATE agent_runs SET status = 'interrupted', ended_at = ?2 WHERE step_run_id = ?1 AND status = 'running'", params![sr, now()])?;
+                if effect && s["run_status"] == "running" {
+                    open_wait(t, run, step.unwrap(), "unclear", json!({"message": "The app closed while this step was changing something outside. Check whether it went through."}), None)?;
+                }
+                Ok(())
+            })?;
+        }
+        self.db.exec("UPDATE messages SET status = 'failed' WHERE status = 'pending'", [])?;
+        Ok(())
+    }
+
+    pub async fn tick(self: &Arc<Self>) -> Result<()> {
+        // Runs marked running that nobody is moving: after a restart, or a decision that came in late.
+        let mut busy = 0;
+        for r in self.db.rows("SELECT id FROM runs WHERE status = 'running'", [])? { busy += 1; self.drive(r["id"].as_i64().unwrap()); }
+        for r in self.db.rows("SELECT id FROM runs WHERE status = 'queued' ORDER BY id LIMIT ?1", [self.max_runs.saturating_sub(busy) as i64])? {
+            let id = r["id"].as_i64().unwrap();
+            if self.db.exec("UPDATE runs SET status = 'running' WHERE id = ?1 AND status = 'queued'", [id])? == 1 { self.drive(id) }
+        }
+        for w in self.db.rows("SELECT id FROM waits WHERE status = 'approved' AND effective_at <= ?1", [now()])? { self.proceed(w["id"].as_i64().unwrap())?; }
+        for s in self.db.rows("SELECT s.id, s.run_id FROM step_runs s JOIN runs r ON r.id = s.run_id WHERE s.status = 'sleeping' AND s.wake_at <= ?1 AND r.status = 'sleeping'", [now()])? {
+            let run = s["run_id"].as_i64().unwrap();
+            self.db.exec("UPDATE runs SET status = 'running' WHERE id = ?1 AND status = 'sleeping'", [run])?;
+            self.drive(run);
+        }
+        for w in self.db.rows("SELECT w.id, w.run_id, w.kind, r.title FROM waits w JOIN runs r ON r.id = w.run_id WHERE w.status = 'open' AND w.reminded = 0 AND w.due_at <= ?1", [after(chrono::Duration::hours(1))])? {
+            self.db.exec("UPDATE waits SET reminded = 1 WHERE id = ?1", [w["id"].as_i64()])?;
+            self.notify("waiting", &w["title"], w["run_id"].as_i64().unwrap(), w["id"].as_i64(), "due");
+        }
+        self.triggers().await
+    }
+
+    /// Start moving a run in the background, once.
+    pub fn drive(self: &Arc<Self>, run: i64) {
+        if !self.leads() { return }
+        let token = CancellationToken::new();
+        { let mut live = self.live(); if live.contains_key(&run) { return } live.insert(run, token.clone()); }
+        let core = self.clone();
+        tokio::spawn(async move {
+            let out = std::panic::AssertUnwindSafe(core.walk(run, &token));
+            let out = futures_catch(out).await;
+            if let Err(e) = out {
+                let _ = core.db.tx(|t| {
+                    t.execute("UPDATE step_runs SET status = 'failed', error = ?2, ended_at = ?3 WHERE run_id = ?1 AND status = 'running'", params![run, format!("{e:#}"), now()])?;
+                    t.execute("UPDATE runs SET status = 'failed', error = ?2, ended_at = ?3 WHERE id = ?1 AND status = 'running'", params![run, format!("{e:#}"), now()]).map_err(Into::into)
+                });
+            }
+            core.live().remove(&run);
+            core.changed(run);
+        });
+    }
+
+    pub fn changed(&self, run: i64) {
+        let Ok(Some(r)) = self.db.row("SELECT id, status, title FROM runs WHERE id = ?1", [run]) else { return };
+        self.say(json!({"type": "run", "run": run, "status": r["status"]}));
+        match r["status"].as_str() {
+            Some("failed") => self.notify("failed", &r["title"], run, None, ""),
+            Some("done") => self.notify("done", &r["title"], run, None, ""),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn notify(&self, kind: &str, title: &Value, run: i64, wait: Option<i64>, what: &str) {
+        self.say(json!({"type": "notify", "kind": kind, "title": title, "run": run, "wait": wait, "what": what}));
+    }
+
+    pub fn run(&self, id: i64) -> Result<(Value, Snapshot, State)> {
+        let r = self.db.row("SELECT * FROM runs WHERE id = ?1", [id])?.with_context(|| format!("run {id} does not exist"))?;
+        let snap = serde_json::from_value(r["snapshot"].clone())?;
+        let st = serde_json::from_value(r["state"].clone())?;
+        Ok((r, snap, st))
+    }
+
+    async fn walk(self: &Arc<Self>, id: i64, token: &CancellationToken) -> Result<()> {
+        loop {
+            if token.is_cancelled() { return Ok(()) }
+            let (run, snap, mut st) = self.run(id)?;
+            if run["status"] != "running" { return Ok(()) }
+            self.prepare_tree(&run, &snap)?;
+            let (run, ..) = self.run(id)?;
+            let steps = &snap.pipeline.steps;
+            let idx = match st.late.first() { Some(l) => steps.iter().position(|s| &s.id == l).context("a step went missing")?, None => st.at };
+            let Some(step) = steps.get(idx) else { return self.finish(&run, &snap) };
+            let ctx = self.values(&run, &snap, &st)?;
+            if let (Some(w), true) = (&step.when, st.late.is_empty()) {
+                if !expr::is_true(w, &ctx)? {
+                    if w.contains("change.small") { st.skipped.push(step.id.clone()) }
+                    st.at += 1;
+                    self.db.tx(|t| {
+                        t.execute("INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) VALUES(?1, ?2, 1, 'skipped', ?3, ?4, ?4)", params![id, step.id, json!({"when": w}).to_string(), now()])?;
+                        save_state(t, id, &st)
+                    })?;
+                    self.say(json!({"type": "run", "run": id}));
+                    continue;
+                }
+            }
+            match step.uses.as_str() {
+                "core/approval" => if self.open_approval(&run, &snap, &mut st, step)? { return Ok(()) },
+                "core/ask" => {
+                    let q = json!([{"question": text(&expr::fill_all(&step.with["question"], &ctx)?), "options": step.with.get("options").cloned().unwrap_or(json!([]))}]);
+                    let w = self.db.tx(|t| open_wait(t, id, step, "question", json!({"questions": q}), None))?;
+                    self.notify("waiting", &run["title"], id, Some(w), "question");
+                    return Ok(());
+                }
+                _ => {
+                    let sr = self.begin(&run, step)?;
+                    self.say(json!({"type": "run", "run": id}));
+                    let out = self.perform(&run, &snap, &st, step, &ctx, sr, token).await?;
+                    if !self.settle(id, &snap, step, idx, sr, out)? { return Ok(()) }
+                }
+            }
+        }
+    }
+
+    /// Every run works in its own checkout. The user's folder is never touched.
+    pub(crate) fn prepare_tree(&self, run: &Value, snap: &Snapshot) -> Result<()> {
+        let Some(repo) = &snap.repository else { return Ok(()) };
+        let id = run["id"].as_i64().unwrap();
+        if run["worktree"].as_str().is_some_and(|w| std::path::Path::new(w).join(".git").exists()) { return Ok(()) }
+        let path = crate::sandbox::expand(&repo.path);
+        let (dir, branch) = (self.data.join("trees").join(id.to_string()), git::branch(id, run["title"].as_str().unwrap_or("")));
+        let base = match run["base_sha"].as_str() { Some(s) => s.to_string(), None => git::base(&path, &repo.base)? };
+        // A tree that was lost is rebuilt from the branch, which still has every commit.
+        let from = git::git(&path, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok().filter(|_| run["base_sha"].is_string()).unwrap_or_else(|| base.clone());
+        git::add_worktree(&path, &dir, &branch, &from)?;
+        self.db.exec("UPDATE runs SET worktree = ?2, branch = ?3, base_sha = ?4 WHERE id = ?1", params![id, dir.to_string_lossy(), branch, base])?;
+        Ok(())
+    }
+
+    pub(crate) fn tree(&self, run: &Value) -> PathBuf {
+        match run["worktree"].as_str() { Some(w) => w.into(), None => { let d = self.data.join("trees").join(format!("{}-plain", run["id"])); let _ = std::fs::create_dir_all(&d); d } }
+    }
+    pub(crate) fn walls(&self, run: &Value, snap: &Snapshot) -> Walls {
+        let hide = ["weir.db", "weir.db-wal", "weir.db-shm", "engine.lock", "secrets.json", "token", "tmp"].iter().map(|f| self.data.join(f)).chain([self.ws.home.clone()]).collect();
+        Walls { tree: self.tree(run), hidden: hide, writable: snap.repository.iter().flat_map(|r| &r.writable).map(|p| crate::sandbox::expand(p)).collect() }
+    }
+
+    fn begin(&self, run: &Value, step: &Step) -> Result<i64> {
+        let id = run["id"].as_i64().unwrap();
+        let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
+        self.db.tx(|t| {
+            // A sleeping step wakes up as the same attempt, so its idempotency key stays the same.
+            if let Some(s) = row(t, "SELECT id FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status = 'sleeping' AND stale = 0", params![id, step.id])? {
+                t.execute("UPDATE step_runs SET status = 'running', wake_at = NULL WHERE id = ?1", [s["id"].as_i64()])?;
+                return Ok(s["id"].as_i64().unwrap());
+            }
+            let n: i64 = t.query_row("SELECT count(*) FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status != 'skipped'", params![id, step.id], |r| r.get(0))?;
+            t.execute("INSERT INTO step_runs(run_id, step, attempt, status, start_sha, started_at) VALUES(?1, ?2, ?3, 'running', ?4, ?5)", params![id, step.id, n + 1, sha, now()])?;
+            Ok(t.last_insert_rowid())
+        })
+    }
+
+    /// What `${{ }}` can read.
+    pub fn values(&self, run: &Value, snap: &Snapshot, st: &State) -> Result<Value> {
+        let id = run["id"].as_i64().unwrap();
+        let mut steps = serde_json::Map::new();
+        for s in self.db.rows("SELECT step, status, output, error FROM step_runs WHERE run_id = ?1 AND stale = 0 ORDER BY id", [id])? { steps.insert(s["step"].as_str().unwrap().into(), json!({"status": s["status"], "output": s["output"], "error": s["error"]})); }
+        for a in self.artifacts(id)? { if let Some(s) = steps.get_mut(a["step"].as_str().unwrap()) { let mut d = a["data"].clone(); if let (Some(m), Some(o)) = (d.as_object_mut(), s["output"].as_object()) { for (k, v) in o { m.entry(k.clone()).or_insert(v.clone()); } } s["output"] = d } }
+        let repo = snap.repository.as_ref();
+        Ok(json!({
+            "steps": steps, "inputs": run["inputs"], "event": st.event, "change": self.change(run, snap)?,
+            "run": {"id": id, "title": run["title"], "branch": run["branch"], "base": repo.map(|r| r.base.clone()), "sha": run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok()), "test": run["test"] == 1, "source": run["source"], "triggered": run["source"] != "manual"},
+            "repository": repo.map(|r| json!({"name": r.name, "base": r.base, "commands": r.commands, "github": git::github(&crate::sandbox::expand(&r.path)).is_some()})),
+        }))
+    }
+
+    /// The newest valid version of each step's artifact.
+    pub fn artifacts(&self, run: i64) -> Result<Vec<Value>> {
+        self.db.rows("SELECT * FROM artifacts a WHERE run_id = ?1 AND stale = 0 AND version = (SELECT max(version) FROM artifacts b WHERE b.run_id = a.run_id AND b.step = a.step AND b.stale = 0) ORDER BY id", [run])
+    }
+
+    /// How big the change is. The core works this out from the files, never an agent's word on it.
+    pub fn change(&self, run: &Value, snap: &Snapshot) -> Result<Value> {
+        let mut real = vec![];
+        let rows = self.db.rows("SELECT step, status, stale, output FROM step_runs WHERE run_id = ?1", [run["id"].as_i64()])?;
+        // Until code was written, only the plan can say what will change.
+        let coded = rows.iter().any(|r| r["stale"] == 0 && r["status"] == "done" && snap.pipeline.steps.iter().any(|s| r["step"] == s.id.as_str() && s.writes_code()));
+        if let (Some(w), Some(b), true) = (run["worktree"].as_str(), run["base_sha"].as_str(), coded) { if std::path::Path::new(w).exists() { real = git::changed(w.as_ref(), b)?; } }
+        // Documents a step saved are records of the work, not the work.
+        let saved: Vec<&str> = rows.iter().filter_map(|r| r["output"]["saved"].as_str()).collect();
+        real.retain(|c| !saved.contains(&c.path.as_str()));
+        let wrote = !real.is_empty();
+        let files: Vec<String> = if wrote { real.iter().map(|c| c.path.clone()).collect() } else {
+            self.artifacts(run["id"].as_i64().unwrap())?.iter().rev().find_map(|a| a["data"]["files"].as_array().filter(|f| !f.is_empty()).map(|f| f.iter().map(|x| text(&x["path"])).collect())).unwrap_or_default()
+        };
+        let lines: u32 = real.iter().map(|c| c.added + c.removed).sum();
+        let guard = git::globs(&self.protected(snap))?;
+        let hit: Vec<&String> = files.iter().filter(|f| guard.is_match(f)).collect();
+        let few = files.len() <= snap.settings.small_files.unwrap_or(3) && lines <= 200;
+        // Work that nobody asked for by hand always takes the full path.
+        let small = !files.is_empty() && few && hit.is_empty() && run["source"] == "manual";
+        let risk = if !hit.is_empty() || lines > 800 { "high" } else if few && !files.is_empty() { "low" } else { "medium" };
+        Ok(json!({"files": files, "lines": lines, "protected": hit, "small": small, "risk": risk, "actual": wrote}))
+    }
+
+    pub fn protected(&self, snap: &Snapshot) -> Vec<String> {
+        let mut v: Vec<String> = [".claude/**", ".codex/**", "**/CLAUDE.md", "**/AGENTS.md", ".github/workflows/**", ".gitlab-ci.yml", "**/.env", "**/.env.*"].map(String::from).into();
+        v.extend(snap.settings.protected.clone());
+        v.extend(snap.repository.iter().flat_map(|r| r.protected.clone()));
+        v
+    }
+
+    pub fn changes_outside(&self, snap: &Snapshot, step: &Step) -> bool {
+        match step.uses.as_str() {
+            "core/http" => step.with.get("method").and_then(Value::as_str).is_some_and(|m| !["GET", "HEAD"].contains(&m.to_uppercase().as_str())),
+            u if u.starts_with("core/") => false,
+            u => split(u).and_then(|(x, e)| self.ws.extension(x, snap.ext.get(x)?).ok()?.entry(e).map(|(_, e)| e.changes_outside)).unwrap_or(true),
+        }
+    }
+
+    async fn perform(self: &Arc<Self>, run: &Value, snap: &Snapshot, st: &State, step: &Step, ctx: &Value, sr: i64, token: &CancellationToken) -> Result<Outcome> {
+        let id = run["id"].as_i64().unwrap();
+        let out = match step.uses.as_str() {
+            "core/agent" => self.agents_step(run, snap, st, step, ctx, sr, token).await?,
+            "core/command" => {
+                let cmd = text(&expr::fill(step.with["run"].as_str().unwrap_or(""), &json!({"repository": ctx["repository"]}))?);
+                let mut env = BTreeMap::new();
+                for (k, v) in step.with.get("env").and_then(Value::as_object).into_iter().flatten() { env.insert(k.clone(), text(&expr::fill_all(v, ctx)?)); }
+                let (end, tail) = self.command(run, snap, &cmd, env, step.limits.as_ref().and_then(|l| l.minutes).unwrap_or(30.0), sr, "command", token).await?;
+                match end {
+                    End::Cancelled => Outcome::Cancelled,
+                    End::Exit(0) => Outcome::Done { output: json!({"code": 0, "text": tail}), artifact: None, failed: None },
+                    End::Exit(c) => Outcome::Done { output: json!({"code": c, "text": tail}), artifact: None, failed: Some(format!("`{cmd}` ended with code {c}\n\n```\n{tail}\n```")) },
+                    End::Timeout => Outcome::Failed(format!("`{cmd}` did not finish in time\n\n```\n{tail}\n```")),
+                }
+            }
+            "core/http" => if run["test"] == 1 && self.changes_outside(snap, step) { Outcome::Done { output: json!({"dry_run": true, "would_send": expr::fill_all(&Value::Object(step.with.clone()), ctx)?}), artifact: None, failed: None } } else { self.http(step, ctx, sr, id, token).await? },
+            "core/wait" => {
+                let woke = self.db.row("SELECT output FROM step_runs WHERE id = ?1", [sr])?.is_some_and(|s| s["output"]["slept"] == true);
+                let d = duration(step.with["for"].as_str().unwrap_or("")).context("bad `for`")?;
+                if woke { Outcome::Done { output: json!({}), artifact: None, failed: None } } else { Outcome::Sleep { seconds: d.num_seconds() as u64, reason: String::new() } }
+            }
+            _ => self.extension_step(run, snap, st, step, ctx, sr, token).await?,
+        };
+        // Whatever the step left in the tree becomes one commit, or is dropped.
+        let Some(w) = run["worktree"].as_str() else { return Ok(out) };
+        let mut out = out;
+        let start: String = self.db.row("SELECT start_sha FROM step_runs WHERE id = ?1", [sr])?.and_then(|s| s["start_sha"].as_str().map(str::to_string)).unwrap_or_default();
+        match &out {
+            Outcome::Done { failed: None, .. } => {
+                if !step.writes_code() { git::reset(w.as_ref(), &git::head(w.as_ref())?)? }
+                git::commit_all(w.as_ref(), &format!("{}\n\nWeir run {id}, step {}", step.title(), step.id))?;
+            }
+            Outcome::Sleep { .. } => {}
+            _ => if !start.is_empty() { git::reset(w.as_ref(), &start)? },
+        }
+        if let Outcome::Done { artifact: Some(a), output, failed: None } = &mut out { if let Some(p) = self.save_document(run, snap, step, ctx, a, &[])? { output["saved"] = p.into() } }
+        Ok(out)
+    }
+
+    /// Keep an artifact as a file in the repository, with what people decided about it.
+    pub(crate) fn save_document(&self, run: &Value, snap: &Snapshot, step: &Step, ctx: &Value, a: &Value, choices: &[Value]) -> Result<Option<String>> {
+        let (Some(p), Some(w)) = (&step.save_as, run["worktree"].as_str()) else { return Ok(None) };
+        let rel = text(&expr::fill(p, ctx)?);
+        let file = git::inside(w.as_ref(), &rel).with_context(|| format!("`save_as: {rel}` leaves the repository"))?;
+        if git::globs(&self.protected(snap))?.is_match(&rel) { bail!("`save_as: {rel}` is a protected path") }
+        crate::ws::write(&file, &prompt::markdown(a, choices))?;
+        git::commit_all(w.as_ref(), &format!("{}\n\nWeir run {}, step {}", text(&a["title"]), run["id"], step.id))?;
+        Ok(Some(rel))
+    }
+
+    /// Run a repository command behind the walls. Returns the last lines it printed.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn command(self: &Arc<Self>, run: &Value, snap: &Snapshot, cmd: &str, env: BTreeMap<String, String>, minutes: f64, sr: i64, source: &str, token: &CancellationToken) -> Result<(End, String)> {
+        let id = run["id"].as_i64().unwrap();
+        let walls = self.walls(run, snap);
+        self.note(id, sr, source, format!("$ {cmd}"));
+        let mut tail = std::collections::VecDeque::new();
+        let job = Job { argv: walls.wrap(vec!["/bin/sh".into(), "-c".into(), cmd.into()]), dir: walls.tree.clone(), env, limit: Duration::from_secs_f64((minutes * 60.0).clamp(1.0, 86_400.0)), track: Some(self.track(sr)), ..Default::default() };
+        let end = proc::run(job, token, |_, l| { if tail.len() == 80 { tail.pop_front(); } tail.push_back(prompt::cut(l, 2000)); self.note(id, sr, source, l.into()); false }).await?;
+        Ok((end, tail.into_iter().collect::<Vec<_>>().join("\n")))
+    }
+
+    async fn http(self: &Arc<Self>, step: &Step, ctx: &Value, sr: i64, id: i64, token: &CancellationToken) -> Result<Outcome> {
+        let w = expr::fill_all(&Value::Object(step.with.clone()), ctx)?;
+        let url = text(&w["url"]);
+        if !(url.starts_with("https://") || url.starts_with("http://")) { return Ok(Outcome::Failed("the address has to start with http:// or https://".into())) }
+        let method = w["method"].as_str().unwrap_or("GET").to_uppercase();
+        let mut headers: BTreeMap<String, String> = w["headers"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), text(v))).collect();
+        let mut hide = vec![];
+        for (k, s) in w["secrets"].as_object().into_iter().flatten() {
+            let v = self.secrets.get(&text(s)).with_context(|| format!("secret `{}` is not saved", text(s)))?;
+            hide.push(v.clone());
+            headers.insert(k.clone(), v);
+        }
+        let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace(['\n', '\r'], " "));
+        // Through a config on stdin: arguments are visible to every program on the computer.
+        let mut conf = format!("url = {}\nrequest = {}\nsilent\nshow-error\nlocation\nproto-redir = \"=https\"\nmax-time = 60\nmax-filesize = 5000000\nwrite-out = \"\\n%{{http_code}}\"\n", quote(&url), quote(&method));
+        for (k, v) in &headers { conf += &format!("header = {}\n", quote(&format!("{k}: {v}"))) }
+        if let Some(b) = w.get("body") { let b = if b.is_string() { text(b) } else { b.to_string() }; if !headers.keys().any(|k| k.eq_ignore_ascii_case("content-type")) { conf += "header = \"content-type: application/json\"\n" } conf += &format!("data-raw = \"{}\"\n", b.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\r', "\\r").replace('\t', "\\t")) }
+        self.note(id, sr, "http", format!("{method} {url}"));
+        let mut lines: Vec<String> = vec![];
+        let end = proc::run(Job { argv: ["/usr/bin/curl", "-q", "--config", "-"].map(String::from).into(), dir: std::env::temp_dir(), stdin: conf.into_bytes(), limit: Duration::from_secs(70), track: Some(self.track(sr)), ..Default::default() }, token, |_, l| { lines.push(l.into()); false }).await?;
+        if end == End::Cancelled { return Ok(Outcome::Cancelled) }
+        let code: u32 = lines.pop().and_then(|c| c.trim().parse().ok()).unwrap_or(0);
+        let body = Redact::new(hide).text(&lines.join("\n"));
+        let body = serde_json::from_str::<Value>(&body).unwrap_or(Value::String(body));
+        let failed = (!(200..300).contains(&code)).then(|| format!("{method} {url} answered {code}\n\n{}", prompt::cut(&text(&body), 2000)));
+        Ok(Outcome::Done { output: json!({"code": code, "body": body}), artifact: None, failed })
+    }
+
+    async fn extension_step(self: &Arc<Self>, run: &Value, snap: &Snapshot, st: &State, step: &Step, ctx: &Value, sr: i64, token: &CancellationToken) -> Result<Outcome> {
+        let (name, entry) = split(&step.uses).context("bad step")?;
+        let x = self.ws.extension(name, snap.ext.get(name).context("this extension is not in the deployed version")?)?;
+        let (_, e) = x.entry(entry).with_context(|| format!("extension `{name}` no longer has `{entry}`"))?;
+        let id = run["id"].as_i64().unwrap();
+        let cfg = with_defaults(expr::fill_all(&Value::Object(step.with.clone()), ctx)?.as_object().unwrap(), &e.config);
+        let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
+        let hide = Redact::new(secrets.values().cloned());
+        let mut config = Value::Object(cfg);
+        for (k, f) in &e.config { if f.kind == "secret" { if let Some(v) = config[k].as_str().and_then(|n| self.secrets.get(n)) { config[k] = v.into() } } }
+        let attempt = self.db.row("SELECT attempt FROM step_runs WHERE id = ?1", [sr])?.map_or(json!(1), |s| s["attempt"].clone());
+        let params = json!({
+            "config": config, "dry_run": run["test"] == 1, "report": self.report(run, snap, st)?,
+            "context": {"run_id": id, "step_id": step.id, "attempt": attempt, "idempotency_key": format!("weir-{id}-{}-{sr}", step.id)},
+            "run": {"title": run["title"], "request": run["inputs"]["request"], "branch": run["branch"], "base": ctx["run"]["base"], "sha": ctx["run"]["sha"], "dir": run["worktree"], "event": st.event},
+        });
+        let limit = Duration::from_secs_f64(step.limits.as_ref().and_then(|l| l.minutes).or(e.minutes).unwrap_or(10.0) * 60.0);
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let mut on = |v: Value| self.note(id, sr, name, hide.text(&v["log"].as_str().map_or_else(|| v.to_string(), str::to_string)));
+            match call(&x, Call { method: format!("run:{entry}"), params: params.clone(), secrets: secrets.clone(), limit, cancel: token, track: Some(self.track(sr)), on: &mut on }).await {
+                Ok(r) if r.wait.is_some() => { let (seconds, reason) = r.wait.unwrap(); return Ok(Outcome::Sleep { seconds, reason: hide.text(&reason) }) }
+                Ok(r) => {
+                    let mut v = hide.value(&r.result);
+                    let artifact = v.as_object_mut().and_then(|o| o.remove("artifact")).filter(Value::is_object);
+                    let output = v.get("output").cloned().unwrap_or(v);
+                    return Ok(Outcome::Done { output, artifact, failed: None });
+                }
+                Err(e2) if e2.cancelled => return Ok(Outcome::Cancelled),
+                // A step that changes something outside is never repeated on its own.
+                Err(e2) if e2.retry && !e.changes_outside && tries < 4 => {
+                    self.note(id, sr, name, format!("{} Trying again.", hide.text(&e2.message)));
+                    tokio::select! { _ = token.cancelled() => return Ok(Outcome::Cancelled), _ = tokio::time::sleep(Duration::from_secs(2u64.pow(tries))) => {} }
+                }
+                Err(e2) => return Ok(Outcome::Failed(hide.text(&e2.message))),
+            }
+        }
+    }
+
+    pub(crate) fn ext_secrets(&self, m: &Manifest, cfg: &Obj, fields: &BTreeMap<String, Field>) -> BTreeMap<String, String> {
+        let mut s: BTreeMap<String, String> = m.permissions.secrets.iter().filter_map(|n| self.secrets.get(&format!("{}/{n}", m.name)).or_else(|| self.secrets.get(n)).map(|v| (n.clone(), v))).collect();
+        for (k, f) in fields { if f.kind == "secret" { if let Some((n, v)) = cfg.get(k).and_then(Value::as_str).and_then(|n| self.secrets.get(n).map(|v| (n.to_string(), v))) { s.insert(n, v); } } }
+        s
+    }
+
+    /// What happened so far, as Markdown. Used for pull requests.
+    pub fn report(&self, run: &Value, snap: &Snapshot, st: &State) -> Result<String> {
+        let id = run["id"].as_i64().unwrap();
+        let ko = snap.settings.language != "en";
+        let h = |k: &'static str, e: &'static str| if ko { k } else { e };
+        let mut s = format!("## {}\n\n{}\n", h("요청", "Request"), text(&run["inputs"]["request"]).trim());
+        let arts = self.artifacts(id)?;
+        if let Some(a) = arts.iter().rev().find(|a| snap.pipeline.steps.iter().any(|x| x.id == a["step"].as_str().unwrap() && x.writes_code())) { s += &format!("\n## {}\n\n{}\n\n{}\n", h("한 일", "What changed"), text(&a["data"]["conclusion"]), prompt::cut(&text(&a["data"]["body"]), 20_000)) }
+        if !st.choices.is_empty() { s += &format!("\n## {}\n\n", h("사람이 정한 것", "Decided by people")); for c in &st.choices { s += &format!("- {}: **{}**\n", text(&c["question"]), text(&c["label"])) } }
+        let checks: Vec<Value> = self.db.rows("SELECT rounds FROM agent_runs WHERE run_id = ?1 AND status = 'done' ORDER BY id", [id])?.iter().filter_map(|r| r["rounds"].as_array()?.last().cloned()).flat_map(|r| r["checks"].as_array().cloned().unwrap_or_default()).collect();
+        if !checks.is_empty() { s += &format!("\n## {}\n\n", h("통과한 검사", "Checks that passed")); let mut seen = vec![]; for c in checks.iter().filter(|c| c["ok"] == true) { let n = text(&c["name"]); if !seen.contains(&n) { s += &format!("- [x] {n}\n"); seen.push(n) } } }
+        let risks: Vec<String> = arts.iter().flat_map(|a| a["data"]["risks"].as_array().cloned().unwrap_or_default()).map(|r| text(&r["text"])).collect();
+        if !risks.is_empty() { s += &format!("\n## {}\n\n", h("남은 위험", "Remaining risks")); for r in risks { s += &format!("- {r}\n") } }
+        Ok(s)
+    }
+
+    /// Save what a step did and where the run goes next, together. False means the run stops here for now.
+    fn settle(self: &Arc<Self>, id: i64, snap: &Snapshot, step: &Step, idx: usize, sr: i64, out: Outcome) -> Result<bool> {
+        let (run, _, mut st) = self.run(id)?;
+        let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
+        let observe = step.mode == Some(Mode::Observe);
+        let mut told: Option<(i64, &str)> = None;
+        let more = self.db.tx(|t| {
+            let close = |status: &str, output: Option<&Value>, error: Option<&str>| t.execute("UPDATE step_runs SET status = ?2, output = ?3, error = ?4, end_sha = ?5, ended_at = ?6 WHERE id = ?1", params![sr, status, output.map(Value::to_string), error, sha, now()]);
+            match out {
+                Outcome::Cancelled => { close("cancelled", None, None)?; Ok(false) }
+                Outcome::Sleep { seconds, reason } => {
+                    t.execute("UPDATE step_runs SET status = 'sleeping', output = ?2, wake_at = ?3 WHERE id = ?1", params![sr, json!({"slept": true, "reason": reason}).to_string(), after(chrono::Duration::seconds(seconds as i64))])?;
+                    t.execute("UPDATE runs SET status = 'sleeping' WHERE id = ?1 AND status = 'running'", [id])?;
+                    Ok(false)
+                }
+                Outcome::Ask { questions, artifact } => {
+                    close("asked", Some(&artifact), None)?;
+                    told = Some((open_wait(t, id, step, "question", json!({"questions": questions, "summary": artifact["conclusion"]}), None)?, "question"));
+                    Ok(false)
+                }
+                Outcome::Limit(m) => { close("cancelled", None, Some(&m))?; told = Some((open_wait(t, id, step, "limit", json!({"message": m}), None)?, "limit")); Ok(false) }
+                Outcome::Done { output, artifact, failed } if failed.is_none() || observe => {
+                    let mut output = output;
+                    if let (Some(f), Some(o)) = (&failed, output.as_object_mut()) { o.insert("observed".into(), f.clone().into()); }
+                    close("done", Some(&output), None)?;
+                    if let Some(a) = artifact { add_artifact(t, id, &step.id, &a, "agent")?; }
+                    st.feedback.remove(&step.id);
+                    advance(&mut st);
+                    save_state(t, id, &st)?;
+                    Ok(true)
+                }
+                Outcome::Done { output, artifact, failed } => {
+                    let m = failed.unwrap_or_default();
+                    close("failed", Some(&output), Some(&m))?;
+                    if let Some(a) = artifact { add_artifact(t, id, &step.id, &a, "agent")?; }
+                    failed_step(t, id, snap, step, idx, &mut st, m, &mut told)
+                }
+                Outcome::Failed(m) => { close("failed", None, Some(&m))?; if observe { advance(&mut st); save_state(t, id, &st)?; return Ok(true) } failed_step(t, id, snap, step, idx, &mut st, m, &mut told) }
+            }
+        })?;
+        if let Some((w, what)) = told { self.notify("waiting", &run["title"], id, Some(w), what) }
+        self.say(json!({"type": "run", "run": id}));
+        // The change turned out bigger than the plan said: the steps that were left out run now.
+        if more && step.writes_code() {
+            let (run, _, mut st) = self.run(id)?;
+            if !st.skipped.is_empty() && st.late.is_empty() && self.change(&run, snap)?["small"] == false {
+                st.late = std::mem::take(&mut st.skipped);
+                self.db.tx(|t| { audit(t, Some(id), "weir", "full path", json!({"reason": "the change is bigger than expected", "steps": st.late}))?; save_state(t, id, &st) })?;
+            }
+        }
+        Ok(more)
+    }
+
+    fn finish(self: &Arc<Self>, run: &Value, snap: &Snapshot) -> Result<()> {
+        let id = run["id"].as_i64().unwrap();
+        self.db.exec("UPDATE runs SET status = 'done', ended_at = ?2 WHERE id = ?1 AND status = 'running'", params![id, now()])?;
+        // The branch keeps the commits, so the folder can go.
+        if let (Some(r), Some(w)) = (&snap.repository, run["worktree"].as_str()) { git::remove_worktree(&crate::sandbox::expand(&r.path), w.as_ref()) }
+        Ok(())
+    }
+
+    /// Stop whatever is running for this run and wait until it has let go.
+    pub async fn halt(&self, run: i64) {
+        let t = self.live().get(&run).cloned();
+        if let Some(t) = t { t.cancel(); for _ in 0..200 { if !self.live().contains_key(&run) { return } tokio::time::sleep(Duration::from_millis(50)).await } }
+    }
+}
+
+pub(crate) fn advance(st: &mut State) { if st.late.is_empty() { st.at += 1 } else { st.late.remove(0); } }
+pub(crate) fn save_state(t: &Transaction, id: i64, st: &State) -> Result<()> { t.execute("UPDATE runs SET state = ?2 WHERE id = ?1", params![id, serde_json::to_string(st)?])?; Ok(()) }
+pub(crate) fn audit(t: &Transaction, run: Option<i64>, who: &str, what: &str, detail: Value) -> Result<()> { t.execute("INSERT INTO audit(at, run_id, who, what, detail) VALUES(?1, ?2, ?3, ?4, ?5)", params![now(), run, who, what, detail.to_string()])?; Ok(()) }
+
+pub(crate) fn add_artifact(t: &Transaction, run: i64, step: &str, data: &Value, by: &str) -> Result<i64> {
+    let v: i64 = t.query_row("SELECT coalesce(max(version), 0) + 1 FROM artifacts WHERE run_id = ?1 AND step = ?2", params![run, step], |r| r.get(0))?;
+    t.execute("INSERT INTO artifacts(run_id, step, version, data, by, created_at) VALUES(?1, ?2, ?3, ?4, ?5, ?6)", params![run, step, v, data.to_string(), by, now()])?;
+    Ok(v)
+}
+
+pub(crate) fn open_wait(t: &Transaction, run: i64, step: &Step, kind: &str, payload: Value, due: Option<String>) -> Result<i64> {
+    t.execute("UPDATE waits SET status = 'void' WHERE run_id = ?1 AND status IN ('open', 'approved')", [run])?;
+    t.execute("INSERT INTO waits(run_id, step, kind, status, payload, created_at, due_at) VALUES(?1, ?2, ?3, 'open', ?4, ?5, ?6)", params![run, step.id, kind, payload.to_string(), now(), due])?;
+    let w = t.last_insert_rowid();
+    t.execute("UPDATE runs SET status = 'waiting' WHERE id = ?1", [run])?;
+    Ok(w)
+}
+
+/// Results from these steps on no longer count. They stay readable in the history.
+pub(crate) fn stale(t: &Transaction, run: i64, steps: &[Step]) -> Result<()> {
+    for s in steps {
+        t.execute("UPDATE step_runs SET stale = 1 WHERE run_id = ?1 AND step = ?2", params![run, s.id])?;
+        t.execute("UPDATE artifacts SET stale = 1 WHERE run_id = ?1 AND step = ?2", params![run, s.id])?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn failed_step<'a>(t: &Transaction, id: i64, snap: &Snapshot, step: &Step, idx: usize, st: &mut State, message: String, told: &mut Option<(i64, &'a str)>) -> Result<bool> {
+    let f = step.on_fail.clone().unwrap_or(OnFail { back_to: None, max: 0, then: Then::Ask });
+    let used = st.loops.entry(step.id.clone()).or_default();
+    if *used < f.max {
+        *used += 1;
+        let to = f.back_to.clone().unwrap_or_else(|| step.id.clone());
+        let b = snap.pipeline.steps.iter().position(|s| s.id == to).context("`back_to` names a missing step")?;
+        st.feedback.entry(to).or_default().push(format!("{} ({}):\n{message}", step.title(), step.id));
+        stale(t, id, &snap.pipeline.steps[b..=idx])?;
+        // Steps that ran late do so again after the code step, if they are still needed.
+        if !st.late.is_empty() { st.skipped = snap.pipeline.steps.iter().filter(|s| s.when.as_deref().is_some_and(|w| w.contains("change.small"))).map(|s| s.id.clone()).collect(); st.late.clear() }
+        st.at = b;
+        save_state(t, id, st)?;
+        return Ok(true);
+    }
+    save_state(t, id, st)?;
+    if f.then == Then::Stop { t.execute("UPDATE runs SET status = 'failed', error = ?2, ended_at = ?3 WHERE id = ?1", params![id, message, now()])?; return Ok(false) }
+    *told = Some((open_wait(t, id, step, "failed", json!({"message": message, "tries": st.loops.get(&step.id).copied().unwrap_or(0) + 1}), None)?, "failed"));
+    Ok(false)
+}
+
+async fn futures_catch<F: Future<Output = Result<()>>>(f: std::panic::AssertUnwindSafe<F>) -> Result<()> {
+    let mut f = Box::pin(f.0);
+    std::future::poll_fn(move |cx| match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f.as_mut().poll(cx))) {
+        Ok(p) => p,
+        Err(p) => std::task::Poll::Ready(Err(anyhow::anyhow!("internal error: {}", p.downcast_ref::<String>().map(String::as_str).or(p.downcast_ref::<&str>().copied()).unwrap_or("unknown")))),
+    }).await
+}
+
+/// Lines are saved and sent in batches, so a chatty command cannot flood the window.
+async fn write_logs(core: std::sync::Weak<Core>, mut rx: mpsc::UnboundedReceiver<(i64, i64, String, String)>) {
+    let mut batch = Vec::with_capacity(512);
+    while rx.recv_many(&mut batch, 2000).await > 0 {
+        let Some(c) = core.upgrade() else { return };
+        let at = now();
+        let _ = c.db.tx(|t| {
+            let mut s = t.prepare_cached("INSERT INTO logs(run_id, step_run_id, source, line, at) VALUES(?1, ?2, ?3, ?4, ?5)")?;
+            for (run, sr, source, line) in &batch { s.execute(params![run, sr, source, prompt::cut(line, 20_000), at])?; }
+            Ok(())
+        });
+        let mut runs: Vec<(i64, i64)> = batch.iter().map(|b| (b.0, b.1)).collect();
+        runs.sort(); runs.dedup();
+        for (run, sr) in runs { c.say(json!({"type": "log", "run": run, "step_run": sr})) }
+        batch.clear();
+        drop(c);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}

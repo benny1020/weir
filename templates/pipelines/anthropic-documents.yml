@@ -1,0 +1,61 @@
+version: 1
+name: Anthropic 문서 단계 방식
+description: 의도, 명세, 계획을 차례로 문서로 남기고 단계마다 사람이 승인합니다.
+limits: { cost_usd: 40 }
+triggers:
+  - use: core/manual
+notify:
+  - use: core/desktop
+steps:
+  - id: intent
+    name: intent.md
+    group: 의도
+    use: core/agent
+    agents: [requirements@1]
+    save_as: docs/changes/${{ run.id }}/intent.md
+    instructions: |
+      해결할 문제, 바라는 결과, 영향받는 사용자와 시스템, 제약, 아직 모르는 것을 적으세요. 해결 방법은 적지 않습니다.
+  - { id: intent-approval, name: 의도 승인, group: 의도, use: core/approval, show: [intent], chat_with: intent }
+  - id: spec
+    name: spec.md
+    group: 명세
+    use: core/agent
+    agents: [architect@1]
+    save_as: docs/changes/${{ run.id }}/spec.md
+    instructions: |
+      승인된 의도를 만족하는 동작을 명세로 쓰세요. 걱정되는 점을 risks에 드러냅니다.
+  - { id: spec-approval, name: 명세 승인, group: 명세, use: core/approval, show: [spec], chat_with: spec }
+  - id: plan
+    name: plan.md
+    group: 계획
+    use: core/agent
+    agents: [architect@1]
+    save_as: docs/changes/${{ run.id }}/plan.md
+    instructions: |
+      바뀔 파일, 일하는 순서, 위험, 끝났다는 증거를 적으세요.
+  - { id: plan-approval, name: 계획 승인, group: 계획, use: core/approval, show: [plan], chat_with: plan }
+  - id: build
+    name: 구현과 테스트
+    group: 구현
+    use: core/agent
+    writes: code
+    agents: [developer@1]
+    on_fail: { max: 1 }
+  - id: review
+    name: 코드 리뷰
+    group: 구현
+    use: core/agent
+    run: parallel
+    agents: [code-reviewer@1, security-reviewer@1]
+    on_fail: { back_to: build, max: 2 }
+  - id: pr
+    name: PR 만들기
+    group: 구현
+    use: github/pr@1
+    when: ${{ repository.github }}
+  - { id: code-approval, name: 코드 승인, group: 구현, use: core/approval, show: [build, review], chat_with: build }
+  - id: merge
+    name: 병합
+    group: 구현
+    use: github/merge@1
+    when: ${{ repository.github }}
