@@ -1240,7 +1240,8 @@ impl Core {
                     let more = failed_step(t, id, snap, step, idx, &mut st, m, &mut told)?;
                     // Not an error but a reviewer's "no". Having heard it often enough, a person may overrule it.
                     let said_no: i64 = t.query_row(
-                        "SELECT count(*) FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status = 'failed'",
+                        "SELECT count(*) FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status = 'failed' \
+                         AND json_extract(output, '$.verdict') = 'fail'",
                         params![id, step.id],
                         |r| r.get(0),
                     )?;

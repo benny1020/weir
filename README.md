@@ -19,7 +19,7 @@
   <img src="docs/images/en/run.gif" alt="A run on the pipeline map. Agents work from step to step, and the run stops at the approval." width="960" />
 </p>
 
-You describe a pipeline: who analyses, who designs, who reviews, what has to pass, and where a person decides. Weir runs it on your own Claude Code or Codex, in a checkout of its own, and stops when it needs you. It is a Mac app. Settings, records and keys stay on your computer, and what agents read goes only to the model you chose.
+You describe a pipeline: who analyses, who designs, who reviews, what has to pass, and where a person decides. Weir runs it on your own Claude Code or Codex, in a checkout of its own, and stops when it needs you. It is a Mac app. Settings, records and keys stay on your computer. Agents talk to the model you chose, and Weir itself sends nothing anywhere else.
 
 ## What it does
 

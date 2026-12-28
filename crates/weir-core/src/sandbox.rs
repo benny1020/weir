@@ -25,7 +25,7 @@ pub struct Walls {
 /// Where package managers keep downloads, by name. Weir starts `git`, `gh`, the agents and their MCP servers
 /// outside the sandbox, so nothing that those could be started from belongs here: no `bin`, not the packages
 /// that `npx` and `uvx` run, no start-up scripts.
-const CACHES: [&str; 35] = [
+const CACHES: [&str; 34] = [
     ".npm/_cacache",
     ".npm/_logs",
     ".cache/go-build",
@@ -55,7 +55,6 @@ const CACHES: [&str; 35] = [
     "go/pkg",
     "Library/Caches/CocoaPods",
     "Library/Caches/Yarn",
-    "Library/Caches/deno",
     "Library/Caches/go-build",
     "Library/Caches/org.swift.swiftpm",
     "Library/Caches/pip",
@@ -285,7 +284,9 @@ mod tests {
             assert!(programs().iter().all(|d| !d.starts_with(&p) && !p.starts_with(d)), "{}", p.display());
             assert!(!p.ends_with("bin"), "{}", p.display());
             // What `npx` and `uvx` start MCP servers from, which happens outside the sandbox.
-            for run in [".npm/_npx", ".cache/uv", "Library/Caches/uv", ".local/share/uv", ".cache/node"] {
+            for run in
+                [".npm/_npx", ".cache/uv", "Library/Caches/uv", "Library/Caches/deno", ".local/share/uv", ".cache/node"]
+            {
                 assert!(!home().join(run).starts_with(&p), "{} holds {run}", p.display());
             }
         }
