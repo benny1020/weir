@@ -102,6 +102,17 @@ Keys that every step has:
 
 `run` is a command for the shell. Values from a run reach it as variables through `env`, never pasted into the command, so text from outside cannot become a command.
 
+```yaml
+- id: authenticated
+  use: core/http
+  with:
+    url: https://example.com/x
+    secrets:
+      X-API-Key: api_key
+```
+
+With `X-API-Key: api_key` under `with.secrets`, `core/http` sends the secret saved as `api_key` in the `X-API-Key` header. If the step uses any secrets, it does not follow redirects.
+
 ## Values
 
 `${{ }}` holds paths, texts, numbers, `== != < > <= >= && || !` and `contains(a, b)`. It cannot call code or read files.
