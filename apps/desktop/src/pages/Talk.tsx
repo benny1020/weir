@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call, go, keep, refresh, toast, useAction, useKept } from "../lib/core";
+import { isTrouble } from "../lib/access";
 import { modelWord } from "../lib/crew";
 import type { Writing } from "../lib/agui";
 import { stepStatus } from "../lib/standing";
@@ -107,7 +108,7 @@ export function Talk({
         {error ? <Problem text={error} /> : <Loading />}
       </section>
     );
-  const model = modelWord(data.agent.model) + (data.agent.runner === "demo" ? t(", 시연", ", demo") : ""),
+  const model = modelWord(data.reach.model) + (data.reach.runner === "demo" ? t(", 시연", ", demo") : ""),
     busyRun = view.agent_runs.filter((a) => a.step === step && a.agent === agent && a.status === "running").pop(),
     versions = view.artifacts.filter((a) => a.step === step).map((a) => a.data.files ?? []),
     files = [...new Map(versions.flat().map((f) => [f.path, f])).values()];
@@ -366,9 +367,6 @@ function Did({ w }: { w: NonNullable<Conversation["work"]> }) {
   );
 }
 
-/** What a person has to put right first. */
-const NEEDS = ["sign-in", "model", "quota"];
-
 function Answer({
   m,
   writing,
@@ -410,17 +408,10 @@ function Answer({
         </span>
       )}
       {m.status === "failed" ? (
-        trouble && NEEDS.includes(trouble) ? (
+        isTrouble(trouble) ? (
           <div className="card" style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 12 }}>
             <Need
-              p={{
-                need: trouble,
-                runner: c.agent.runner,
-                model: c.agent.model,
-                connection: c.agent.connection,
-                update: c.agent.update,
-                message: body,
-              }}
+              p={{ ...c.reach, need: trouble, message: body }}
               busy={busy}
               onRetry={onRetry}
               retry={t("다시 묻기", "Ask again")}
@@ -461,7 +452,7 @@ function Answer({
               <Icon name="copy" size={14} />
             </button>
           )}
-          {last && (m.status === "stopped" || (m.status === "failed" && !NEEDS.includes(trouble ?? ""))) && (
+          {last && (m.status === "stopped" || (m.status === "failed" && !isTrouble(trouble))) && (
             <button type="button" className="row" style={{ gap: 5 }} disabled={busy || locked} onClick={onRetry}>
               <Icon name="redo" size={14} />
               {t("다시 묻기", "Ask again")}

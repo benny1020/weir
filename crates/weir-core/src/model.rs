@@ -478,7 +478,7 @@ pub struct Agent {
     pub model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
-    /// A connection from `weir.yml`. Without one the CLI's own sign-in is used.
+    /// A connection from `weir.yml`, or `login` for the tool's own sign-in. Left out, it is what `access` says there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
     #[serde(default, skip_serializing_if = "is_default")]
@@ -556,6 +556,9 @@ pub struct Settings {
     pub protected: Vec<String>,
     #[serde(default, skip_serializing_if = "is_default")]
     pub connections: Vec<Connection>,
+    /// The connection for every agent that has not chosen one itself. Without an entry it is the tool's own sign-in.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub access: BTreeMap<Provider, String>,
     /// Folders of extensions being developed, loaded in place.
     #[serde(default, skip_serializing_if = "is_default")]
     pub develop: Vec<String>,
@@ -583,7 +586,7 @@ pub struct Connection {
     pub monthly_usd: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
     #[default]
@@ -591,7 +594,6 @@ pub enum Provider {
     Openai,
 }
 
-/// `extension.yml`.
 impl Connection {
     /// A key may only travel encrypted, or stay on this computer.
     pub fn address_problem(&self) -> Option<&'static str> {
@@ -635,6 +637,7 @@ impl Words {
     }
 }
 
+/// `extension.yml`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Manifest {
     pub api: u32,

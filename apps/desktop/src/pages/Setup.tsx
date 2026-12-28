@@ -1,37 +1,41 @@
 import { useState } from "react";
 import { startDemo } from "../App";
+import { TOOLS } from "../lib/access";
 import { call, go, refresh, useAction, useCore } from "../lib/core";
 import type { Json } from "../lib/types";
 import { setLanguage, t } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { Button, Labelled, Seg } from "../ui/parts";
 
-export function ToolState({ name, state, command }: { name: string; state: Json; command: string }) {
-  const [kind, text] = !state
-    ? ["", t("확인하는 중", "Checking")]
-    : !state.installed
-      ? ["bad", t("설치되어 있지 않습니다", "Not installed")]
-      : !state.signed_in
-        ? ["wait", t("로그인이 필요합니다", "Needs a sign-in")]
-        : state.old
-          ? [
-              "wait",
-              t(
-                `버전이 오래됐습니다 (${state.version}, 확인한 버전 ${state.tested})`,
-                `Older than the tested version (${state.version}, tested ${state.tested})`,
-              ),
-            ]
-          : ["ok", t(`로그인되어 있음, ${state.version}`, `Signed in, ${state.version}`)];
+/** How a tool on this computer is doing: a colour, what to say, and a command when something has to be done. */
+export function toolState(x?: Json): [kind: string, text: string, command?: string] {
+  if (!x) return ["", t("확인하는 중", "Checking")];
+  if (!x.installed) return ["bad", t("설치되어 있지 않습니다", "Not installed")];
+  if (!x.signed_in) return ["wait", t("로그인이 필요합니다", "Needs a sign-in"), x.sign_in];
+  if (x.old)
+    return [
+      "wait",
+      t(
+        `버전이 오래됐습니다 (${x.version}, 확인한 버전 ${x.tested})`,
+        `Older than the tested version (${x.version}, tested ${x.tested})`,
+      ),
+      x.update,
+    ];
+  return ["ok", t(`로그인되어 있음, ${x.version}`, `Signed in, ${x.version}`)];
+}
+
+function ToolState({ name, state }: { name: string; state?: Json }) {
+  const [kind, text, command] = toolState(state);
   return (
     <div className="row" style={{ padding: "11px 14px", alignItems: "flex-start" }}>
       <i className={`dot ${kind}`} style={{ marginTop: 6 }} />
       <div className="grow">
         <b style={{ fontWeight: 600 }}>{name}</b>
         <div className="sub">{text}</div>
-        {kind === "wait" && (
+        {command && (
           <div className="sub">
             {t("터미널에서 실행하세요: ", "Run in a terminal: ")}
-            <code className="mono">{!state.signed_in ? command : state.update}</code>
+            <code className="mono">{command}</code>
           </div>
         )}
       </div>
@@ -44,7 +48,7 @@ export function SetupPage({ first }: { first: boolean }) {
     [provider, setProvider] = useState<"both" | "claude" | "openai">("both"),
     [lang, setLang] = useState<"ko" | "en">("ko"),
     [busy, run] = useAction();
-  const { data } = useCore<Json>("connections.probe");
+  const { data } = useCore<Json[]>("connections.probe");
   const begin = async (demo: boolean) => {
     await run(async () => {
       await call("setup", { name: name.trim() || t("우리 팀", "Our team"), language: lang, provider });
@@ -120,13 +124,14 @@ export function SetupPage({ first }: { first: boolean }) {
             </small>
           </div>
           <div className="card">
-            {provider !== "openai" && <ToolState name="Claude Code" state={data?.claude} command="claude auth login" />}
-            {provider !== "claude" && <ToolState name="Codex" state={data?.codex} command="codex login" />}
+            {TOOLS.filter((x) => provider === "both" || x.provider === provider).map((x) => (
+              <ToolState key={x.runner} name={x.name} state={data?.find((d) => d.runner === x.runner)} />
+            ))}
           </div>
           <p className="sub">
             {t(
-              "사내 엔드포인트와 키는 설정의 모델 연결에서 등록합니다.",
-              "Your own endpoint and key go under Settings, Model connections.",
+              "앱 로그인 대신 API 키나 사내 엔드포인트를 쓰려면 설정의 모델 연결에서 바꿉니다.",
+              "To use an API key or your own endpoint instead of the app's sign-in, change it under Settings, Model connections.",
             )}
           </p>
         </div>

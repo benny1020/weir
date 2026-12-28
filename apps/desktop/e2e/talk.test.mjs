@@ -93,7 +93,7 @@ test("someone asks an agent about a run that ended long ago", async () => {
     await dialog.getByRole("button", { name: "다시 실행", exact: true }).click();
     await until("the approval", async () => (await call("runs.get", { id })).wait?.step === "final-approval");
     const v = await call("runs.get", { id });
-    assert.equal(v.messages.find((m) => m.proposal).status, "applied");
+    assert.equal(v.messages.find((m) => m.proposal?.task).status, "applied");
     assert.equal(v.agent_runs.filter((a) => a.step === "build").length, 2);
     // The map shows what is done again and what still counts.
     await p.getByText("9개 중 8개 완료").waitFor();

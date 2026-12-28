@@ -1,3 +1,4 @@
+import type { Reach } from "./access";
 export type Json = any;
 export type Seats = 0 | 1 | "risk";
 export interface Harness {
@@ -195,15 +196,8 @@ export interface Part {
 export interface Conversation {
   run: { id: number; title: string; status: string; pipeline: string };
   step: { id: string; name: string; code: boolean };
-  agent: {
-    id: string;
-    name: string;
-    model: string;
-    runner: string;
-    color: string;
-    connection: string | null;
-    update: string;
-  };
+  agent: { id: string; name: string; color: string };
+  reach: Reach;
   work: {
     id: number;
     status: string;

@@ -1,31 +1,12 @@
-//! The real way Claude Code is started and read, with a stand-in for the tool itself. The only test in this file,
-//! because the place of the tool is looked up once per process.
+//! The real way Claude Code is started and read, with a stand-in for the tool itself.
 mod common;
 use common::*;
 use serde_json::{Value, json};
 
-/// A model's command line tool that says what the test wants. Has to be in place before the first search for it.
-fn stand_in(body: &str) -> tempfile::TempDir {
-    {
-        let bin = std::env::temp_dir().join(format!("weir-bin-{}", std::process::id()));
-        std::fs::create_dir_all(&bin).unwrap();
-        let tool = bin.join("claude");
-        std::fs::write(&tool, "#!/bin/sh\nexec sh \"$(cat \"$PWD/../../stand-in\")/claude.sh\" \"$@\"\n").unwrap();
-        std::fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-        unsafe {
-            std::env::set_var("PATH", path);
-            std::env::set_var("WEIR_NO_LOGIN_PATH", "1")
-        }
-    }
-    let d = tempfile::tempdir().unwrap();
-    std::fs::write(d.path().join("claude.sh"), body).unwrap();
-    d
-}
-
 #[tokio::test]
 async fn claude_code_is_followed_word_by_word_and_only_reads() {
     let d = stand_in(
+        "claude",
         r#"dir=$(dirname "$0"); printf '%s\n' "$@" > "$dir/args"; echo "$GIT_OPTIONAL_LOCKS" > "$dir/locks"; cat > "$dir/in"
 case "$*" in
 *--include-partial-messages*) cat "$dir/talk.jsonl" ;;
@@ -55,11 +36,10 @@ esac
         .unwrap();
     let one =
         "version: 1\nname: One\nrepository: shop\nsteps:\n  - { id: look, use: core/agent, agents: [helper@1] }\n";
-    let at = d.path().display().to_string();
     let l = Lab::with(one, json!({}), |home| {
         let agent = "name: Helper\nrunner: claude-code\nmodel: claude-opus-5-6\ntools: [\"Bash(npm test)\"]\nmcp:\n  tracker: { command: tracker, args: [--write] }\n";
         write(home.join("agents/helper/1.yml"), agent);
-        write(home.parent().unwrap().join("data/stand-in"), &at);
+        put_in(home, &d);
     })
     .await;
     let id = l.start("Look");

@@ -18,7 +18,7 @@ use crate::git;
 use crate::model::*;
 use crate::people::{me, said};
 use crate::prompt::{self, cut};
-use crate::runner::{self, Done, Note, Trouble, chat_schema};
+use crate::runner::{Done, Note, Trouble, chat_schema};
 use crate::store::now;
 use crate::ws::Snapshot;
 
@@ -54,6 +54,7 @@ struct Answer {
     proposal: Option<Value>,
     cost: Option<f64>,
     tokens: u64,
+    access: String,
 }
 
 impl Core {
@@ -286,6 +287,7 @@ impl Core {
             proposal: offer(&d.result, doc.as_ref(), step, approval.is_some()),
             cost: d.cost_usd,
             tokens: d.tokens,
+            access: d.access,
         })
     }
 
@@ -525,13 +527,7 @@ impl Core {
                 ("stopped", text.clone(), None, ids("RUN_FINISHED"))
             }
             Err(e) => {
-                let code = match e.downcast_ref() {
-                    Some(Stopped(Trouble::SignIn(_))) => "sign-in",
-                    Some(Stopped(Trouble::Model(_))) => "model",
-                    Some(Stopped(Trouble::Quota(_))) => "quota",
-                    Some(Stopped(Trouble::Timeout)) => "timeout",
-                    _ => "other",
-                };
+                let code = e.downcast_ref().map_or("other", |Stopped(t)| t.code());
                 parts.push(json!({"kind": "trouble", "code": code}));
                 let mut out = ids("RUN_ERROR");
                 out["message"] = format!("{e:#}").into();
@@ -542,12 +538,13 @@ impl Core {
         if !text.is_empty() {
             self.event(to.run, m, json!({"type": "TEXT_MESSAGE_END", "messageId": m.to_string()}))
         }
-        let (proposal, cost, tokens) =
-            answer.map_or((None, None, 0), |a| (a.proposal.map(|p| p.to_string()), a.cost, a.tokens as i64));
+        let (proposal, cost, tokens, access) = answer.map_or((None, None, 0, None), |a| {
+            (a.proposal.map(|p| p.to_string()), a.cost, a.tokens as i64, Some(a.access))
+        });
         let kept = self.db.exec(
             "UPDATE messages SET status = ?2, body = ?3, proposal = ?4, parts = ?5, cost_usd = ?6, tokens = ?7, \
-             ended_at = ?8 WHERE id = ?1",
-            params![m, status, body, proposal, Value::Array(parts).to_string(), cost, tokens, now()],
+             access = ?8, ended_at = ?9 WHERE id = ?1",
+            params![m, status, body, proposal, Value::Array(parts).to_string(), cost, tokens, access, now()],
         );
         if let Err(e) = kept {
             last = ids("RUN_ERROR");
@@ -705,8 +702,8 @@ impl Core {
         Ok(json!({
             "run": {"id": run, "title": r["title"], "status": r["status"], "pipeline": r["pipeline"]},
             "step": {"id": step, "name": place.title(), "code": place.writes_code()},
-            "agent": {"id": agent, "name": a.name, "model": a.model, "runner": a.runner, "color": a.color,
-                "connection": a.connection, "update": runner::update_command(&a.runner)},
+            "agent": {"id": agent, "name": a.name, "color": a.color},
+            "reach": self.reach(a)?,
             "work": work.map(|w| json!({
                 "id": w["id"],
                 "status": w["status"],

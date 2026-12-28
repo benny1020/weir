@@ -126,6 +126,7 @@ impl Core {
 
             "connections.save" => self.save_connection(&p),
             "connections.delete" => self.delete_connection(p.s("id")?),
+            "connections.use" => self.use_connection(&p),
             "connections.list" => self.list_connections(),
             "connections.probe" => Ok(self.probe_tools().await),
             "connections.test" => self.try_model(&p).await,

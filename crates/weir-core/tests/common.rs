@@ -160,6 +160,26 @@ impl Lab {
     }
 }
 
+/// A model's command line tool that does what the test wants. It has to be there before the first search for a tool,
+/// because the places to look are found once per process. [`put_in`] says which lab it belongs to.
+pub fn stand_in(tool: &str, body: &str) -> tempfile::TempDir {
+    let bin = std::env::temp_dir().join(format!("weir-bin-{}", std::process::id()));
+    std::fs::create_dir_all(&bin).unwrap();
+    let at = bin.join(tool);
+    std::fs::write(&at, format!("#!/bin/sh\nexec sh \"$(cat \"$PWD/../../stand-in\")/{tool}.sh\" \"$@\"\n")).unwrap();
+    std::fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    unsafe {
+        std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()));
+        std::env::set_var("WEIR_NO_LOGIN_PATH", "1")
+    }
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join(format!("{tool}.sh")), body).unwrap();
+    d
+}
+pub fn put_in(home: &Path, stand_in: &tempfile::TempDir) {
+    write(home.parent().unwrap().join("data/stand-in"), &stand_in.path().display().to_string())
+}
+
 pub fn says(title: &str, body: &str) -> Value {
     json!({"result": {"title": title, "conclusion": format!("{title}."), "body": body, "verdict": "none"}})
 }

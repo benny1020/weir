@@ -1,19 +1,13 @@
 import { useMemo, useState } from "react";
 import { call, download, go, inApp, pickFile, pickTarget, refresh, toast, useAction, useCore } from "../lib/core";
 import { useCrew } from "../lib/crew";
-import { freeId, setTop } from "../lib/edit";
+import { freeId, slug, setTop } from "../lib/edit";
 import type { Json, Step } from "../lib/types";
 import { pickWord, t } from "../lib/words";
 import { openUrl } from "../lib/core";
 import { Icon } from "../ui/icons";
 import { PipelineMap, triggerWord } from "../ui/Map";
 import { Button, Dialog, Empty, Labelled, Loading, Switch } from "../ui/parts";
-
-const slug = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
 
 export function PipelinesPage() {
   const { data } = useCore<Json[]>("pipelines.list"),

@@ -70,7 +70,11 @@ ALTER TABLE messages ADD COLUMN parts TEXT;
 ALTER TABLE messages ADD COLUMN cost_usd REAL;
 ALTER TABLE messages ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE messages ADD COLUMN ended_at TEXT;
+ALTER TABLE messages ADD COLUMN access TEXT;
 ALTER TABLE agent_runs ADD COLUMN session_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_runs ADD COLUMN access TEXT;
+UPDATE agent_runs SET access = (SELECT json_extract(r.snapshot, '$.agents.\"' || agent_runs.agent || '\".connection') \
+    FROM runs r WHERE r.id = agent_runs.run_id);
 UPDATE messages SET agent = (SELECT json_extract(s.value, '$.agents[0].use') FROM runs r, \
     json_each(r.snapshot, '$.pipeline.steps') s WHERE r.id = messages.run_id \
     AND json_extract(s.value, '$.id') = messages.step);

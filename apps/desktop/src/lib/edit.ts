@@ -142,6 +142,12 @@ export const setPath = (text: string, path: string[], value: Json) =>
         : doc.createNode(clean(value));
     doc.setIn(path, node);
   });
+/** A short name for files and settings. Empty when nothing of the text can be used. */
+export const slug = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 export const freeId = (taken: string[], base: string) => {
   if (!taken.includes(base)) return base;
   for (let n = 2; ; n++) if (!taken.includes(`${base}-${n}`)) return `${base}-${n}`;

@@ -8,23 +8,25 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::{P, tempdir};
+use crate::access::{self, Access, ApiKey, AppLogin};
 use crate::check::valid_id;
 use crate::engine::Core;
+use crate::git;
 use crate::model::*;
-use crate::{git, runner};
+use crate::runner::{self, tools};
 
 impl Core {
     /// Saves a connection, and its key apart from it in the secret store.
     pub(super) fn save_connection(&self, p: &P) -> Result<Value> {
         let c: Connection = serde_json::from_value(p.0["connection"].clone())?;
-        if !valid_id(&c.id) {
-            bail!("the short name uses a-z, 0-9, - and _")
+        if !valid_id(&c.id) || c.id == access::LOGIN {
+            bail!("the short name uses a-z, 0-9, - and _, and is not `{}`", access::LOGIN)
         }
         if let Some(why) = c.address_problem() {
             bail!(why)
         }
         if let Some(k) = p.o("key") {
-            self.secrets.set(&format!("connection/{}", c.id), k)?
+            self.secrets.set(&access::key_name(&c.id), k)?
         }
         let mut s = self.ws.settings()?;
         s.connections.retain(|x| x.id != c.id);
@@ -36,39 +38,64 @@ impl Core {
     pub(super) fn delete_connection(&self, id: &str) -> Result<Value> {
         let mut s = self.ws.settings()?;
         s.connections.retain(|x| x.id != id);
+        s.access.retain(|_, x| x != id);
         self.ws.save_settings(&s)?;
-        self.secrets.delete(&format!("connection/{id}"))?;
+        self.secrets.delete(&access::key_name(id))?;
+        Ok(json!({}))
+    }
+
+    /// Changes how every agent of a provider gets to its model, except those that have chosen for themselves.
+    pub(super) fn use_connection(&self, p: &P) -> Result<Value> {
+        let provider: Provider = serde_json::from_value(p.0["provider"].clone())?;
+        let id = p.s("id")?;
+        let mut s = self.ws.settings()?;
+        if id == access::LOGIN {
+            s.access.remove(&provider);
+        } else {
+            if !s.connections.iter().any(|c| c.id == id && c.provider == provider) {
+                bail!("there is no such connection for this provider")
+            }
+            s.access.insert(provider, id.into());
+        }
+        self.ws.save_settings(&s)?;
         Ok(json!({}))
     }
 
     pub(super) fn list_connections(&self) -> Result<Value> {
-        let connections = self.ws.settings()?.connections;
-        let list = connections.iter().map(|c| {
-            let has_key = self.secrets.names().contains(&format!("connection/{}", c.id));
-            json!({"connection": c, "has_key": has_key})
+        let s = self.ws.settings()?;
+        let keys = self.secrets.names();
+        let list = s.connections.iter().map(|c| {
+            json!({
+                "connection": c,
+                "has_key": keys.contains(&access::key_name(&c.id)),
+                "used": s.access.get(&c.provider) == Some(&c.id),
+            })
         });
         Ok(list.collect())
     }
 
     /// Which of the command line tools are there.
     pub(super) async fn probe_tools(&self) -> Value {
-        json!({"claude": runner::probe("claude-code").await, "codex": runner::probe("codex").await})
+        let [claude, codex] = &tools::TOOLS;
+        let (claude, codex) = tokio::join!(claude.probe(), codex.probe());
+        json!([claude, codex])
     }
 
     /// One short question to a model through a connection, to see that it answers.
     pub(super) async fn try_model(self: &Arc<Self>, p: &P<'_>) -> Result<Value> {
-        let runner_name = p.s("runner")?;
-        let connection = match p.0.get("connection").filter(|c| c.is_object()) {
-            None => None,
+        let access: Box<dyn Access> = match p.0.get("connection").filter(|c| c.is_object()) {
+            None => Box::new(AppLogin),
             Some(c) => {
                 let c: Connection = serde_json::from_value(c.clone())?;
-                let k = p.o("key").map(str::to_string).or_else(|| self.secrets.get(&format!("connection/{}", c.id)));
-                Some((c, k))
+                Box::new(match p.o("key") {
+                    Some(k) => ApiKey::new(c, Some(k.into())),
+                    None => ApiKey::saved(&c, self.secrets.as_ref()),
+                })
             }
         };
         let a = Agent {
             name: "test".into(),
-            runner: runner_name.into(),
+            runner: p.s("runner")?.into(),
             model: p.o("model").unwrap_or("").into(),
             effort: Some("low".into()),
             ..Default::default()
@@ -96,7 +123,7 @@ impl Core {
                 live: false,
                 resume: None,
                 walls: &walls,
-                connection,
+                access: access.as_ref(),
                 secrets: BTreeMap::new(),
                 limit: std::time::Duration::from_secs(90),
                 budget: Some(0.5),
@@ -113,21 +140,13 @@ impl Core {
         let _ = std::fs::remove_dir_all(dir);
         Ok(match r {
             Ok(d) => json!({"ok": true, "tokens": d.tokens, "cost_usd": d.cost_usd}),
-            Err(t) => {
-                let kind = match &t {
-                    runner::Trouble::SignIn(_) => "sign-in",
-                    runner::Trouble::Model(_) => "model",
-                    runner::Trouble::Quota(_) => "quota",
-                    _ => "other",
-                };
-                json!({"ok": false, "kind": kind, "error": t.to_string()})
-            }
+            Err(t) => json!({"ok": false, "kind": t.code(), "error": t.to_string()}),
         })
     }
 
     /// The names of saved secrets. Connection keys are handled with their connection.
     pub(super) fn list_secrets(&self) -> Value {
-        self.secrets.names().into_iter().filter(|n| !n.starts_with("connection/")).collect()
+        self.secrets.names().into_iter().filter(|n| !n.starts_with(access::KEYS)).collect()
     }
 
     pub(super) fn get_settings(&self) -> Result<Value> {
@@ -140,6 +159,7 @@ impl Core {
         git::globs(&s.protected)?;
         let old = self.ws.settings()?;
         s.connections = old.connections;
+        s.access = old.access;
         s.develop = old.develop;
         self.ws.save_settings(&s)?;
         Ok(json!({}))

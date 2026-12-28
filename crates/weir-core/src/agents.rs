@@ -10,6 +10,7 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+use crate::access::{self, Access};
 use crate::engine::{Core, Outcome, State};
 use crate::expr::{self, text};
 use crate::git;
@@ -160,22 +161,12 @@ impl Core {
                 Ok(v) => ok.push((name, v)),
                 Err(Trouble::Cancelled) => return Ok(Outcome::Cancelled),
                 Err(Trouble::Budget) => return Ok(Outcome::Limit("the cost limit of this step was reached".into())),
-                Err(t @ (Trouble::SignIn(_) | Trouble::Model(_) | Trouble::Quota(_))) => {
-                    let a = &snap.agents[&u];
-                    let need = match t {
-                        Trouble::SignIn(_) => "sign-in",
-                        Trouble::Quota(_) => "quota",
-                        _ => "model",
-                    };
-                    return Ok(Outcome::Fix(json!({
-                        "message": format!("{name}: {t}"),
-                        "need": need,
-                        "agent": name,
-                        "runner": a.runner,
-                        "model": a.model,
-                        "connection": a.connection,
-                        "update": runner::update_command(&a.runner),
-                    })));
+                Err(t) if t.needs_person() => {
+                    let mut fix = self.reach(&snap.agents[&u])?;
+                    fix["message"] = format!("{name}: {t}").into();
+                    fix["need"] = t.code().into();
+                    fix["agent"] = name.into();
+                    return Ok(Outcome::Fix(fix));
                 }
                 Err(t) => return Ok(Outcome::Failed(format!("{name}: {t}"))),
             }
@@ -576,29 +567,21 @@ impl Core {
         on: &mut (dyn FnMut(Note) + Send),
     ) -> Result<Result<runner::Done, Trouble>> {
         let id = s.run["id"].as_i64().unwrap();
-        let connection = match &agent.connection {
-            None => None,
-            Some(c) => {
-                let c = s
-                    .snap
-                    .settings
-                    .connections
-                    .iter()
-                    .find(|x| &x.id == c)
-                    .with_context(|| format!("connection `{c}` is gone"))?;
-                if let Some(m) = self.month_over(c)? {
-                    return Ok(Err(Trouble::Other(m)));
-                }
-                Some((c.clone(), self.secrets.get(&format!("connection/{}", c.id))))
-            }
+        // As it is set now and not as it was when the run began, so that a person who puts it right can go on.
+        let access = match access::of(agent, &self.ws.settings()?, self.secrets.as_ref()) {
+            Ok(a) => a,
+            Err(why) => return Ok(Err(Trouble::SignIn(why))),
         };
+        if let Some(m) = self.month_over(access.as_ref())? {
+            return Ok(Err(Trouble::Quota(m)));
+        }
         let secrets: BTreeMap<String, String> = agent
             .mcp
             .values()
             .flat_map(|m| m.secrets.values())
             .filter_map(|n| self.secrets.get(n).map(|v| (n.clone(), v)))
             .collect();
-        let hide = Redact::new(secrets.values().cloned().chain(connection.iter().filter_map(|c| c.1.clone())));
+        let hide = Redact::new(secrets.values().cloned().chain(access.endpoint().map(|e| e.key.into())));
         let walls = self.walls(s.run, s.snap);
         let minutes = q.limits.and_then(|l| l.minutes).unwrap_or(60.0);
         let mut heard = |n: Note| on(n.map(|t| hide.text(t)));
@@ -622,7 +605,7 @@ impl Core {
                 live: q.live,
                 resume: q.resume,
                 walls: &walls,
-                connection,
+                access: access.as_ref(),
                 secrets,
                 limit: Duration::from_secs_f64((minutes * 60.0).clamp(5.0, 86_400.0)),
                 budget: q.limits.and_then(|l| l.cost_usd),
@@ -636,6 +619,9 @@ impl Core {
             &demo_key,
         )
         .await;
+        if let Ok(d) = &mut out {
+            d.access = access.id().into()
+        }
         if let Ok(d) = &mut out
             && d.all_turns
         {
@@ -662,8 +648,9 @@ impl Core {
                     params![s.sr, cost, tokens],
                 )?;
                 t.execute(
-                    "UPDATE agent_runs SET cost_usd = coalesce(cost_usd, 0) + ?2, tokens = tokens + ?3 WHERE id = ?1",
-                    params![q.ar, cost, tokens],
+                    "UPDATE agent_runs SET cost_usd = coalesce(cost_usd, 0) + ?2, tokens = tokens + ?3, access = ?4 \
+                     WHERE id = ?1",
+                    params![q.ar, cost, tokens, d.access],
                 )
                 .map_err(Into::into)
             })?;
@@ -674,24 +661,28 @@ impl Core {
         }))
     }
 
-    /// The monthly limit of a connection.
-    fn month_over(&self, c: &Connection) -> Result<Option<String>> {
-        let Some(max) = c.monthly_usd else { return Ok(None) };
+    /// What the window needs to say how an agent gets to its model, and what helps when it cannot.
+    pub(crate) fn reach(&self, a: &Agent) -> Result<Value> {
+        Ok(json!({
+            "runner": a.runner,
+            "model": a.model,
+            "connection": access::name(a, &self.ws.settings()?),
+            "fixes": runner::tools::fixes(&a.runner),
+        }))
+    }
+
+    /// The limit for a month, over all runs and conversations.
+    fn month_over(&self, a: &dyn Access) -> Result<Option<String>> {
+        let Some(max) = a.monthly_usd() else { return Ok(None) };
         let from = chrono::Utc::now().format("%Y-%m-01").to_string();
-        let used = self
-            .db
-            .rows(
-                "SELECT a.agent, a.cost_usd, r.snapshot FROM agent_runs a JOIN runs r ON r.id = a.run_id \
-                 WHERE a.started_at >= ?1 AND a.cost_usd > 0 \
-                 UNION ALL SELECT m.agent, m.cost_usd, r.snapshot FROM messages m JOIN runs r ON r.id = m.run_id \
-                 WHERE m.created_at >= ?1 AND m.cost_usd > 0",
-                [from],
-            )?
-            .iter()
-            .filter(|r| r["snapshot"]["agents"][r["agent"].as_str().unwrap_or("")]["connection"] == c.id.as_str())
-            .filter_map(|r| r["cost_usd"].as_f64())
-            .sum::<f64>();
-        Ok((used >= max).then(|| format!("connection {} has used ${used:.2} of its ${max:.2} for this month", c.name)))
+        let used = self.db.row(
+            "SELECT coalesce(sum(cost_usd), 0.0) AS usd FROM ( \
+             SELECT cost_usd FROM agent_runs WHERE access = ?1 AND started_at >= ?2 \
+             UNION ALL SELECT cost_usd FROM messages WHERE access = ?1 AND created_at >= ?2)",
+            params![a.id(), from],
+        )?;
+        let used = used.and_then(|r| r["usd"].as_f64()).unwrap_or(0.0);
+        Ok((used >= max).then(|| format!("connection {} has used ${used:.2} of its ${max:.2} for this month", a.id())))
     }
 
     fn repo_command(&self, s: &Scene, cmd: &str) -> Result<String> {

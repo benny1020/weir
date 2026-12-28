@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { LOGIN, toolOf } from "../lib/access";
 import { call, forget, go, refresh, saveText, toast, useAction, useCore, useKept } from "../lib/core";
 import { modelWord } from "../lib/crew";
 import { freeId, setPath } from "../lib/edit";
@@ -18,12 +19,6 @@ import {
   Switch,
   Text,
 } from "../ui/parts";
-
-/** The models offered here. Any other name can be typed in. */
-export const MODELS: Record<string, string[]> = {
-  "claude-code": ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
-  codex: ["gpt-6.3-astra", "gpt-6.2", "gpt-6.1-sol"],
-};
 
 export function AgentsPage({ id }: { id?: string }) {
   const { data } = useCore<AgentInfo[]>("agents.list"),
@@ -194,8 +189,10 @@ function Form({
         .map((e: Json) => [e.use, `${e.title || e.id} (${t("시험 단계", "experimental")})`]),
     ),
   ] as [string, string][];
-  const own = conns?.filter((c) => (c.connection.provider === "claude" ? "claude-code" : "codex") === a.runner) ?? [],
-    models = [...new Set([...(MODELS[a.runner] ?? []), ...(a.model ? [a.model] : [])])],
+  const tool = toolOf(a.runner),
+    keys = conns?.filter((c) => c.connection.provider === tool?.provider) ?? [],
+    login = t("앱 로그인", "The app's sign-in"),
+    models = [...new Set([...(tool?.models ?? []), ...(a.model ? [a.model] : [])])],
     h = a.harness ?? {};
   const pathsHelp = t("한 줄에 하나씩. 예: src/**", "One on each line, such as src/**");
   return (
@@ -258,7 +255,8 @@ function Form({
                       onChange={(e) => {
                         const r = e.target.value;
                         let x = setPath(text, ["runner"], r);
-                        if (MODELS[r]) x = setPath(x, ["model"], MODELS[r][0]);
+                        const to = toolOf(r);
+                        if (to) x = setPath(x, ["model"], to.models[0]);
                         setText(setPath(x, ["connection"], null));
                       }}
                     >
@@ -304,12 +302,20 @@ function Form({
                   </Labelled>
                 </div>
                 <div style={{ flex: "1 1 160px" }}>
-                  <Labelled label={t("연결", "Connection")}>
-                    <select value={a.connection ?? ""} onChange={(e) => set("connection", e.target.value)}>
-                      <option value="">{t("로그인된 계정", "The signed-in account")}</option>
-                      {own.map((c) => (
+                  <Labelled label={t("모델 연결", "Model connection")}>
+                    <select
+                      value={a.connection ?? ""}
+                      disabled={!tool}
+                      onChange={(e) => set("connection", e.target.value)}
+                    >
+                      <option value="">
+                        {t("설정대로", "As in the settings")}
+                        {tool && ` (${keys.find((c) => c.used)?.connection.name ?? login})`}
+                      </option>
+                      {tool && <option value={LOGIN}>{login}</option>}
+                      {keys.map((c) => (
                         <option key={c.connection.id} value={c.connection.id}>
-                          {c.connection.name}
+                          {t(`API 키: ${c.connection.name}`, `API key: ${c.connection.name}`)}
                         </option>
                       ))}
                     </select>

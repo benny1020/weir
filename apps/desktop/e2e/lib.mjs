@@ -31,7 +31,16 @@ export async function open({
   const core = spawn(
     process.env.WEIR_BIN ?? join(root, "target/debug/weir"),
     [...args, "--ui", join(root, "apps/desktop/dist")],
-    { env: { ...process.env, WEIR_NO_LOGIN_PATH: "1", ...(fast ? { WEIR_DEMO_FAST: "1" } : {}), ...env(dir) } },
+    // Keys saved in a test stay out of the person's keychain.
+    {
+      env: {
+        ...process.env,
+        WEIR_NO_LOGIN_PATH: "1",
+        WEIR_SECRETS: "memory",
+        ...(fast ? { WEIR_DEMO_FAST: "1" } : {}),
+        ...env(dir),
+      },
+    },
   );
   // Also when a test fails halfway, or the whole run is stopped.
   const end = () => core.kill("SIGKILL");

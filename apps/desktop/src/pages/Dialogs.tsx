@@ -1,8 +1,9 @@
 // Dialogs and cards that several pages show.
 import { useState } from "react";
+import { type Reach, type Trouble, wayOf } from "../lib/access";
 import { go, toast } from "../lib/core";
 import { stepStatus } from "../lib/standing";
-import type { Json, RunView, Step } from "../lib/types";
+import type { RunView, Step } from "../lib/types";
 import { t } from "../lib/words";
 import { Button, Dialog, Labelled } from "../ui/parts";
 
@@ -122,48 +123,23 @@ export function Again({
 }
 
 /** Something on this computer stands in the way. Say what to do, and try again afterwards. */
-export function Need({ p, busy, onRetry, retry }: { p: Json; busy: boolean; onRetry: () => void; retry?: string }) {
-  const claude = p.runner === "claude-code",
-    tool = claude ? "Claude Code" : p.runner === "codex" ? "Codex" : p.runner;
-  const command = {
-    "sign-in": claude ? "claude auth login" : "codex login",
-    model: p.update ?? (claude ? "claude update" : "npm install -g @openai/codex@latest"),
-  }[p.need as "sign-in" | "model"];
-  const quota = p.need === "quota";
+export function Need({
+  p,
+  busy,
+  onRetry,
+  retry,
+}: {
+  p: Reach & { need: Trouble; message: string };
+  busy: boolean;
+  onRetry: () => void;
+  retry?: string;
+}) {
+  const way = wayOf(p),
+    command = way.command(p, p.need);
   return (
     <>
-      <p style={{ fontSize: 15 }}>
-        {quota
-          ? t(
-              `${p.connection ? `연결 "${p.connection}"` : tool}의 사용 한도를 다 썼습니다. 풀리는 시간이 지난 뒤 이어 가거나, 에이전트를 다른 모델로 바꾸세요. 한 일은 그대로 있습니다.`,
-              `${p.connection ? `The connection "${p.connection}"` : tool} has used up its limit. Go on when it is available again, or give the agent another model. Nothing that was done is lost.`,
-            )
-          : p.connection
-            ? p.need === "sign-in"
-              ? t(
-                  `연결 "${p.connection}"의 키를 받아 주지 않습니다.`,
-                  `The connection "${p.connection}" refuses its key.`,
-                )
-              : t(
-                  `연결 "${p.connection}"에서 ${p.model} 모델을 쓸 수 없습니다.`,
-                  `The connection "${p.connection}" does not have ${p.model}.`,
-                )
-            : p.need === "sign-in"
-              ? t(
-                  `${tool} 로그인이 없거나 만료됐습니다. 터미널에서 다시 로그인한 뒤 이어 가세요.`,
-                  `${tool} is not signed in, or its sign-in has expired. Sign in again in a terminal, then go on.`,
-                )
-              : t(
-                  `${tool}에서 ${p.model} 모델을 쓸 수 없습니다. 도구가 오래됐다면 올린 뒤 이어 가고, 아니면 에이전트의 모델을 바꾸세요.`,
-                  `${tool} cannot use ${p.model}. Update the tool if it is old, or give the agent another model.`,
-                )}
-      </p>
-      {quota && (
-        <p className="note" style={{ margin: 0 }}>
-          {p.message}
-        </p>
-      )}
-      {!p.connection && !quota && (
+      <p style={{ fontSize: 15 }}>{way.says(p)[p.need]}</p>
+      {command && (
         <div className="row card" style={{ padding: "8px 8px 8px 14px" }}>
           <code className="mono grow">{command}</code>
           <Button
@@ -183,7 +159,8 @@ export function Need({ p, busy, onRetry, retry }: { p: Json; busy: boolean; onRe
         </Button>
         <Button onClick={() => go("settings", "models")}>{t("모델 연결 보기", "Model connections")}</Button>
       </div>
-      <details className="sub">
+      {/* When a limit ends is only said in the error. */}
+      <details className="sub" open={p.need === "quota"}>
         <summary style={{ cursor: "pointer" }}>{t("받은 오류", "The error")}</summary>
         <p className="mono" style={{ overflowWrap: "anywhere", marginTop: 6 }}>
           {p.message}

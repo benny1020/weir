@@ -5,8 +5,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+use crate::access::LOGIN;
 use crate::expr;
 use crate::model::*;
+use crate::runner::tools;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Issue {
@@ -445,7 +447,6 @@ fn entry(uses: &str, kind: Kind, with: &Obj, known: &Known, bad: &mut dyn FnMut(
 }
 
 /// Runners that come with the app and the models offered for each.
-pub const RUNNERS: [&str; 3] = ["claude-code", "codex", "demo"];
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub const RESULT_PARTS: [&str; 7] = ["conclusion", "body", "decisions", "risks", "checks", "files", "findings"];
 
@@ -455,8 +456,10 @@ pub fn check_agent(a: &Agent, connections: &[Connection], known: &Known) -> Vec<
     if a.name.trim().is_empty() {
         bad("give the agent a `name`".into())
     }
-    if !RUNNERS.contains(&a.runner.as_str()) && known.entries.get(at(&a.runner).0).is_none_or(|e| e.0 != Kind::Runner) {
-        bad(format!("`runner` is one of {} or an installed runner extension", RUNNERS.join(", ")))
+    let tool = tools::find(&a.runner);
+    if tool.is_none() && a.runner != "demo" && known.entries.get(at(&a.runner).0).is_none_or(|e| e.0 != Kind::Runner) {
+        let names: Vec<&str> = tools::TOOLS.iter().map(|t| t.runner).collect();
+        bad(format!("`runner` is one of {} or an installed runner extension", names.join(", ")))
     }
     let m = a.model.to_lowercase();
     match a.runner.as_str() {
@@ -469,13 +472,10 @@ pub fn check_agent(a: &Agent, connections: &[Connection], known: &Known) -> Vec<
     {
         bad(format!("`effort` is one of {}", EFFORTS.join(", ")))
     }
-    if let Some(c) = &a.connection {
+    if let Some(c) = a.connection.as_ref().filter(|c| *c != LOGIN) {
         match connections.iter().find(|x| &x.id == c) {
             None => bad(format!("there is no connection called `{c}`")),
-            Some(x)
-                if (x.provider == Provider::Claude && a.runner == "codex")
-                    || (x.provider == Provider::Openai && a.runner == "claude-code") =>
-            {
+            Some(x) if tool.is_some_and(|t| t.provider != x.provider) => {
                 bad(format!("connection `{c}` is for the other provider"))
             }
             _ => {}

@@ -2,14 +2,14 @@
 //!
 //! There is no command that approves anything. Approving takes a person at the window.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use weir_core::engine::{Core, Options};
-use weir_core::secrets::Keychain;
+use weir_core::secrets::{Keychain, Memory, Secrets};
 use weir_core::{ext, scaffold};
 
 mod serve;
@@ -58,12 +58,20 @@ impl Args {
     }
 }
 
+/// `WEIR_SECRETS=memory` keeps them only as long as the program runs, for tests and for places without a keychain.
+fn secrets(data: &Path) -> Arc<dyn Secrets> {
+    if std::env::var("WEIR_SECRETS").is_ok_and(|v| v == "memory") {
+        return Arc::new(Memory::default());
+    }
+    Arc::new(Keychain { index: data.join("secrets.json") })
+}
+
 fn open(a: &Args) -> Result<Arc<Core>> {
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
     let data = a.flags.get("data").map_or_else(|| home.join("Library/Application Support/Weir"), PathBuf::from);
     Core::open(Options {
         home: a.flags.get("home").map_or_else(|| home.join("Weir"), PathBuf::from),
-        secrets: Arc::new(Keychain { index: data.join("secrets.json") }),
+        secrets: secrets(&data),
         data,
         demo: std::env::var("WEIR_DEMO_SCRIPT")
             .ok()

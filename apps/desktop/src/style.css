@@ -1930,3 +1930,46 @@ input[type="radio"] {
     transition: none !important;
   }
 }
+
+/* The ways of a tool to its model, one of them in use. */
+.ways {
+  overflow: hidden;
+}
+.way {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 0 12px 0 0;
+}
+.way + .way {
+  border-top: 1px solid var(--line);
+}
+.way > label {
+  display: flex;
+  flex: 1 1 220px;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 0 12px 14px;
+  cursor: pointer;
+}
+.way > label > span {
+  min-width: 0;
+}
+.way b {
+  display: block;
+  font-weight: 600;
+}
+.way .dot {
+  display: inline-block;
+  margin-right: 4px;
+}
+.way .under {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0 0 12px 42px;
+}
