@@ -83,7 +83,7 @@ export async function open({
       core.kill();
       await gone;
       process.off("exit", end);
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     },
   };
 }
