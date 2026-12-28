@@ -153,7 +153,6 @@ export function RunsPage({ pipeline }: { pipeline?: string }) {
                 <th className="num">{t("걸린 시간", "Time")}</th>
                 <th className="num">{t("비용", "Cost")}</th>
                 <th className="num">{t("시작", "Started")}</th>
-                <th />
               </tr>
             </thead>
             <tbody>
@@ -234,20 +233,6 @@ function Row({ r, own }: { r: RunRow; own: boolean }) {
       <td className="num">{span(r.created_at, r.ended_at)}</td>
       <td className="num">{money(r.cost_usd)}</td>
       <td className="num sub">{ago(r.created_at)}</td>
-      <td className="num" style={{ paddingLeft: 0, width: 40 }}>
-        {r.steps.some((s) => s.use === "core/agent" && s.status) && (
-          <Button
-            small
-            kind="ghost"
-            icon="msg"
-            name={t(`${r.title}: 에이전트와 대화`, `${r.title}: talk with its agents`)}
-            onClick={(e) => {
-              e.stopPropagation();
-              go("talk", r.id);
-            }}
-          />
-        )}
-      </td>
     </tr>
   );
 }

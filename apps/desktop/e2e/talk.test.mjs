@@ -27,8 +27,12 @@ test("someone asks an agent about a run that ended long ago", async () => {
     await w.go("#/history/demo");
     await p.getByRole("heading", { name: "개발 (시연) 이력" }).waitFor();
     assert.match(await p.locator(".facts").innerText(), /끝까지 간 비율\s*100%/);
-    // Straight from the list to the agent who wrote the code.
-    await p.getByRole("button", { name: "주문 취소 사유 입력 추가: 에이전트와 대화" }).click();
+    // From the list to the map, and from the agent on the map to its conversation.
+    await p.getByText("주문 취소 사유 입력 추가").click();
+    await p.getByText("9개 중 9개 완료").waitFor();
+    await p.getByRole("button", { name: "설계자와 대화" }).click();
+    await p.getByRole("region", { name: "설계자와 대화" }).waitFor();
+    await p.getByRole("button", { name: "개발자와 대화" }).click();
     const talk = p.getByRole("region", { name: "개발자와 대화" });
     await talk.getByText("사유를 고르지 않으면 취소할 수 없고").waitFor();
     await p.getByRole("button", { name: "무엇을 왜 바꿨나요?" }).click();

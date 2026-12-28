@@ -59,7 +59,7 @@ export function Talk({
   quote = "",
   clear,
   locked = false,
-  wide = false,
+  place = "approval",
 }: {
   view: RunView;
   step: string;
@@ -67,8 +67,10 @@ export function Talk({
   quote?: string;
   clear?: () => void;
   locked?: boolean;
-  wide?: boolean;
+  /** Beside an approval, beside the map of a run, or on the whole page. */
+  place?: "approval" | "map" | "page";
 }) {
+  const wide = place === "page";
   const run = view.run.id as number,
     { data, error, pending, writing } = useTalk(run, step, agent),
     [text, setText] = useKept(`message ${run} ${step} ${agent}`, ""),
@@ -114,28 +116,33 @@ export function Talk({
     asked = new Set(messages.filter((m) => m.role === "person").map((m) => m.body)),
     ideas = ideasFor(data).filter((x) => !asked.has(x));
   const showIdeas =
-    free && !text && ideas.length > 0 && (!last || (wide && last.status !== "failed" && !last.proposal));
+    free &&
+    !text &&
+    ideas.length > 0 &&
+    (!last || (place !== "approval" && last.status !== "failed" && !last.proposal));
   return (
     <section
       className={`talk ${wide ? "wide" : ""}`}
       aria-label={t(`${with_(data.agent.name, "과", "와")} 대화`, `Talk with ${data.agent.name}`)}
     >
-      <header data-tauri-drag-region>
-        <Face who={data.agent} size={wide ? 30 : 26} />
-        <div className="grow" style={{ minWidth: 0 }}>
-          <b className="cut">{data.agent.name}</b>
-          <span className="sub cut">
-            {[wide && data.step.name, modelWord(data.agent.model), data.agent.runner === "demo" && t("시연", "demo")]
-              .filter(Boolean)
-              .join(", ")}
-          </span>
-        </div>
-        {wide && (
-          <Button small kind="ghost" icon="file" onClick={() => go("runs", run, step)}>
-            {t("이 스텝 보기", "See this step")}
-          </Button>
-        )}
-      </header>
+      {place !== "map" && (
+        <header data-tauri-drag-region>
+          <Face who={data.agent} size={wide ? 30 : 26} />
+          <div className="grow" style={{ minWidth: 0 }}>
+            <b className="cut">{data.agent.name}</b>
+            <span className="sub cut">
+              {[wide && data.step.name, modelWord(data.agent.model), data.agent.runner === "demo" && t("시연", "demo")]
+                .filter(Boolean)
+                .join(", ")}
+            </span>
+          </div>
+          {wide && (
+            <Button small kind="ghost" icon="file" onClick={() => go("runs", run, step)}>
+              {t("이 스텝 보기", "See this step")}
+            </Button>
+          )}
+        </header>
+      )}
       <div
         ref={list}
         className="grow scroll"
@@ -148,8 +155,8 @@ export function Talk({
         }}
       >
         <div className="said">
-          {wide && data.work && <Work c={data} />}
-          {!wide && !messages.length && (
+          {place !== "approval" && data.work && <Work c={data} />}
+          {place === "approval" && !messages.length && (
             <p style={{ color: "var(--ink2)" }}>
               {t(
                 "마음에 안 드는 곳이나 궁금한 것을 말해 주세요. 문서에서 문장을 끌어 고르면 그 부분을 집어 말할 수 있습니다.",

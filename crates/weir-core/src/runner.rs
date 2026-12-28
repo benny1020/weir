@@ -89,6 +89,8 @@ pub struct Done {
     pub session: Option<String>,
     pub cost_usd: Option<f64>,
     pub tokens: u64,
+    /// `tokens` counts the whole conversation so far and not only this turn.
+    pub all_turns: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -423,6 +425,7 @@ async fn claude(job: AgentJob<'_>) -> Result<Done, Trouble> {
                             session: session.clone(),
                             cost_usd: d["total_cost_usd"].as_f64(),
                             tokens,
+                            ..Default::default()
                         });
                     }
                     return true;
@@ -608,6 +611,7 @@ async fn codex(job: AgentJob<'_>) -> Result<Done, Trouble> {
             session: session.or(job.resume),
             cost_usd: None,
             tokens: u["input_tokens"].as_u64().unwrap_or(0) + u["output_tokens"].as_u64().unwrap_or(0),
+            all_turns: true,
         }),
         (None, Some(_)) => Err(other("the agent finished without the requested result")),
         _ => Err(ended(end, said, &tail)),
@@ -657,6 +661,7 @@ async fn external(job: AgentJob<'_>, x: &Extension) -> Result<Done, Trouble> {
         session: r.result["session"].as_str().map(str::to_string),
         cost_usd: r.result["cost_usd"].as_f64(),
         tokens: r.result["tokens"].as_u64().unwrap_or(0),
+        ..Default::default()
     })
 }
 
@@ -713,6 +718,7 @@ async fn script(job: AgentJob<'_>, demo: &Value, key: &str) -> Result<Done, Trou
         session: Some(format!("demo-{name}")),
         cost_usd: t["cost_usd"].as_f64(),
         tokens: t["tokens"].as_u64().unwrap_or(0),
+        ..Default::default()
     })
 }
 

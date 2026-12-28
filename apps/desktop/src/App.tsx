@@ -109,7 +109,7 @@ export function App() {
   const pages: Record<string, () => ReactNode> = {
     inbox: () => (id ? <ReviewPage key={id} id={Number(id)} /> : <InboxPage />),
     start: () => <StartPage pipeline={id} />,
-    runs: () => (id ? <RunPage key={id} id={Number(id)} step={sub} /> : <RunsPage key="all" />),
+    runs: () => (id ? <RunPage key={id} id={Number(id)} step={sub} agent={who} /> : <RunsPage key="all" />),
     talk: () => <RunPage key={id} id={Number(id)} step={sub} talk={who ?? ""} />,
     history: () => <RunsPage key={id} pipeline={id} />,
     pipelines: () => (id ? <EditorPage key={id} id={id} /> : <PipelinesPage />),

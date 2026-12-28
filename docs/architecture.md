@@ -38,7 +38,18 @@ The core commits. Agents cannot write to `.git`.
 
 ## Approvals
 
-`people.rs` holds everything a person decides. An approval stores the versions and the commit that were shown, and refuses to go through when either has moved. The chat continues the agent's own conversation and can only propose. Applying a proposal makes a new version and runs the steps in between again.
+`people.rs` holds everything a person decides. An approval stores the versions and the commit that were shown, and refuses to go through when either has moved.
+
+## Conversations
+
+`talk.rs` lets people talk with any agent that has worked on a run, whatever became of the run. A conversation belongs to one agent in one step.
+
+- It resumes the agent's own session. When the command line tool has forgotten that session, the agent is told everything again from the database.
+- It only reads. The checkout of a finished run is put back in the same place on a detached head, because Claude Code finds a session by its folder, and is taken away ten minutes after the last answer. No branch is made or moved.
+- It can only propose. Beside an open approval, a proposal makes a new version of the document and the steps in between run again. Anywhere else it becomes the note for doing the step again, or new work. A person presses the button either way.
+- Only the agent of the document on screen holds up an approval while it answers.
+
+The window gets the answer as the events of [AG-UI](https://docs.ag-ui.com/concepts/events), wrapped as `{"type": "talk", "run", "message", "event"}`: `RUN_STARTED`, `TEXT_MESSAGE_*`, `REASONING_MESSAGE_CHUNK`, `TOOL_CALL_*`, then `RUN_FINISHED` or `RUN_ERROR`. A proposal is an `interrupt` outcome with the reason `weir:change`. `metadata.at` says where a piece belongs, so a window that opens in the middle or hears something twice still ends up with the right text. `apps/desktop/src/lib/agui.ts` adds the events up.
 
 ## Extensions
 

@@ -1,7 +1,7 @@
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Crew, type Kind, type Lane, type Layout, layout, type Node } from "../lib/map";
 import type { Step, Trigger } from "../lib/types";
-import { t } from "../lib/words";
+import { t, with_ } from "../lib/words";
 import { Icon, type IconName } from "./icons";
 import { Button, ProviderMark } from "./parts";
 
@@ -56,7 +56,13 @@ export function noteOf(s: Step): string {
       return s.use.split("@")[0];
   }
 }
-export const makeLayout = (steps: Step[], triggers: Trigger[], crew: (use: string) => Crew, fold?: number): Layout =>
+export const makeLayout = (
+  steps: Step[],
+  triggers: Trigger[],
+  crew: (use: string) => Crew,
+  fold?: number,
+  run?: boolean,
+): Layout =>
   layout(
     steps,
     triggers,
@@ -70,6 +76,7 @@ export const makeLayout = (steps: Step[], triggers: Trigger[], crew: (use: strin
       away: (to) => t(`${to.name || to.id}부터 다시`, `Back to ${to.name || to.id}`),
     },
     fold,
+    run,
   );
 
 export interface MapProps {
@@ -77,13 +84,23 @@ export interface MapProps {
   triggers: Trigger[];
   crew: (use: string) => Crew;
   selected?: string;
-  onSelect?: (id: string) => void;
+  /** The agent of the selected step that is looked at. */
+  picked?: string;
+  onSelect?: (id: string, agent?: string) => void;
   status?: Record<string, string>;
+  /** What a run adds to a step and its agents. With it the agents can be pressed on their own. */
+  marks?: Record<string, Mark>;
   onAdd?: (after: string | null, at: { x: number; y: number }) => void;
   adding?: string | null;
   tools?: ReactNode;
   children?: (place: (x: number, y: number) => { left: number; top: number }) => ReactNode;
   still?: boolean;
+}
+
+export interface Mark {
+  took?: string;
+  /** By agent: how its work stands and how many questions people have asked it. */
+  crew: Record<string, { state: string; said: number }>;
 }
 
 /** The same picture in the editor, in a run and in a template. */
@@ -92,28 +109,31 @@ export function PipelineMap({
   triggers,
   crew,
   selected,
+  picked,
   onSelect,
   status,
+  marks,
   onAdd,
   adding,
   tools,
   children,
   still,
 }: MapProps) {
-  const box = useRef<HTMLDivElement>(null),
+  const run = !!marks,
+    box = useRef<HTMLDivElement>(null),
     [size, setSize] = useState({ w: 0, h: 0 });
   // Of all the ways to fold it, take the one that can be drawn largest in this window.
   const l = useMemo(() => {
     if (still) steps = steps.map((s) => ({ ...s, group: undefined }));
-    let best = makeLayout(steps, triggers, crew, still ? 12 : undefined);
+    let best = makeLayout(steps, triggers, crew, still ? 12 : undefined, run);
     if (!size.w) return best;
     const scale = (x: Layout) => Math.min(1, (size.w - 20) / x.width, (size.h - (still ? 10 : 60)) / x.height);
     for (const fold of still ? [7, 5, 4] : [5, 4, 3]) {
-      const x = makeLayout(steps, triggers, crew, fold);
+      const x = makeLayout(steps, triggers, crew, fold, run);
       if (scale(x) > scale(best) * 1.04) best = x;
     }
     return best;
-  }, [steps, triggers, crew, size, still]);
+  }, [steps, triggers, crew, size, still, run]);
   const world = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ x: 12, y: 8, k: 1 });
   const v = useRef(view);
@@ -196,7 +216,7 @@ export function PipelineMap({
         className="world"
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, width: l.width, height: l.height }}
       >
-        <Scene l={l} selected={selected} onSelect={onSelect} status={status} />
+        <Scene l={l} selected={selected} picked={picked} onSelect={onSelect} status={status} marks={marks} />
         {onAdd &&
           l.nodes.map((n) => {
             const e = l.edges.find((x) => !x.back && x.from === n.id);
@@ -273,13 +293,17 @@ export function PipelineMap({
 const Scene = memo(function Scene({
   l,
   selected,
+  picked,
   onSelect,
   status,
+  marks,
 }: {
   l: Layout;
   selected?: string;
-  onSelect?: (id: string) => void;
+  picked?: string;
+  onSelect?: MapProps["onSelect"];
   status?: Record<string, string>;
+  marks?: Record<string, Mark>;
 }) {
   const wire = (e: Layout["edges"][number]) => {
     if (e.back) return "wire back";
@@ -340,6 +364,8 @@ const Scene = memo(function Scene({
           n={n}
           on={selected === n.id}
           status={status ? (status[n.id] ?? "later") : ""}
+          picked={selected === n.id ? picked : undefined}
+          mark={marks?.[n.id]}
           onSelect={onSelect}
         />
       ))}
@@ -370,23 +396,27 @@ const Arrow = ({ id, c }: { id: string; c: string }) => (
 );
 
 const statusIcon: Record<string, ReactNode> = {
-  done: <Icon name="check" size={14} width={2.5} />,
+  done: <Icon name="check" size={12} width={3} />,
   running: <span className="spin" />,
-  sleeping: <Icon name="clock" size={14} />,
-  waiting: <Icon name="hand" size={14} width={2} />,
-  failed: <Icon name="alert" size={14} width={2} />,
-  unclear: <Icon name="alert" size={14} width={2} />,
+  sleeping: <Icon name="clock" size={13} width={2.25} />,
+  waiting: <Icon name="hand" size={12} width={2.25} />,
+  failed: <Icon name="x" size={12} width={3} />,
+  unclear: <Icon name="alert" size={12} width={2.25} />,
 };
 const NodeBox = memo(function NodeBox({
   n,
   on,
   status,
+  picked,
+  mark,
   onSelect,
 }: {
   n: Node;
   on: boolean;
   status: string;
-  onSelect?: (id: string) => void;
+  picked?: string;
+  mark?: Mark;
+  onSelect?: MapProps["onSelect"];
 }) {
   const word =
     {
@@ -397,35 +427,75 @@ const NodeBox = memo(function NodeBox({
       skipped: t("건너뜀", "skipped"),
     }[status] ?? "";
   return (
-    <button
-      type="button"
+    <div
       className={`node ${n.kind} ${on ? "on" : ""} ${status ? `st-${status === "unclear" ? "failed" : status}` : ""}`}
       style={{ left: n.x, top: n.y, width: n.w, minHeight: n.h }}
-      aria-pressed={on}
-      aria-label={`${n.name}, ${laneWord(n.lane)}${word ? `, ${word}` : ""}`}
-      onClick={() => onSelect?.(n.id)}
     >
+      {/* Lies over the whole step, and under its agents. */}
+      <button
+        type="button"
+        className="cover"
+        aria-pressed={on}
+        aria-label={`${n.name}, ${laneWord(n.lane)}${word ? `, ${word}` : ""}`}
+        onClick={() => onSelect?.(n.id)}
+      />
       <header>
         <i>
           <Icon name={KIND_ICON[n.kind]} size={14} width={2} />
         </i>
         <b className="cut">{n.name}</b>
-        {statusIcon[status] ??
-          (n.lock && (
+        {mark?.took && status === "done" && <small>{mark.took}</small>}
+        {statusIcon[status] ? (
+          <span className="state">{statusIcon[status]}</span>
+        ) : (
+          n.lock && (
             <span style={{ color: "var(--ink3)" }} title={t("팀 표준이 정한 스텝", "Required by the team standard")}>
               <Icon name="lock" size={13} width={2} />
             </span>
-          ))}
+          )
+        )}
       </header>
-      {n.crew.map((c, i) => (
-        <span key={i} className="who">
-          <ProviderMark provider={c.provider} />
-          <span>
-            <b className="cut">{c.name}</b>
-            <small className="cut">{c.model}</small>
-          </span>
-        </span>
-      ))}
+      {n.crew.map((c, i) => {
+        const at = mark?.crew[c.use ?? ""],
+          body = (
+            <>
+              <ProviderMark provider={c.provider} />
+              <span>
+                <b className="cut">{c.name}</b>
+                <small className="cut">{c.model}</small>
+              </span>
+            </>
+          );
+        if (!at)
+          return (
+            <span key={i} className="who">
+              {body}
+            </span>
+          );
+        return (
+          <button
+            type="button"
+            key={i}
+            className="who"
+            aria-pressed={on && picked === c.use}
+            aria-label={t(`${with_(c.name, "과", "와")} 대화`, `Talk with ${c.name}`)}
+            title={t(`${with_(c.name, "과", "와")} 대화`, `Talk with ${c.name}`)}
+            onClick={() => onSelect?.(n.id, c.use)}
+          >
+            {body}
+            <span className="talks">
+              {at.state === "running" ? (
+                <span className="spin" />
+              ) : at.state === "failed" ? (
+                <Icon name="x" size={13} width={2.5} />
+              ) : (
+                <Icon name="msg" size={14} width={2} />
+              )}
+              {at.said > 0 && at.said}
+            </span>
+          </button>
+        );
+      })}
       {n.kind === "agent" && !n.crew.length && (
         <span className="tip">{t("에이전트를 넣어 주세요", "Add an agent")}</span>
       )}
@@ -441,7 +511,7 @@ const NodeBox = memo(function NodeBox({
         </span>
       )}
       {status === "skipped" && <span className="tip">{t("건너뜀", "Skipped")}</span>}
-    </button>
+    </div>
   );
 });
 

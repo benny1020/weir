@@ -37,6 +37,18 @@ The plan is in front of you and its author beside it. Pick between the options t
 <tr>
 <td valign="middle">
 
+### Ask about work that is long done
+
+Every agent that worked on a run has a conversation of its own. Open a run from weeks ago, ask why it was done this way or what was missed, and the agent goes on where it stopped. You see the answer as it is written, and what was read to give it. Talking alone changes nothing. If you like what it offers, a button runs that step again or starts it as new work.
+
+The history is kept for each pipeline. After you change a pipeline, its versions stand side by side: how often people sent work back, how long it took, what it cost.
+
+</td>
+<td><img src="docs/images/en/talk.gif" alt="Opening a finished run from the history, asking the developer agent, and starting its proposal as new work" width="100%" /></td>
+</tr>
+<tr>
+<td valign="middle">
+
 ### A harness for every agent
 
 Not instructions that an agent may forget, but limits that Weir checks itself: commands that have to pass, paths it may touch, how large the change may be, what it has to hand in. If one does not hold, the work goes back to the agent. Nothing goes on until all of them do.

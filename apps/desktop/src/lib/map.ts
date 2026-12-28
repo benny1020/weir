@@ -5,6 +5,8 @@ import type { Step, Trigger } from "./types";
 export type Lane = "human" | "agent" | "auto";
 export type Kind = "agent" | "code" | "gate" | "ask" | "wait";
 export interface Crew {
+  /** `architect@5`, as the step names it. */
+  use?: string;
   name: string;
   model: string;
   provider: "claude" | "openai" | "other";
@@ -128,6 +130,8 @@ export function layout(
     away: (to: Step) => string;
   },
   fold = 7,
+  /** A run also shows how long each step took and a sign beside each agent. */
+  run = false,
 ): Layout {
   // Steps that follow each other and share a group make one band.
   const groups: { name: string; steps: Step[] }[] = [];
@@ -140,9 +144,10 @@ export function layout(
   const bandsOf = groups.flatMap((g) => lines(g.steps, fold).map((l, i) => ({ name: i ? "" : g.name, steps: l })));
 
   // Wide enough for the names, within reason. The same for every step, so that they line up.
-  const names = steps.map((s) => wide(s.name || s.id) + 78);
-  const people = steps.flatMap((s) => (s.agents ?? []).map((a) => wide(crewOf(a.use).name) * 0.93 + 56));
-  const W = Math.round(Math.min(198, Math.max(170, ...names, ...people)));
+  const more = run ? 42 : 0;
+  const names = steps.map((s) => wide(s.name || s.id) + 78 + more);
+  const people = steps.flatMap((s) => (s.agents ?? []).map((a) => wide(crewOf(a.use).name) * 0.93 + 56 + more));
+  const W = Math.round(Math.min(198 + more, Math.max(170 + more / 2, ...names, ...people)));
   const nodes: Node[] = [],
     edges: Edge[] = [],
     bands: Band[] = [],
@@ -152,7 +157,7 @@ export function layout(
   bandsOf.forEach((g, b) => {
     const made = g.steps.map((s) => {
       const kind = kindOf(s),
-        crew = (s.agents ?? []).map((a) => crewOf(a.use)),
+        crew = (s.agents ?? []).map((a) => ({ ...crewOf(a.use), use: a.use })),
         note = words.note(s);
       // A way back into another line is said on the step itself: a wire across the page would only confuse.
       const far = backs(s).find((id) => !g.steps.some((x) => x.id === id)),

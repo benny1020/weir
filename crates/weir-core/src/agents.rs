@@ -596,7 +596,8 @@ impl Core {
             Some((x, _)) => Some(self.ws.extension(x, s.snap.ext.get(x).map_or("dev", |v| v))?),
             None => None,
         };
-        let out = runner::run(
+        let resumed = q.resume.is_some();
+        let mut out = runner::run(
             AgentJob {
                 agent,
                 system: q.system.into(),
@@ -620,7 +621,15 @@ impl Core {
             &demo_key,
         )
         .await;
-        if let Ok(d) = &out {
+        if let Ok(d) = &mut out {
+            if d.all_turns {
+                // Codex counts from the beginning of the conversation. What was counted before is taken off.
+                let all = d.tokens as i64;
+                let known = self.db.row("SELECT session_tokens AS n FROM agent_runs WHERE id = ?1", [q.ar])?;
+                let known = known.and_then(|r| r["n"].as_i64()).filter(|n| resumed && *n <= all).unwrap_or(0);
+                d.tokens = (all - known) as u64;
+                self.db.exec("UPDATE agent_runs SET session_tokens = ?2 WHERE id = ?1", params![q.ar, all])?;
+            }
             let (cost, tokens) = (d.cost_usd.unwrap_or(0.0), d.tokens as i64);
             self.db.tx(|t| {
                 t.execute(

@@ -45,7 +45,7 @@ export function ReviewPage({ id }: { id: number }) {
 /** Between two decisions: what is happening now, on the map. */
 function After({ view, next }: { view: RunView; next?: Wait }) {
   const r = view.run,
-    { steps, triggers, crew, status } = useRunMap(view);
+    { steps, triggers, crew, status, marks } = useRunMap(view);
   const now = steps.find((s) => ["running", "sleeping"].includes(status[s.id]));
   const working = ["running", "queued", "sleeping"].includes(r.status);
   const title = working
@@ -88,7 +88,8 @@ function After({ view, next }: { view: RunView; next?: Wait }) {
         triggers={triggers}
         crew={crew}
         status={status}
-        onSelect={(s) => go("runs", r.id, s)}
+        marks={marks}
+        onSelect={(s, a) => go("runs", r.id, s, ...(a ? [a] : []))}
       />
     </div>
   );

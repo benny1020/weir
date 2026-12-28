@@ -2,8 +2,9 @@ import { useMemo, useState } from "react";
 import { call, go, refresh, useAction, useCore, useTick } from "../lib/core";
 import { modelWord } from "../lib/crew";
 import type { Crew } from "../lib/map";
+import type { Mark } from "../ui/Map";
 import type { AgentRun, Json, RunView, Step, StepRun } from "../lib/types";
-import { clock, count, money, span, statusKind, statusWord, t, with_ } from "../lib/words";
+import { clock, count, money, span, statusKind, statusWord, t } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { PipelineMap } from "../ui/Map";
 import { Button, Empty, Loading, Logs, Problem, Seg, Tabs, providerOf } from "../ui/parts";
@@ -40,19 +41,35 @@ export function useRunMap(v?: RunView) {
     () => (v ? Object.fromEntries(v.pipeline.steps.map((s) => [s.id, stepStatus(v, s)])) : {}),
     [v],
   );
-  return { ...fixed, status };
+  const marks = useMemo(() => (v ? marksOf(v) : {}), [v]);
+  return { ...fixed, status, marks };
 }
 
+/** How long each step took, how each agent fares and how often people asked it something. */
+function marksOf(v: RunView): Record<string, Mark> {
+  const out: Record<string, Mark> = {};
+  for (const s of v.pipeline.steps) {
+    const last = v.steps.filter((x) => x.step === s.id && !x.stale).pop();
+    out[s.id] = { took: last?.ended_at ? span(last.started_at, last.ended_at) : undefined, crew: {} };
+    for (const c of crewOf(v, s))
+      out[s.id].crew[c.agent] = { state: c.last.status, said: c.said.filter((m) => m.role === "person").length };
+  }
+  return out;
+}
+
+type Tab = "talk" | "result" | "checks" | "told" | "log";
+
 /** `talk` names the agent of the step whose conversation is open. */
-export function RunPage({ id, step, talk }: { id: number; step?: string; talk?: string }) {
+export function RunPage({ id, step, agent, talk }: { id: number; step?: string; agent?: string; talk?: string }) {
   const { data: v, error } = useCore<RunView>("runs.get", { id }),
     [look, setLook] = useState<"map" | "time" | "code">("map"),
     mode = talk === undefined ? look : "talk",
+    [tab, setTab] = useState<Tab | "">(""),
     [again, setAgain] = useState(""),
     [busy, run] = useAction();
   const live = !!v && ["running", "queued", "sleeping", "waiting"].includes(v.run.status);
   useTick(1000, live);
-  const { status, crew, steps, triggers } = useRunMap(v);
+  const { status, crew, steps, triggers, marks } = useRunMap(v);
   if (error && !v)
     return (
       <div className="sheet">
@@ -70,7 +87,8 @@ export function RunPage({ id, step, talk }: { id: number; step?: string; talk?: 
       step ??
       v.wait?.step ??
       steps.find((s) => ["running", "sleeping", "failed"].includes(status[s.id]))?.id ??
-      [...steps].reverse().find((s) => status[s.id] === "done")?.id ??
+      // Nothing goes on here any more, so what is left to do is to look back and ask.
+      likely(v)?.step.id ??
       steps[0]?.id;
   const act = (m: string, more: Json = {}) =>
     run(async () => {
@@ -149,8 +167,9 @@ export function RunPage({ id, step, talk }: { id: number; step?: string; talk?: 
       </div>
       <div
         className="row"
-        style={{ padding: "10px 18px", gap: 34, borderBottom: "1px solid var(--line)", flexWrap: "wrap" }}
+        style={{ padding: "10px 18px", gap: "8px 30px", borderBottom: "1px solid var(--line)", flexWrap: "wrap" }}
       >
+        <Progress steps={steps} status={status} />
         {[
           [t("지금까지", "So far"), span(r.created_at, r.ended_at)],
           [
@@ -196,27 +215,27 @@ export function RunPage({ id, step, talk }: { id: number; step?: string; talk?: 
               triggers={triggers}
               crew={crew}
               status={status}
+              marks={marks}
               selected={now}
-              onSelect={(s) => go("runs", id, s)}
+              picked={agentIn(v, now, agent)}
+              tools={<Legend status={status} />}
+              onSelect={(s, a) => {
+                setTab(a ? "talk" : "");
+                go("runs", id, s, ...(a ? [a] : []));
+              }}
             />
           ) : (
             <TimeView v={v} now={now} />
           )}
-          <aside
-            style={{
-              width: 352,
-              flex: "none",
-              borderLeft: "1px solid var(--line)",
-              display: "flex",
-              flexDirection: "column",
-              minHeight: 0,
-            }}
-          >
+          <aside className="pane">
             {now && (
               <StepPane
                 key={now}
                 v={v}
                 step={steps.find((s) => s.id === now) ?? steps[0]}
+                agent={agentIn(v, now, agent)}
+                chosen={tab}
+                setTab={setTab}
                 status={status[now]}
                 again={() => setAgain(now)}
               />
@@ -246,23 +265,100 @@ const waited = (v: RunView) =>
     .reduce((n, s) => n + (Date.parse(s.ended_at ?? "") - Date.parse(s.started_at) || 0), 0) +
   (v.wait ? Date.now() - Date.parse(v.wait.created_at) : 0);
 
-function StepPane({ v, step, status, again }: { v: RunView; step: Step; status: string; again: () => void }) {
+/** How far the work has come, in one look. */
+function Progress({ steps, status }: { steps: Step[]; status: Record<string, string> }) {
+  const n = (...s: string[]) => steps.filter((x) => s.includes(status[x.id])).length,
+    done = n("done"),
+    left = n("skipped");
+  const kind: Record<string, string> = {
+    done: "done",
+    skipped: "skipped",
+    running: "now",
+    sleeping: "now",
+    waiting: "human",
+    failed: "bad",
+    unclear: "bad",
+  };
+  const words = left
+    ? t(`${steps.length}개 중 ${done}개 완료, ${left}개 건너뜀`, `${done} of ${steps.length} done, ${left} left out`)
+    : t(`${steps.length}개 중 ${done}개 완료`, `${done} of ${steps.length} done`);
+  return (
+    <div className="progress">
+      <span className="steps-line" aria-hidden>
+        {steps.map((s) => (
+          <i key={s.id} className={kind[status[s.id]] ?? ""} title={s.name || s.id} />
+        ))}
+      </span>
+      <b>{words}</b>
+    </div>
+  );
+}
+
+/** What the colours on the map mean, with how many steps have each. */
+function Legend({ status }: { status: Record<string, string> }) {
+  const all = Object.values(status),
+    n = (...s: string[]) => all.filter((x) => s.includes(x)).length;
+  const rows: [string, string, number][] = [
+    ["var(--go)", t("완료", "Done"), n("done")],
+    ["var(--agent)", t("일하는 중", "Working"), n("running", "sleeping")],
+    ["var(--human)", t("내 차례", "Your turn"), n("waiting")],
+    ["var(--red)", t("실패", "Failed"), n("failed", "unclear")],
+    ["var(--line2)", t("건너뜀", "Left out"), n("skipped")],
+    ["var(--track)", t("남음", "To come"), n("later")],
+  ];
+  return rows
+    .filter((r) => r[2])
+    .map(([color, word, count]) => (
+      <span className="key" key={word}>
+        <i style={{ background: color }} />
+        {word} <b>{count}</b>
+      </span>
+    ));
+}
+
+/** The agent that is looked at in a step: the one that was pressed, or else the first that has worked. */
+function agentIn(v: RunView, step: string, agent?: string) {
+  const s = v.pipeline.steps.find((x) => x.id === step),
+    crew = s ? crewOf(v, s) : [];
+  return (crew.find((c) => c.agent === agent) ?? crew[0])?.agent;
+}
+
+function StepPane({
+  v,
+  step,
+  agent,
+  chosen,
+  setTab,
+  status,
+  again,
+}: {
+  v: RunView;
+  step: Step;
+  agent?: string;
+  chosen: Tab | "";
+  setTab: (tab: Tab) => void;
+  status: string;
+  again: () => void;
+}) {
   const tries = v.steps.filter((s) => s.step === step.id && s.status !== "skipped"),
     [pick, setPick] = useState(-1),
     cur: StepRun | undefined = tries[pick < 0 ? tries.length - 1 : pick];
   const agents = v.agent_runs.filter((a) => a.step_run_id === cur?.id),
     arts = v.artifacts.filter((a) => a.step === step.id),
     art = arts[arts.length - 1];
-  const [tab, setTab] = useState<"result" | "checks" | "told" | "log">("result");
   const checks = agents.flatMap((a) => (a.rounds ?? []).map((r) => ({ a, r }))),
     working = cur?.status === "running";
   const names = { approval: v.record.filter((x) => x.detail?.step === step.id) };
-  const opts: ["result" | "checks" | "told" | "log", string][] = [
+  const crew = crewOf(v, step);
+  const opts: [Tab, string][] = [
+    ...(agent ? [["talk", t("대화", "Talk")] as [Tab, string]] : []),
     ["result", t("결과", "Result")],
-    ...(checks.length ? [["checks", t("하네스", "Harness")] as ["checks", string]] : []),
-    ...(agents.length ? [["told", t("전달된 내용", "Told")] as ["told", string]] : []),
-    ...(cur ? [["log", t("로그", "Log")] as ["log", string]] : []),
+    ...(checks.length ? [["checks", t("하네스", "Harness")] as [Tab, string]] : []),
+    ...(agents.length ? [["told", t("전달된 내용", "Told")] as [Tab, string]] : []),
+    ...(cur ? [["log", t("로그", "Log")] as [Tab, string]] : []),
   ];
+  // An agent that is done can be asked. While it works, what it does is more telling.
+  const tab = opts.find((o) => o[0] === chosen)?.[0] ?? (agent && !working ? "talk" : "result");
   return (
     <>
       <div style={{ padding: "16px 18px 10px", display: "flex", flexDirection: "column", gap: 10 }}>
@@ -276,7 +372,7 @@ function StepPane({ v, step, status, again }: { v: RunView; step: Step; status: 
             </Button>
           )}
         </div>
-        {tries.length > 1 && (
+        {tab !== "talk" && tries.length > 1 && (
           <div className="row wrap" style={{ gap: 5 }}>
             <span className="sub">{t("시도", "Tries")}</span>
             {tries.map((s, i) => (
@@ -293,18 +389,55 @@ function StepPane({ v, step, status, again }: { v: RunView; step: Step; status: 
             ))}
           </div>
         )}
-        {cur && (
+        {tab !== "talk" && cur && (
           <div className="sub">
             {clock(cur.started_at)}, {span(cur.started_at, cur.ended_at)}
             {cur.tokens ? t(`, 토큰 ${count(cur.tokens)}`, `, ${count(cur.tokens)} tokens`) : ""}
             {cur.cost_usd ? `, ${money(cur.cost_usd)}` : ""}
           </div>
         )}
-        <Tabs value={tab} options={opts} onChange={setTab} />
+        <div className="row">
+          <Tabs value={tab} options={opts} onChange={setTab} />
+          <span className="grow" />
+          {tab === "talk" && (
+            <Button
+              small
+              kind="ghost"
+              icon="fit"
+              name={t("대화 넓게 보기", "Talk on the whole page")}
+              onClick={() => go("talk", v.run.id, step.id, agent!)}
+            />
+          )}
+        </div>
+        {tab === "talk" && crew.length > 1 && (
+          <div className="row wrap" style={{ gap: 6 }} role="group" aria-label={t("에이전트", "Agent")}>
+            {crew.map((c) => (
+              <button
+                type="button"
+                key={c.agent}
+                className="idea who"
+                aria-pressed={c.agent === agent}
+                onClick={() => go("runs", v.run.id, step.id, c.agent)}
+              >
+                <Face who={v.agents[c.agent]} size={18} />
+                {v.agents[c.agent]?.name ?? c.agent}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
+      {tab === "talk" && <Talk key={agent} view={v} step={step.id} agent={agent!} place="map" />}
       <div
+        hidden={tab === "talk"}
         className={tab === "log" ? "" : "scroll"}
-        style={{ flex: 1, minHeight: 0, padding: "4px 18px 18px", display: "flex", flexDirection: "column", gap: 16 }}
+        style={{
+          flex: 1,
+          minHeight: 0,
+          padding: "4px 18px 18px",
+          display: tab === "talk" ? "none" : "flex",
+          flexDirection: "column",
+          gap: 16,
+        }}
       >
         {status === "waiting" && v.wait && (
           <div className="note wait col" style={{ gap: 10 }}>
@@ -360,12 +493,13 @@ function StepPane({ v, step, status, again }: { v: RunView; step: Step; status: 
               </div>
             )}
             {agents.map((a) => (
-              <AgentLine key={a.id} a={a} v={v} talk />
+              <AgentLine key={a.id} a={a} v={v} />
             ))}
             {art && cur && !cur.stale ? (
               <Document a={art.data} />
             ) : (
               !agents.length &&
+              !names.approval.length &&
               cur?.output &&
               !cur.error && (
                 <pre
@@ -459,9 +593,9 @@ export const recordWord = (w: string) =>
     }) as Record<string, string>
   )[w] ?? w;
 
-/** Every agent that has worked on a run, in the order of the steps. */
-function crewOf(v: RunView) {
-  return v.pipeline.steps.flatMap((s) =>
+/** Every agent that has worked on a run or on one step of it, in the order of the steps. */
+function crewOf(v: RunView, only?: Step) {
+  return (only ? [only] : v.pipeline.steps).flatMap((s) =>
     (s.agents ?? []).flatMap((u) => {
       const runs = v.agent_runs.filter((a) => a.step === s.id && a.agent === u.use),
         said = v.messages.filter((m) => m.step === s.id && m.agent === u.use);
@@ -528,7 +662,7 @@ function TalkView({ v, step, agent }: { v: RunView; step?: string; agent?: strin
         })}
       </nav>
       {now ? (
-        <Talk key={`${now.step.id} ${now.agent}`} view={v} step={now.step.id} agent={now.agent} wide />
+        <Talk key={`${now.step.id} ${now.agent}`} view={v} step={now.step.id} agent={now.agent} place="page" />
       ) : (
         <Empty title={t("아직 일한 에이전트가 없습니다", "No agent has worked on this run yet")} />
       )}
@@ -536,7 +670,7 @@ function TalkView({ v, step, agent }: { v: RunView; step?: string; agent?: strin
   );
 }
 
-const AgentLine = ({ a, v, talk }: { a: AgentRun; v: RunView; talk?: boolean }) => {
+const AgentLine = ({ a, v }: { a: AgentRun; v: RunView }) => {
   const x = v.agents[a.agent];
   return (
     <div className="row">
@@ -556,19 +690,7 @@ const AgentLine = ({ a, v, talk }: { a: AgentRun; v: RunView; talk?: boolean }) 
       {a.status === "running" ? (
         <span className="spin" style={{ color: "var(--blue-ink)" }} />
       ) : (
-        <>
-          <span className={`dot ${a.status === "done" ? "ok" : a.status === "failed" ? "bad" : ""}`} />
-          {talk && (
-            <Button
-              small
-              icon="msg"
-              name={t(`${with_(x?.name ?? a.agent, "과", "와")} 대화`, `Talk with ${x?.name ?? a.agent}`)}
-              onClick={() => go("talk", v.run.id, a.step, a.agent)}
-            >
-              {t("대화", "Talk")}
-            </Button>
-          )}
-        </>
+        <span className={`dot ${a.status === "done" ? "ok" : a.status === "failed" ? "bad" : ""}`} />
       )}
     </div>
   );
