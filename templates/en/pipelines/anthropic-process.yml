@@ -1,3 +1,5 @@
+# An example that puts three articles by Anthropic together into one flow. It is not an official process. The sources
+# are in the app's list of templates.
 version: 1
 name: Anthropic's development process
 description: Intent, spec and plan are written down, agents that did not write the code check it, and another agent confirms what they found. People approve as much as the risk asks for.
@@ -36,7 +38,7 @@ steps:
     name: Plan approval
     group: Plan
     use: core/approval
-    when: ${{ !change.small }}     # a small change goes straight to the code
+    when: ${{ !change.small }}     # not in the articles but added by Weir: a small change goes straight to the code
     show: [plan, spec, intent]
     chat_with: plan
   - id: implement
@@ -106,7 +108,7 @@ steps:
     name: Approval by risk
     group: Release
     use: core/approval
-    seats: risk                    # low risk passes. Protected paths and large changes get a person
+    seats: risk                    # the articles ask for 0, 1 or 2 people by risk. Here low risk passes and the rest gets one
     show: [implement, confirm, security]
     chat_with: implement
   - id: merge

@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { startDemo } from "../App";
 import { TOOLS } from "../lib/access";
-import { call, go, refresh, useAction, useCore } from "../lib/core";
+import { call, go, refresh, startDemo, useAction, useCore } from "../lib/core";
 import type { Json } from "../lib/types";
 import { setLanguage, t } from "../lib/words";
 import { Icon } from "../ui/icons";

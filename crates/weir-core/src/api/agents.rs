@@ -16,6 +16,7 @@ use crate::ws::Snapshot;
 
 impl Core {
     pub(super) fn list_agents(&self) -> Value {
+        let mut uses = self.uses();
         let agents = self.ws.agents().into_iter().map(|(id, vs)| {
             let v = *vs.last().unwrap();
             let a = self.ws.agent(&id, v);
@@ -25,7 +26,7 @@ impl Core {
                 "versions": vs,
                 "agent": a.as_ref().ok(),
                 "error": a.err().map(|e| e.to_string()),
-                "used": self.uses_of(&id),
+                "used": uses.remove(&id).unwrap_or_default(),
             })
         });
         agents.collect()
@@ -36,7 +37,9 @@ impl Core {
         let a = self.ws.agent(id, v)?;
         let text = self.ws.agent_text(id, v)?;
         let issues = check_agent(&a, &self.ws.settings()?.connections, &self.ws.known());
-        Ok(json!({"id": id, "version": v, "text": text, "issues": issues, "agent": a, "used": self.uses_of(id)}))
+        Ok(
+            json!({"id": id, "version": v, "text": text, "issues": issues, "agent": a, "used": self.uses().remove(id).unwrap_or_default()}),
+        )
     }
 
     pub(super) fn check_agent_text(&self, text: &str) -> Result<Value> {
@@ -48,24 +51,19 @@ impl Core {
         })
     }
 
-    /// The pipeline steps that use an agent, and which version each one asks for.
-    fn uses_of(&self, agent: &str) -> Vec<Value> {
-        let pipelines = self.ws.pipelines().into_iter().filter_map(|id| {
-            let (p, _) = self.ws.resolve(&self.ws.pipeline_text(&id).ok()?);
-            Some((id, p?))
-        });
-        pipelines
-            .flat_map(|(id, p)| {
-                p.steps
-                    .iter()
-                    .flat_map(|s| {
-                        s.agents.iter().filter(|a| at(&a.uses).0 == agent).map(
-                            |a| json!({"pipeline": id, "name": p.name, "step": s.title(), "version": at(&a.uses).1}),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+    /// By agent, the pipeline steps that use it and which version each one asks for.
+    fn uses(&self) -> BTreeMap<String, Vec<Value>> {
+        let mut out = BTreeMap::<String, Vec<Value>>::new();
+        for id in self.ws.pipelines() {
+            let Ok(text) = self.ws.pipeline_text(&id) else { continue };
+            let Some(p) = self.ws.resolve(&text).0 else { continue };
+            for (s, u) in p.steps.iter().flat_map(|s| s.agents.iter().map(move |u| (s, u))) {
+                let (agent, version) = at(&u.uses);
+                let use_ = json!({"pipeline": id, "name": p.name, "step": s.title(), "version": version});
+                out.entry(agent.into()).or_default().push(use_)
+            }
+        }
+        out
     }
 
     pub(super) fn save_agent(&self, p: &P) -> Result<Value> {

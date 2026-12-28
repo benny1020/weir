@@ -1,35 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { call, go, refresh, useAction, useCore, useTick } from "../lib/core";
-import { modelWord } from "../lib/crew";
-import type { Crew } from "../lib/map";
-import { marksOf, stepStatus } from "../lib/standing";
+import { stepStatus } from "../lib/standing";
 import type { Json, RunView, Step } from "../lib/types";
 import { clock, span, statusKind, statusWord, t } from "../lib/words";
 import { PipelineMap } from "../ui/Map";
-import { Button, Empty, Loading, Problem, Seg, providerOf } from "../ui/parts";
+import { Button, Empty, Loading, Problem, Seg } from "../ui/parts";
 import { Legend, Progress } from "../ui/Progress";
+import { useRunMap } from "../ui/runMap";
 import { Again } from "./Dialogs";
 import { CodeView } from "./Review";
 import { paid, RunPane, StepPane, type Tab } from "./RunPane";
-
-/** What the map needs to show a run. Nothing changes here while only the clock moves. */
-export function useRunMap(v?: RunView) {
-  const plan = JSON.stringify([v?.pipeline.steps, v?.agents, v?.run.source]);
-  const fixed = useMemo(() => {
-    const [steps, agents, source]: [Step[] | null, RunView["agents"] | null, string | null] = JSON.parse(plan);
-    const crew = (use: string): Crew => {
-      const a = agents?.[use];
-      return { name: a?.name ?? use, model: modelWord(a?.model), provider: providerOf(a?.runner ?? "", a?.model) };
-    };
-    return { steps: steps ?? [], crew, triggers: [{ use: source && source !== "manual" ? source : "core/manual" }] };
-  }, [plan]);
-  const status = useMemo(
-    () => (v ? Object.fromEntries(v.pipeline.steps.map((s) => [s.id, stepStatus(v, s)])) : {}),
-    [v],
-  );
-  const marks = useMemo(() => (v ? marksOf(v) : {}), [v]);
-  return { ...fixed, status, marks };
-}
 
 /** A run as its pipeline: how far it has come, and beside it the step or the agent that was pressed. */
 export function RunPage({ id, step, agent }: { id: number; step?: string; agent?: string }) {

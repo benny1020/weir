@@ -1,5 +1,6 @@
 // Where each step of a run stands. The bar, the map and the list of runs all go by this file,
 // so that they can never tell different stories.
+import type { IconName } from "../ui/icons";
 import type { AgentRun, Message, RunRow, RunView, Step } from "./types";
 import { span, t } from "./words";
 
@@ -73,7 +74,7 @@ export function progress(
   return { done, now, stuck: ["failed", "unclear", "stopped"].includes(s.state) };
 }
 
-export interface Member {
+interface Member {
   step: Step;
   agent: string;
   /** Its latest work in this run, if it has done any. */
@@ -112,7 +113,8 @@ export const marksOf = (v: RunView): Record<string, Mark> =>
         {
           took: last?.ended_at ? span(last.started_at, last.ended_at) : undefined,
           since: last && !last.ended_at ? last.started_at : undefined,
-          tries: tries.length,
+          // Before a step has come again, what it did the last time says nothing.
+          tries: last ? tries.length : 0,
           crew: Object.fromEntries(
             crewOf(v, s).map((c) => [c.agent, { state: last ? (c.last?.status ?? "later") : "later", said: asked(c) }]),
           ),
@@ -120,3 +122,34 @@ export const marksOf = (v: RunView): Record<string, Mark> =>
       ];
     }),
   );
+
+/** What a person is asked for: a sign, the words and a colour. */
+export const waitWord = (w: { kind: string; payload?: any; status?: string }): [IconName, string, string] => {
+  if (w.status === "approved")
+    return [
+      "clock",
+      t("곧 진행합니다. 아직 취소할 수 있습니다", "Going on soon. You can still take it back"),
+      "#0c8460",
+    ];
+  switch (w.kind) {
+    case "approval": {
+      const n = w.payload?.decisions?.length ?? 0;
+      return ["hand", n ? t(`승인, 고를 것 ${n}개`, `Approve, ${n} to choose`) : t("승인", "Approve"), "#dc6803"];
+    }
+    case "question":
+      return [
+        "msg",
+        t(
+          `질문 ${w.payload?.questions?.length ?? 1}개`,
+          `${w.payload?.questions?.length ?? 1} question${(w.payload?.questions?.length ?? 1) > 1 ? "s" : ""}`,
+        ),
+        "#026aa2",
+      ];
+    case "unclear":
+      return ["alert", t("밖에 보낸 일이 끝났는지 확인", "Check whether something went through"), "#b42318"];
+    case "limit":
+      return ["alert", t("비용 상한에 닿음", "Reached its cost limit"), "#b54708"];
+    default:
+      return ["alert", t("멈춤, 어떻게 할지 정하기", "Stuck, decide what to do"), "#b42318"];
+  }
+};

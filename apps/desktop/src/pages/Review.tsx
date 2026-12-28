@@ -1,14 +1,13 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { call, go, refresh, useAction, useCore, useKept, useTick } from "../lib/core";
+import { stepStatus, waitWord } from "../lib/standing";
 import type { Artifact, Json, RunView, Wait } from "../lib/types";
 import { ago, t } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { PipelineMap } from "../ui/Map";
 import { Button, Dialog, Diff, Empty, Labelled, Loading, Markdown, Tabs } from "../ui/parts";
-import { stepStatus } from "../lib/standing";
+import { useRunMap } from "../ui/runMap";
 import { Again, Need } from "./Dialogs";
-import { useRunMap } from "./Run";
-import { waitWord } from "./Inbox";
 import { Talk } from "./Talk";
 
 /** One request to a person. What to decide comes first, the talk with the agent stands beside it. */

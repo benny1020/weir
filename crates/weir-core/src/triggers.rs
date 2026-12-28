@@ -1,5 +1,6 @@
 //! What starts runs: schedules, extensions that are asked every few minutes, and webhooks.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -73,16 +74,32 @@ impl Core {
         config
     }
 
-    pub fn deployed(&self) -> Result<Vec<(Snapshot, i64)>> {
-        self.db
-            .rows(
-                "SELECT d.* FROM deployments d WHERE active = 1 AND number = (SELECT max(number) FROM deployments x \
-                 WHERE x.pipeline = d.pipeline)",
-                [],
-            )?
-            .into_iter()
-            .map(|d| Ok((serde_json::from_value(d["snapshot"].clone())?, d["number"].as_i64().unwrap_or(0))))
-            .collect()
+    /// What is deployed now, with its numbers. This is asked twice a second and a deployment never changes, so each
+    /// one is read only once.
+    fn deployed(&self) -> Result<Vec<(Arc<Snapshot>, i64)>> {
+        let now = self.db.rows(
+            "SELECT pipeline, number FROM deployments d WHERE active = 1 AND number = (SELECT max(number) \
+             FROM deployments x WHERE x.pipeline = d.pipeline)",
+            [],
+        )?;
+        let mut known = self.deployed.lock().unwrap_or_else(|e| e.into_inner());
+        let mut still = HashMap::new();
+        for d in now {
+            let key = (text(&d["pipeline"]), d["number"].as_i64().unwrap_or(0));
+            let snap = match known.remove(&key) {
+                Some(s) => s,
+                None => {
+                    let row = self.db.row(
+                        "SELECT snapshot FROM deployments WHERE pipeline = ?1 AND number = ?2",
+                        params![key.0, key.1],
+                    )?;
+                    Arc::new(serde_json::from_value(row.context("a deployment is gone")?["snapshot"].take())?)
+                }
+            };
+            still.insert(key, snap);
+        }
+        *known = still;
+        Ok(known.iter().map(|((_, number), snap)| (snap.clone(), *number)).collect())
     }
 
     /// Ask whatever is due. Each one on its own, so that a slow service holds nothing else up.

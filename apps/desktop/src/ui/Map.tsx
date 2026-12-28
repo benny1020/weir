@@ -543,7 +543,7 @@ const NodeBox = memo(function NodeBox({
             key={i}
             className="who"
             aria-pressed={on && picked === c.use}
-            aria-label={t(`${with_(c.name, "과", "와")} 대화`, `Talk with ${c.name}`)}
+            aria-label={t(`${with_(c.name, "과", "와")} 대화, ${n.name}`, `Talk with ${c.name}, ${n.name}`)}
             title={t(`${with_(c.name, "과", "와")} 대화`, `Talk with ${c.name}`)}
             onClick={() => onSelect?.(n.id, c.use)}
           >

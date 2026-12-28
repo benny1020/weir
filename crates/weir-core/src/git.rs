@@ -46,6 +46,16 @@ fn with_index(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String>
     Ok(String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_string())
 }
 
+/// The commit a name stands for, when it is still there.
+pub fn find(repo: &Path, name: &str) -> Option<String> {
+    git(repo, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")]).ok()
+}
+
+/// Whether a commit is part of what is checked out.
+pub fn holds(dir: &Path, sha: &str) -> bool {
+    git(dir, &["merge-base", "--is-ancestor", sha, "HEAD"]).is_ok()
+}
+
 pub fn head(dir: &Path) -> Result<String> {
     git(dir, &["rev-parse", "HEAD"])
 }

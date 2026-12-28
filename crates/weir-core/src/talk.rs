@@ -80,6 +80,9 @@ impl Core {
         if self.answering(run, step, Some(agent))? {
             bail!("the agent is still answering")
         }
+        let holds = self.approval_of(&snap, &Thread { run, step, agent })?.is_some();
+        // Kept until it is known who writes the answer, or it would pass for one that nobody writes any more.
+        let mut talks = self.talks();
         let m = self.db.tx(|t| {
             let open: i64 = t.query_row(
                 "SELECT count(*) FROM messages WHERE run_id = ?1 AND step = ?2 AND agent = ?3 AND status = 'pending'",
@@ -102,8 +105,8 @@ impl Core {
             Ok(t.last_insert_rowid())
         })?;
         let token = CancellationToken::new();
-        let holds = self.approval_of(&snap, &Thread { run, step, agent })?.is_some();
-        self.talks().insert(m, Talk { run, token: token.clone(), holds, text: String::new(), parts: vec![] });
+        talks.insert(m, Talk { run, token: token.clone(), holds, text: String::new(), parts: vec![] });
+        drop(talks);
         let (core, step, agent) = (self.clone(), step.to_string(), agent.to_string());
         let (body, quote) = (body.to_string(), quote.map(str::to_string));
         tokio::spawn(async move {
@@ -270,7 +273,7 @@ impl Core {
                 ar,
             };
             match self.ask(&s, &agent, u, q, &mut on).await? {
-                Err(Trouble::SessionGone) if resumed => next = question(whole(), None),
+                Err(Trouble::SessionGone | Trouble::TooLong(_)) if resumed => next = question(whole(), None),
                 Err(t) => return Err(Stopped(t).into()),
                 Ok(d) => break d,
             }
@@ -353,17 +356,8 @@ impl Core {
             return Code::Here;
         }
         let (id, path) = (run["id"].as_i64().unwrap(), crate::sandbox::expand(&repo.path));
-        let mut at = vec![format!("refs/heads/{}", text(&run["branch"]))];
-        let ends = self.db.rows(
-            "SELECT DISTINCT end_sha FROM step_runs WHERE run_id = ?1 AND end_sha IS NOT NULL ORDER BY id DESC",
-            [id],
-        );
-        at.extend(ends.unwrap_or_default().iter().map(|r| text(&r["end_sha"])));
-        at.push(text(&run["base_sha"]));
-        // The branch may have been deleted after the merge, while its commits are still there.
-        let sha = at
-            .iter()
-            .find_map(|x| git::git(&path, &["rev-parse", "--verify", "--quiet", &format!("{x}^{{commit}}")]).ok());
+        let left = self.work_left(id, &path, &text(&run["branch"])).unwrap_or_default();
+        let sha = left.or_else(|| git::find(&path, &text(&run["base_sha"])));
         if sha.is_some_and(|sha| git::add_look(&path, &dir, &sha).is_ok()) {
             return Code::Here;
         }

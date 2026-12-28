@@ -300,3 +300,9 @@ export function download(name: string, body: BlobPart, type = "text/plain") {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+/** Shows a whole run with prepared answers. */
+export const startDemo = async (example?: string) => {
+  const r = await call("demo", { example });
+  go("runs", r.run);
+};

@@ -502,7 +502,7 @@ impl Core {
             };
             let d = match self.ask(s, agent, u, ask, &mut on).await? {
                 Ok(d) => d,
-                Err(Trouble::SessionGone) if resume.is_some() => {
+                Err(Trouble::SessionGone | Trouble::TooLong(_)) if resume.is_some() => {
                     resume = None;
                     if say != task {
                         say = format!("{task}\n\n{say}")

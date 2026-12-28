@@ -10,6 +10,8 @@ pub enum Trouble {
     /// The account has used what it may use for now.
     Quota(String),
     SessionGone,
+    /// The conversation does not fit into the model any more.
+    TooLong(String),
     Budget,
     Cancelled,
     Timeout,
@@ -22,6 +24,7 @@ impl std::fmt::Display for Trouble {
             Trouble::Model(s) => write!(f, "this model cannot be used: {s}"),
             Trouble::Quota(s) => write!(f, "the usage limit was reached: {s}"),
             Trouble::SessionGone => f.write_str("the earlier conversation is no longer available"),
+            Trouble::TooLong(s) => write!(f, "this is too long for the model: {s}"),
             Trouble::Budget => f.write_str("the cost limit was reached"),
             Trouble::Cancelled => f.write_str("stopped"),
             Trouble::Timeout => f.write_str("the time limit was reached"),
@@ -73,6 +76,8 @@ pub(super) fn classify(message: &str, status: Option<i64>) -> Trouble {
         || m.contains("no rollout found")
         || m.contains("thread not found")
         || m.contains("session not found")
+        // A conversation from another account, after the way to the model was changed.
+        || m.contains("invalid_encrypted_content")
     {
         return Trouble::SessionGone;
     }
@@ -86,6 +91,9 @@ pub(super) fn classify(message: &str, status: Option<i64>) -> Trouble {
     }
     if m.contains("usage limit") || m.contains("hit your limit") || m.contains("insufficient_quota") {
         return Trouble::Quota(brief(message, 300));
+    }
+    if ["prompt is too long", "context_length_exceeded", "exceeds the context window"].iter().any(|x| m.contains(x)) {
+        return Trouble::TooLong(brief(message, 300));
     }
     if m.contains("max_budget") || m.contains("maximum budget") {
         return Trouble::Budget;
@@ -110,6 +118,7 @@ mod tests {
         assert_eq!(classify("No conversation found with session ID: x", None), Trouble::SessionGone);
         let used = "You\u{2019}ve hit your usage limit. Upgrade to Pro or try again at 11:44 AM.";
         assert!(matches!(classify(used, None), Trouble::Quota(m) if m.contains("11:44 AM")));
+        assert!(matches!(classify("Prompt is too long", None), Trouble::TooLong(_)));
         assert_eq!(classify("error_max_budget_usd ", None), Trouble::Budget);
         assert!(matches!(classify("boom", None), Trouble::Other(_)));
     }

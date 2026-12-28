@@ -1,3 +1,4 @@
+# Anthropic이 공개한 글 세 편을 하나의 흐름으로 엮은 예시입니다. 공식 프로세스가 아니며, 출처는 앱의 템플릿 목록에 있습니다.
 version: 1
 name: Anthropic 개발 프로세스
 description: 의도, 명세, 계획을 문서로 남기고, 만들지 않은 에이전트들이 검사하고, 지적은 다른 에이전트가 다시 확인합니다. 승인은 위험한 만큼만 받습니다.
@@ -36,7 +37,7 @@ steps:
     name: 계획 승인
     group: 계획
     use: core/approval
-    when: ${{ !change.small }}     # 작은 변경은 코드로 바로 갑니다
+    when: ${{ !change.small }}     # 글에는 없고 Weir가 더했습니다. 작은 변경은 코드로 바로 갑니다
     show: [plan, spec, intent]
     chat_with: plan
   - id: implement
@@ -106,7 +107,7 @@ steps:
     name: 위험도별 승인
     group: 공개
     use: core/approval
-    seats: risk                    # 위험이 낮으면 지나가고, 보호 경로나 큰 변경은 사람이 봅니다
+    seats: risk                    # 글에서는 위험에 따라 0명, 1명, 2명입니다. 여기서는 위험이 낮으면 지나가고 아니면 한 사람이 봅니다
     show: [implement, confirm, security]
     chat_with: implement
   - id: merge

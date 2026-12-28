@@ -97,6 +97,8 @@ pub struct Core {
     pub(crate) looks: tokio::sync::Mutex<()>,
     /// When people last talked about a run.
     pub(crate) quiet: Mutex<HashMap<i64, std::time::Instant>>,
+    /// Pipelines that are deployed, by name and number.
+    pub(crate) deployed: Mutex<HashMap<(String, i64), Arc<Snapshot>>>,
     /// Triggers that are being asked right now.
     pub(crate) asking: Mutex<std::collections::HashSet<String>>,
     logs: mpsc::UnboundedSender<(i64, i64, String, String)>,
@@ -141,6 +143,7 @@ impl Core {
             talks: Default::default(),
             looks: Default::default(),
             quiet: Default::default(),
+            deployed: Default::default(),
             asking: Default::default(),
             logs: tx,
             lock: Mutex::new(claim(&data.join("engine.lock"))),
@@ -422,7 +425,7 @@ impl Core {
             if run["status"] != "running" {
                 return Ok(());
             }
-            self.prepare_tree(&run, &snap)?;
+            self.prepare_tree(&run, &snap, false)?;
             let (run, ..) = self.run(id)?;
             let steps = &snap.pipeline.steps;
             let idx = match st.late.first() {
@@ -475,8 +478,20 @@ impl Core {
         }
     }
 
-    /// Every run works in its own checkout. The user's folder is never touched.
-    pub(crate) fn prepare_tree(&self, run: &Value, snap: &Snapshot) -> Result<()> {
+    /// The newest commit of a run. Its branch may have been deleted after a merge, while the commits are still there.
+    pub(crate) fn work_left(&self, run: i64, repo: &std::path::Path, branch: &str) -> Result<Option<String>> {
+        if let Some(sha) = git::find(repo, &format!("refs/heads/{branch}")) {
+            return Ok(Some(sha));
+        }
+        let ends = self.db.rows(
+            "SELECT end_sha FROM step_runs WHERE run_id = ?1 AND end_sha IS NOT NULL ORDER BY stale, id DESC",
+            [run],
+        )?;
+        Ok(ends.iter().find_map(|r| git::find(repo, r["end_sha"].as_str()?)))
+    }
+
+    /// Every run works in its own checkout. The user's folder is never touched. `afresh` does without the work so far.
+    pub(crate) fn prepare_tree(&self, run: &Value, snap: &Snapshot, afresh: bool) -> Result<()> {
         let Some(repo) = &snap.repository else { return Ok(()) };
         let id = run["id"].as_i64().unwrap();
         let path = crate::sandbox::expand(&repo.path);
@@ -494,10 +509,14 @@ impl Core {
             None => git::base(&path, &repo.base)?,
         };
         // A tree that was lost is rebuilt from the branch, which still has every commit.
-        let from = git::git(&path, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])
-            .ok()
-            .filter(|_| run["base_sha"].is_string())
-            .unwrap_or_else(|| base.clone());
+        let from = match run["base_sha"].is_string() {
+            false => base.clone(),
+            true => match self.work_left(id, &path, &branch)? {
+                Some(sha) => sha,
+                None if afresh => base.clone(),
+                None => bail!("the work of this run is gone from the repository. Start it over, or as new work"),
+            },
+        };
         git::add_worktree(&path, &dir, &branch, &from).map_err(|e| {
             if format!("{e:#}").contains("already") {
                 return anyhow::anyhow!(

@@ -7,7 +7,7 @@ import type { RunView, Step } from "../lib/types";
 import { t } from "../lib/words";
 import { Button, Dialog, Labelled } from "../ui/parts";
 
-export type Redo = "top" | "before" | "start";
+type Redo = "top" | "before" | "start";
 /** Going back to a step, also in a run that ended long ago. */
 export function Again({
   view,
@@ -30,7 +30,7 @@ export function Again({
   const steps = view.pipeline.steps,
     last = until ? steps.findIndex((s) => s.id === until) : steps.length;
   const able = steps.filter((s, i) => i < last && s.use !== "core/approval" && stepStatus(view, s) !== "later");
-  const [step, setStep] = useState(from ?? able[able.length - 1]?.id ?? steps[0].id),
+  const [step, setStep] = useState((able.find((s) => s.id === from) ?? able[able.length - 1] ?? steps[0]).id),
     [note, setNote] = useState(start),
     [how, setHow] = useState<Redo>("top");
   const i = how === "start" ? 0 : steps.findIndex((s) => s.id === step),

@@ -208,7 +208,7 @@ export function StepPane({
       <div className="pane-top">
         <div className="row">
           <h2 className="grow cut">{step.name || step.id}</h2>
-          {cur && step.use !== "core/approval" && !["running", "sleeping", "waiting"].includes(status) && (
+          {cur && step.use !== "core/approval" && !["later", "running", "sleeping", "waiting"].includes(status) && (
             <Button small icon="undo" onClick={again}>
               {t("여기로 돌아가기", "Go back here")}
             </Button>

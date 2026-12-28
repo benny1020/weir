@@ -110,7 +110,7 @@ export function Talk({
     );
   const model = modelWord(data.reach.model) + (data.reach.runner === "demo" ? t(", 시연", ", demo") : ""),
     busyRun = view.agent_runs.filter((a) => a.step === step && a.agent === agent && a.status === "running").pop(),
-    versions = view.artifacts.filter((a) => a.step === step).map((a) => a.data.files ?? []),
+    versions = view.artifacts.filter((a) => a.step === step && !a.stale).map((a) => a.data.files ?? []),
     files = [...new Map(versions.flat().map((f) => [f.path, f])).values()];
   const off = locked || !!data.silent,
     free = !pending && !busy && !off;
@@ -279,6 +279,7 @@ export function Talk({
               onClick={() => {
                 // The second half of a double click on "Send" lands here.
                 if (Date.now() - sent.current > 600) void act(() => call("talk.stop", { id: pending.id }));
+                else box.current?.focus();
               }}
             >
               <i />
@@ -314,8 +315,9 @@ export function Talk({
               await call("runs.restart", { id: run, step: from, note, how, message: again.id });
               refresh("runs.", "talk.", "waits.", "overview");
               go("runs", run);
+              // Not after a failure, or what was written would be lost.
+              setAgain(null);
             });
-            setAgain(null);
           }}
         />
       )}

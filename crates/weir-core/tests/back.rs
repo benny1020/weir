@@ -1,0 +1,113 @@
+//! Going back to a step: which code is there afterwards.
+mod common;
+use common::*;
+use serde_json::{Value, json};
+use weir_core::git::git;
+use weir_core::people::Redo;
+
+impl Lab {
+    /// Approves whatever is asked until the run has ended.
+    async fn through(&self, id: i64) {
+        for _ in 0..500 {
+            if self.run(id)["status"] == "done" {
+                return;
+            }
+            if let Some(w) = self.core.current_wait(id).unwrap().filter(|w| w["kind"] == "approval") {
+                let _ = self.approve(&w, json!({})).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        panic!("it did not end: {:?}", self.steps(id))
+    }
+    fn on_branch(&self, id: i64) -> String {
+        let branch = self.run(id)["branch"].as_str().unwrap().to_string();
+        git(&self.repo(), &["ls-tree", "-r", "--name-only", &branch, "src/"]).unwrap().replace('\n', " ")
+    }
+}
+fn adds(file: &str) -> Value {
+    writes(json!({file: "x\n"}))
+}
+
+/// A pull request was merged and its branch deleted, which is how most finished runs look after a while.
+#[tokio::test]
+async fn a_deleted_branch_does_not_take_the_work_with_it() {
+    let one = "version: 1\nname: One\nrepository: shop\nsteps:\n  - { id: dev, use: core/agent, writes: code, agents: [developer@1] }\n";
+    let l = Lab::new(one, json!({"dev": [adds("src/a.txt"), adds("src/b.txt"), adds("src/c.txt")]})).await;
+    let id = l.start("Add a");
+    l.through(id).await;
+    let branch = l.run(id)["branch"].as_str().unwrap().to_string();
+    git(&l.repo(), &["branch", "-D", &branch]).unwrap();
+    l.core.restart(id, "dev", "Add b", Redo::OnTop).await.unwrap();
+    l.through(id).await;
+    assert_eq!(l.on_branch(id), "src/a.txt src/b.txt src/order.txt");
+
+    // Not even the commits are left. Saying so is better than changing something that is not there.
+    git(&l.repo(), &["worktree", "prune"]).unwrap();
+    git(&l.repo(), &["branch", "-D", &branch]).unwrap();
+    git(&l.repo(), &["reflog", "expire", "--expire=now", "--all"]).unwrap();
+    git(&l.repo(), &["gc", "--quiet", "--prune=now"]).unwrap();
+    let e = l.core.restart(id, "dev", "Add c", Redo::OnTop).await.unwrap_err().to_string();
+    assert!(e.contains("is gone") && l.run(id)["status"] == "done", "{e}");
+    l.core.restart(id, "dev", "Add c", Redo::Start).await.unwrap();
+    l.through(id).await;
+    assert_eq!(l.on_branch(id), "src/c.txt src/order.txt");
+}
+
+/// Steps that a small change left out are caught up when it grows, so they come after the step that is taken back.
+#[tokio::test]
+async fn a_step_is_taken_back_also_when_others_caught_up_after_it() {
+    let short = r#"
+version: 1
+name: Short
+repository: shop
+steps:
+  - { id: impact, use: core/agent, agents: [architect@1] }
+  - { id: review, use: core/agent, agents: [reviewer@1], when: "${{ !change.small }}" }
+  - { id: dev, use: core/agent, writes: code, agents: [developer@1] }
+  - { id: final, use: core/approval, show: [dev], seats: risk }
+"#;
+    let small = json!([{"path": "src/order.txt", "change": "modify", "why": ""}]);
+    let script = json!({
+        "impact": [{"result": {"title": "Impact", "conclusion": "Small.", "body": "", "files": small}}],
+        "review": [votes("pass", "ok")],
+        "dev": [adds("src/pay/card.txt"), adds("src/other.txt")],
+    });
+    let l = Lab::new(short, script).await;
+    let id = l.start("Typo");
+    l.through(id).await;
+    let order = l.steps(id);
+    let at = |s: &str| order.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} is not in {order:?}"));
+    assert!(at("dev:done") < at("review:done"), "nothing was caught up: {order:?}");
+    l.core.restart(id, "dev", "Another way", Redo::Before).await.unwrap();
+    l.through(id).await;
+    assert_eq!(l.on_branch(id), "src/order.txt src/other.txt");
+}
+
+/// What a step in front of it has changed in the meantime is not thrown away.
+#[tokio::test]
+async fn a_step_is_taken_back_without_the_work_in_front_of_it() {
+    let two = r#"
+version: 1
+name: Two
+repository: shop
+steps:
+  - { id: api, use: core/agent, writes: code, agents: [architect@1] }
+  - { id: page, use: core/agent, writes: code, agents: [developer@1] }
+"#;
+    let script = json!({
+        "api": [adds("src/api1.txt"), adds("src/api2.txt")],
+        "page": [adds("src/page1.txt"), adds("src/page2.txt"), adds("src/page3.txt")],
+    });
+    let l = Lab::new(two, script).await;
+    let id = l.start("Both");
+    l.through(id).await;
+    l.core.restart(id, "page", "Another page", Redo::Before).await.unwrap();
+    l.through(id).await;
+    assert_eq!(l.on_branch(id), "src/api1.txt src/order.txt src/page2.txt");
+    l.core.restart(id, "api", "More", Redo::OnTop).await.unwrap();
+    l.through(id).await;
+    l.core.restart(id, "page", "Yet another", Redo::Before).await.unwrap();
+    l.through(id).await;
+    let files = l.on_branch(id);
+    assert!(files.contains("api1") && files.contains("api2"), "{files}");
+}

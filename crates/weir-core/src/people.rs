@@ -4,6 +4,7 @@
 //! approval names the exact versions and commit that were on screen, and is
 //! refused when either has moved.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
@@ -547,29 +548,38 @@ impl Core {
         Ok(json!({"run": run}))
     }
 
+    /// The commit where nothing of the later steps is left: where the first of them began, as far as that is still in
+    /// the checkout. What a step in front of them has changed since then is kept.
+    fn began(&self, run: i64, (front, back): (&[Step], &[Step]), tree: &Path) -> Result<Option<String>> {
+        let runs = self.db.rows(
+            "SELECT step, start_sha, end_sha, stale FROM step_runs WHERE run_id = ?1 AND start_sha IS NOT NULL \
+             ORDER BY id",
+            [run],
+        )?;
+        let is = |r: &Value, list: &[Step]| list.iter().any(|s| r["step"] == s.id.as_str());
+        let changed = |r: &Value| r["end_sha"].is_string() && r["end_sha"] != r["start_sha"];
+        let kept = runs.iter().rposition(|r| r["stale"] == 0 && is(r, front) && changed(r)).map_or(0, |x| x + 1);
+        let first = |runs: &[Value]| {
+            let starts = runs.iter().filter(|r| is(r, back)).filter_map(|r| r["start_sha"].as_str());
+            starts.into_iter().find(|sha| git::holds(tree, sha)).map(str::to_string)
+        };
+        // A step that was left out at first may have changed something after these. Then its change goes with them.
+        Ok(first(&runs[kept..]).or_else(|| first(&runs[..kept])))
+    }
+
     fn go_back(&self, run: i64, from: &str, note: &str, how: Redo) -> Result<()> {
         let (r, snap, mut st) = self.run(run)?;
         let i = snap.pipeline.steps.iter().position(|s| s.id == from).context("no such step")?;
         let i = if how == Redo::Start { 0 } else { i };
         let after_it = &snap.pipeline.steps[i..];
         if snap.repository.is_some() {
-            // Where the first of these steps began, the first time since the steps in front of it were done.
-            let runs = self.db.rows(
-                "SELECT id, step, start_sha, stale FROM step_runs WHERE run_id = ?1 AND start_sha IS NOT NULL \
-                 ORDER BY id",
-                [run],
-            )?;
-            let (front, back) = snap.pipeline.steps.split_at(i);
-            let is = |r: &Value, list: &[Step]| list.iter().any(|s| r["step"] == s.id.as_str());
-            let since = runs.iter().rposition(|r| r["stale"] == 0 && is(r, front)).map_or(0, |x| x + 1);
-            let first = runs[since..].iter().find(|r| is(r, back)).and_then(|r| r["start_sha"].as_str());
-            self.prepare_tree(&r, &snap)?;
+            self.prepare_tree(&r, &snap, how == Redo::Start)?;
             let (r, ..) = self.run(run)?;
             if let Some(w) = r["worktree"].as_str() {
                 let sha = match how {
                     // Only what a stopped step left lying about goes.
                     Redo::OnTop => Some(git::head(w.as_ref())?),
-                    Redo::Before => first.map(str::to_string),
+                    Redo::Before => self.began(run, snap.pipeline.steps.split_at(i), w.as_ref())?,
                     Redo::Start => r["base_sha"].as_str().map(str::to_string),
                 };
                 if let Some(sha) = sha {
