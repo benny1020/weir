@@ -99,12 +99,18 @@ export function PipelinesPage() {
                     </span>
                   </td>
                   <td>
-                    <span
-                      style={{ display: "inline-flex", gap: 3 }}
+                    <button
+                      type="button"
+                      className="recent"
+                      aria-label={t(`${p.name ?? p.id} 이력 보기`, `History of ${p.name ?? p.id}`)}
                       title={t(
-                        "초록 완료, 빨강 실패나 반려, 노랑 내 차례, 파랑 진행 중",
-                        "Green done, red failed or rejected, amber your turn, blue working",
+                        "이력 보기. 초록 완료, 빨강 실패나 반려, 노랑 내 차례, 파랑 진행 중",
+                        "See the history. Green done, red failed or rejected, amber your turn, blue working",
                       )}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        go("history", p.id);
+                      }}
                     >
                       {[...p.recent].reverse().map((r: Json) => (
                         <i
@@ -127,7 +133,7 @@ export function PipelinesPage() {
                         />
                       ))}
                       {!p.recent.length && <span className="sub">{t("없음", "none")}</span>}
-                    </span>
+                    </button>
                   </td>
                   <td>
                     {p.errors > 0 ? (

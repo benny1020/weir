@@ -1,0 +1,579 @@
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { call, go, keep, refresh, toast, useAction, useKept } from "../lib/core";
+import { modelWord } from "../lib/crew";
+import type { Writing } from "../lib/agui";
+import { useTalk } from "../lib/talk";
+import type { Conversation, Json, Message, Part, RunView } from "../lib/types";
+import { clock, count, money, span, t, with_ } from "../lib/words";
+import { Icon, type IconName } from "../ui/icons";
+import { Button, Loading, Markdown, Problem } from "../ui/parts";
+import { Again, Need } from "./Review";
+
+export const Face = ({ who, size = 28 }: { who?: { name?: string; color?: string }; size?: number }) => (
+  <span
+    className="tile"
+    style={{
+      width: size,
+      height: size,
+      borderRadius: Math.round(size * 0.29),
+      fontSize: size * 0.45,
+      background: who?.color || "var(--blue)",
+    }}
+  >
+    {who?.name?.[0] ?? "A"}
+  </span>
+);
+
+/** What people tend to ask. It depends on what the agent did and how that went. */
+function ideasFor(c: Conversation): string[] {
+  if (c.approval)
+    return [
+      t("더 단순하게 할 수 있나요?", "Can this be simpler?"),
+      t("가장 걱정되는 점은요?", "What worries you most?"),
+      t("쉬운 말로 다시 설명해 주세요", "Say it again in plain words"),
+    ];
+  if (c.work?.status === "failed" || c.work?.status === "cancelled" || c.work?.status === "interrupted")
+    return [
+      t("왜 끝내지 못했나요?", "Why did it not work out?"),
+      t("무엇을 바꾸면 될까요?", "What has to change?"),
+      t("어디까지 했나요?", "How far did you get?"),
+    ];
+  return c.step.code
+    ? [
+        t("무엇을 왜 바꿨나요?", "What did you change, and why?"),
+        t("어떻게 확인했나요?", "How did you check it?"),
+        t("남은 위험이 있나요?", "Is any risk left?"),
+      ]
+    : [
+        t("왜 이렇게 정했나요?", "Why did you decide this?"),
+        t("다른 방법은 없었나요?", "Was there another way?"),
+        t("놓친 것이 있을까요?", "Did you miss anything?"),
+      ];
+}
+
+/** The conversation with one agent of a run: beside an open approval, or in the history of any run. */
+export function Talk({
+  view,
+  step,
+  agent,
+  quote = "",
+  clear,
+  locked = false,
+  wide = false,
+}: {
+  view: RunView;
+  step: string;
+  agent: string;
+  quote?: string;
+  clear?: () => void;
+  locked?: boolean;
+  wide?: boolean;
+}) {
+  const run = view.run.id as number,
+    { data, error, pending, writing } = useTalk(run, step, agent),
+    [text, setText] = useKept(`message ${run} ${step} ${agent}`, ""),
+    [busy, act] = useAction(),
+    [again, setAgain] = useState<Message | null>(null);
+  const list = useRef<HTMLDivElement>(null),
+    box = useRef<HTMLTextAreaElement>(null),
+    stick = useRef(true),
+    [away, setAway] = useState(false);
+  useLayoutEffect(() => {
+    const l = list.current;
+    if (l && stick.current) l.scrollTop = l.scrollHeight;
+  });
+  useEffect(() => {
+    if (quote) box.current?.focus();
+  }, [quote]);
+  useLayoutEffect(() => {
+    const b = box.current;
+    if (!b) return;
+    b.style.height = "auto";
+    b.style.height = `${Math.min(b.scrollHeight, 190)}px`;
+  }, [text, !data]);
+  if (!data)
+    return (
+      <section className="talk" aria-label={t("에이전트와 대화", "Talk with the agent")}>
+        {error ? <Problem text={error} /> : <Loading />}
+      </section>
+    );
+  const off = locked || !!data.silent,
+    free = !pending && !busy && !off;
+  const send = (body: string, about?: string | null) => {
+    if (!body.trim() || !free) return;
+    stick.current = true;
+    void act(async () => {
+      await call("talk.send", { run, step, agent, text: body, quote: about || undefined });
+      refresh("talk.");
+      if (body === text) setText("");
+      clear?.();
+    });
+  };
+  const messages = data.messages,
+    last = messages[messages.length - 1],
+    asked = new Set(messages.filter((m) => m.role === "person").map((m) => m.body)),
+    ideas = ideasFor(data).filter((x) => !asked.has(x));
+  const showIdeas =
+    free && !text && ideas.length > 0 && (!last || (wide && last.status !== "failed" && !last.proposal));
+  return (
+    <section
+      className={`talk ${wide ? "wide" : ""}`}
+      aria-label={t(`${with_(data.agent.name, "과", "와")} 대화`, `Talk with ${data.agent.name}`)}
+    >
+      <header data-tauri-drag-region>
+        <Face who={data.agent} size={wide ? 30 : 26} />
+        <div className="grow" style={{ minWidth: 0 }}>
+          <b className="cut">{data.agent.name}</b>
+          <span className="sub cut">
+            {[wide && data.step.name, modelWord(data.agent.model), data.agent.runner === "demo" && t("시연", "demo")]
+              .filter(Boolean)
+              .join(", ")}
+          </span>
+        </div>
+        {wide && (
+          <Button small kind="ghost" icon="file" onClick={() => go("runs", run, step)}>
+            {t("이 스텝 보기", "See this step")}
+          </Button>
+        )}
+      </header>
+      <div
+        ref={list}
+        className="grow scroll"
+        role="log"
+        aria-busy={!!pending}
+        onScroll={(e) => {
+          const l = e.currentTarget;
+          stick.current = l.scrollHeight - l.scrollTop - l.clientHeight < 40;
+          if (away === stick.current) setAway(!stick.current);
+        }}
+      >
+        <div className="said">
+          {wide && data.work && <Work c={data} />}
+          {!wide && !messages.length && (
+            <p style={{ color: "var(--ink2)" }}>
+              {t(
+                "마음에 안 드는 곳이나 궁금한 것을 말해 주세요. 문서에서 문장을 끌어 고르면 그 부분을 집어 말할 수 있습니다.",
+                "Say what you would change, or ask anything. Select a sentence in the document to talk about that part.",
+              )}
+            </p>
+          )}
+          {messages.map((m, i) =>
+            m.role === "person" ? (
+              <div key={m.id} className="me">
+                {m.quote && <q>{m.quote}</q>}
+                {m.body}
+              </div>
+            ) : (
+              <Answer
+                key={m.id}
+                m={m}
+                writing={m === pending ? writing : undefined}
+                c={data}
+                busy={busy}
+                locked={off}
+                onRetry={() => send(messages[i - 1]?.body ?? "", messages[i - 1]?.quote)}
+                last={i === messages.length - 1}
+                onAgain={() => setAgain(m)}
+                act={act}
+              />
+            ),
+          )}
+        </div>
+      </div>
+      <div className="ask">
+        {away && (
+          <button
+            type="button"
+            className="bottom"
+            aria-label={t("맨 아래로", "To the end")}
+            onClick={() => {
+              const l = list.current!;
+              l.scrollTo({ top: l.scrollHeight, behavior: "smooth" });
+            }}
+          >
+            <Icon name="down" size={16} width={2} />
+          </button>
+        )}
+        {showIdeas && (
+          <div className="row wrap" style={{ gap: 6 }}>
+            {ideas.map((x) => (
+              <button type="button" key={x} className="idea" onClick={() => send(x)}>
+                {x}
+              </button>
+            ))}
+          </div>
+        )}
+        {quote && (
+          <div className="note row" style={{ padding: "7px 10px" }}>
+            <span className="grow cut">“{quote}”</span>
+            <Button small kind="ghost" icon="x" name={t("인용 빼기", "Remove the quote")} onClick={clear} />
+          </div>
+        )}
+        <div className="box" onClick={() => box.current?.focus()}>
+          <textarea
+            ref={box}
+            rows={1}
+            value={text}
+            disabled={off}
+            aria-label={t("에이전트에게 말하기", "Message to the agent")}
+            placeholder={
+              data.silent === "working"
+                ? t("지금 일하는 중입니다. 끝나면 말할 수 있습니다", "It is working. You can talk when it is done")
+                : data.silent
+                  ? t("아직 이 실행에서 일하지 않았습니다", "It has not worked on this run yet")
+                  : data.approval
+                    ? t("고쳤으면 하는 점을 말해 주세요", "Say what you would change")
+                    : t("이 실행에 대해 무엇이든 물어보세요", "Ask anything about this run")
+            }
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter also finishes a Korean syllable. That one must not send.
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                e.preventDefault();
+                send(text, quote);
+              }
+            }}
+          />
+          {pending ? (
+            <button
+              type="button"
+              className="round"
+              aria-label={t("답 멈추기", "Stop the answer")}
+              title={t("답 멈추기", "Stop the answer")}
+              onClick={() => void call("talk.stop", { id: pending.id })}
+            >
+              <i />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="round"
+              aria-label={t("보내기", "Send")}
+              title={t("보내기", "Send")}
+              disabled={!text.trim() || !free}
+              onClick={() => send(text, quote)}
+            >
+              <Icon name="send" size={16} width={2.25} />
+            </button>
+          )}
+        </div>
+        <span className="sub" style={{ textAlign: "center" }}>
+          {data.approval
+            ? t("채팅으로는 승인되지 않습니다", "Talking never approves anything")
+            : t("대화만으로는 아무것도 바뀌지 않습니다", "Talking alone changes nothing")}
+        </span>
+      </div>
+      {again && (
+        <Again
+          view={view}
+          from={step}
+          start={taskOf(again)}
+          busy={busy}
+          onClose={() => setAgain(null)}
+          onDone={async (from, note, clean) => {
+            await act(async () => {
+              await call("runs.restart", { id: run, step: from, note, clean, message: again.id });
+              refresh("runs.", "talk.", "waits.", "overview");
+              go("runs", run);
+            });
+            setAgain(null);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+/** What the agent handed in, as the beginning of the conversation. */
+function Work({ c }: { c: Conversation }) {
+  const w = c.work!;
+  return (
+    <div className="card work">
+      <span className="sub">
+        {clock(w.started_at)}
+        {w.ended_at && `, ${span(w.started_at, w.ended_at)}`}
+        {w.status === "failed" && t(", 끝내지 못함", ", not finished")}
+        {w.status === "cancelled" && t(", 중단됨", ", stopped")}
+      </span>
+      {w.status === "running" && (
+        <span className="row">
+          <span className="spin" style={{ width: 12, height: 12, color: "var(--blue-ink)" }} />
+          {t("일하는 중입니다", "It is working")}
+        </span>
+      )}
+      {w.title && <b>{w.title}</b>}
+      {w.conclusion && <Markdown text={w.conclusion} />}
+      {w.error && (
+        <p style={{ color: "var(--red-ink)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {w.error.length > 600 ? `${w.error.slice(0, 600)}…` : w.error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Answer({
+  m,
+  writing,
+  c,
+  busy,
+  locked,
+  last,
+  onRetry,
+  onAgain,
+  act,
+}: {
+  m: Message;
+  writing?: Writing;
+  c: Conversation;
+  busy: boolean;
+  locked: boolean;
+  last: boolean;
+  onRetry: () => void;
+  onAgain: () => void;
+  act: ReturnType<typeof useAction>[1];
+}) {
+  const parts = writing?.parts ?? m.parts ?? [],
+    trouble = parts.find((p) => p.kind === "trouble")?.code,
+    done = parts.filter((p) => p.kind !== "trouble"),
+    body = writing ? writing.text : m.body;
+  return (
+    <div className="you">
+      {done.length > 0 && <Steps parts={done} live={!!writing && !body} />}
+      {writing && !body && !done.length && (
+        <span className="row sub">
+          <i className="pulse" />
+          {t("생각하는 중", "Thinking")}
+        </span>
+      )}
+      {m.status === "failed" ? (
+        trouble === "sign-in" || trouble === "model" ? (
+          <div className="card" style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 12 }}>
+            <Need
+              p={{
+                need: trouble,
+                runner: c.agent.runner,
+                model: c.agent.model,
+                connection: c.agent.connection,
+                update: c.agent.update,
+                message: body,
+              }}
+              busy={busy}
+              onRetry={onRetry}
+              retry={t("다시 묻기", "Ask again")}
+            />
+          </div>
+        ) : (
+          <div className="note bad">
+            {trouble === "timeout"
+              ? t("시간 안에 답하지 못했습니다.", "It did not answer in time.")
+              : t("답하지 못했습니다: ", "It could not answer: ") + body}
+          </div>
+        )
+      ) : (
+        body && (
+          <div className={writing ? "writing" : undefined}>
+            <Markdown text={body} />
+          </div>
+        )
+      )}
+      {m.status === "stopped" && <span className="sub">{t("여기서 멈췄습니다", "Stopped here")}</span>}
+      {m.proposal && <Offer m={m} c={c} busy={busy} locked={locked} onAgain={onAgain} act={act} />}
+      {!writing && (
+        <footer>
+          {body && m.status !== "failed" && (
+            <button
+              type="button"
+              aria-label={t("답 복사", "Copy the answer")}
+              title={t("답 복사", "Copy the answer")}
+              onClick={() => {
+                void navigator.clipboard.writeText(body);
+                toast(t("복사했습니다", "Copied"));
+              }}
+            >
+              <Icon name="copy" size={14} />
+            </button>
+          )}
+          {last &&
+            (m.status === "stopped" || (m.status === "failed" && trouble !== "sign-in" && trouble !== "model")) && (
+              <button type="button" className="row" style={{ gap: 5 }} disabled={busy || locked} onClick={onRetry}>
+                <Icon name="redo" size={14} />
+                {t("다시 묻기", "Ask again")}
+              </button>
+            )}
+          <span className="sub">
+            {[
+              m.ended_at && span(m.created_at, m.ended_at),
+              m.tokens ? t(`토큰 ${count(m.tokens)}`, `${count(m.tokens)} tokens`) : "",
+              m.cost_usd ? money(m.cost_usd) : "",
+            ]
+              .filter(Boolean)
+              .join(", ")}
+          </span>
+        </footer>
+      )}
+    </div>
+  );
+}
+
+/** What the agent read and did before it answered. Open while it works, folded once the answer is there. */
+function Steps({ parts, live }: { parts: Part[]; live: boolean }) {
+  const [open, setOpen] = useState<boolean | null>(null),
+    tools = parts.filter((p) => p.kind === "tool").length,
+    shown = open ?? live;
+  return (
+    <div className="did">
+      <button type="button" className="row sub" aria-expanded={shown} onClick={() => setOpen(!shown)}>
+        {live ? <i className="pulse" /> : <Icon name={shown ? "down" : "right"} size={13} width={2.25} />}
+        {live
+          ? t("찾아보는 중", "Looking into it")
+          : tools
+            ? t(`${tools}번 찾아보고 답함`, `Looked up ${tools} ${tools > 1 ? "things" : "thing"} first`)
+            : t("답하기까지의 생각", "What it thought first")}
+      </button>
+      {shown && (
+        <ol>
+          {parts.map((p, i) => (
+            <One key={p.id ?? i} p={p} live={live && i === parts.length - 1} />
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+function One({ p, live }: { p: Part; live: boolean }) {
+  if (p.kind !== "tool") return <li className={p.kind}>{p.text}</li>;
+  const word = p.text ?? "",
+    icon: IconName = word.startsWith("$") ? "code" : /^(Grep|Glob|WebSearch)\b/.test(word) ? "search" : "file";
+  const head = (
+    <>
+      <Icon name={icon} size={14} />
+      <span className="mono cut grow">{word}</span>
+      {p.ok === false ? (
+        <span style={{ color: "var(--red-ink)", display: "flex" }} title={t("실패", "Failed")}>
+          <Icon name="x" size={14} width={2.25} />
+        </span>
+      ) : live && p.ok === undefined ? (
+        <span className="spin" style={{ width: 11, height: 11 }} />
+      ) : (
+        <span style={{ color: "var(--green-ink)", display: "flex" }}>
+          <Icon name="check" size={14} width={2.25} />
+        </span>
+      )}
+    </>
+  );
+  return (
+    <li className="tool">
+      {p.result ? (
+        <details>
+          <summary className="row">{head}</summary>
+          <pre className="mono scroll">{p.result}</pre>
+        </details>
+      ) : (
+        <span className="row">{head}</span>
+      )}
+    </li>
+  );
+}
+
+const taskOf = (m: Message): string =>
+  m.proposal?.task ??
+  m.proposal?.edits?.map((e: Json) => `“${e.find.trim()}” → “${e.replace.trim()}”`).join("\n") ??
+  "";
+
+/** A change that an agent offers. It is carried out by a button and never by talking. */
+function Offer({
+  m,
+  c,
+  busy,
+  locked,
+  onAgain,
+  act,
+}: {
+  m: Message;
+  c: Conversation;
+  busy: boolean;
+  locked: boolean;
+  onAgain: () => void;
+  act: ReturnType<typeof useAction>[1];
+}) {
+  const over = ["done"].includes(c.run.status);
+  const apply = () =>
+    act(async () => {
+      await call("talk.apply", { id: m.id });
+      toast(
+        t(
+          "적용했습니다. 검사를 다시 통과하면 승인할 수 있습니다.",
+          "Applied. You can approve once the checks have passed again.",
+        ),
+      );
+      refresh("runs.", "talk.", "waits.", "overview");
+    });
+  const leave = () =>
+    act(async () => {
+      await call("talk.dismiss", { id: m.id });
+      refresh("talk.", "runs.");
+    });
+  const fresh = () => {
+    keep(
+      "start request",
+      `${taskOf(m)}\n\n${t(`(실행 ${c.run.id} "${c.run.title}"에서 이어짐)`, `(Follows run ${c.run.id}, "${c.run.title}")`)}`,
+    );
+    go("start", c.run.pipeline);
+  };
+  const redo = (
+    <Button key="redo" small kind={over ? undefined : "pri"} busy={busy} disabled={locked} onClick={onAgain}>
+      {t("이 스텝부터 다시", "Run again from this step")}
+    </Button>
+  );
+  const next = (
+    <Button key="new" small kind={over ? "pri" : undefined} onClick={fresh}>
+      {t("새 업무로 시작", "Start as new work")}
+    </Button>
+  );
+  return (
+    <div className="offer" role="group" aria-label={t("제안하는 변경", "A change it offers")}>
+      <b>{t("제안하는 변경", "A change it offers")}</b>
+      {m.proposal.edits?.map((e: Json, i: number) => (
+        <div key={i}>
+          <div className="del">- {e.find.trim()}</div>
+          {e.replace.trim() && <div className="add">+ {e.replace.trim()}</div>}
+        </div>
+      ))}
+      {m.proposal.task && (
+        <div className="task">
+          <Markdown text={m.proposal.task} />
+        </div>
+      )}
+      <footer>
+        {m.status === "ready" ? (
+          <>
+            {c.approval ? (
+              <Button small kind="pri" busy={busy} disabled={locked} onClick={apply}>
+                {t("이대로 고치기", "Make this change")}
+              </Button>
+            ) : over ? (
+              [next, redo]
+            ) : (
+              [redo, next]
+            )}
+            <Button small kind="ghost" onClick={leave}>
+              {t("그만두기", "Leave it")}
+            </Button>
+          </>
+        ) : (
+          <span className="sub row">
+            {m.status === "applied" ? (
+              <>
+                <Icon name="check" size={14} width={2.25} />
+                {t("적용함", "Applied")}
+              </>
+            ) : (
+              t("적용하지 않음", "Not applied")
+            )}
+          </span>
+        )}
+      </footer>
+    </div>
+  );
+}

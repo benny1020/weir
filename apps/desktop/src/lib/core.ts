@@ -134,7 +134,7 @@ const soon = (...names: string[]) => {
   }, 40);
 };
 listen((event) => {
-  if (event.type === "run" || event.type === "chat") soon("runs.", "waits.", "overview", "pipelines.list");
+  if (event.type === "run" || event.type === "chat") soon("runs.", "talk.", "waits.", "overview", "pipelines.list");
   else if (event.type === "inbox") soon("runs.list", "waits.", "overview");
   else if (event.type === "trigger") soon("pipelines.");
   else if (event.type === "all") soon("");

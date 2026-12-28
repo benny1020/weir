@@ -183,15 +183,66 @@ export interface Wait {
   repository?: string;
   pipeline?: string;
 }
+/** Something an agent did on the way to an answer. */
+export interface Part {
+  kind: "say" | "think" | "tool" | "trouble";
+  id?: string;
+  text?: string;
+  ok?: boolean;
+  result?: string;
+  code?: string;
+}
+export interface Conversation {
+  run: { id: number; title: string; status: string; pipeline: string };
+  step: { id: string; name: string; code: boolean };
+  agent: {
+    id: string;
+    name: string;
+    model: string;
+    runner: string;
+    color: string;
+    connection: string | null;
+    update: string;
+  };
+  work: {
+    id: number;
+    status: string;
+    error: string | null;
+    title: string | null;
+    conclusion: string | null;
+    started_at: string;
+    ended_at: string | null;
+  } | null;
+  messages: Message[];
+  /** The open approval this belongs to. */
+  approval: number | null;
+  silent: "not-yet" | "working" | null;
+}
 export interface Message {
   id: number;
   step: string;
+  agent: string;
   role: "person" | "agent";
   body: string;
   quote: string | null;
   proposal: Json;
   status: string;
   created_at: string;
+  ended_at?: string | null;
+  parts?: Part[] | null;
+  cost_usd?: number | null;
+  tokens?: number;
+}
+/** How a group of runs went. */
+export interface Tally {
+  id: string | number | null;
+  runs: number;
+  done: number;
+  bad: number;
+  judged: number;
+  back: number;
+  minutes: number | null;
+  cost_usd: number;
 }
 export interface RunView {
   run: Json;

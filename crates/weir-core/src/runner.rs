@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Result;
-use serde::Serialize;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -28,6 +27,8 @@ pub struct AgentJob<'a> {
     pub prompt: String,
     pub schema: Value,
     pub write: bool,
+    /// Somebody is watching the answer appear, so its text is passed on as it is written.
+    pub live: bool,
     pub resume: Option<String>,
     pub walls: &'a Walls,
     pub connection: Option<(Connection, Option<String>)>,
@@ -42,12 +43,44 @@ pub struct AgentJob<'a> {
     pub on: &'a mut (dyn FnMut(Note) + Send),
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(tag = "kind", content = "text", rename_all = "lowercase")]
+/// What a runner tells while its agent works.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Note {
     Say(String),
-    Tool(String),
+    /// A summary of what the model is thinking.
+    Think(String),
+    /// A tool is used. The id is empty when the runner does not say how it went.
+    Tool {
+        id: String,
+        text: String,
+    },
+    Result {
+        id: String,
+        ok: bool,
+        text: String,
+    },
     Log(String),
+    /// The conversation can be taken up again under this name, also when this turn does not end well.
+    Session(String),
+    /// The whole `reply` as far as it is written.
+    Draft(String),
+}
+impl Note {
+    fn tool(text: String) -> Note {
+        Note::Tool { id: String::new(), text }
+    }
+    /// The same note with its text changed, to hide secrets.
+    pub fn map(self, f: impl Fn(&str) -> String) -> Note {
+        match self {
+            Note::Say(t) => Note::Say(f(&t)),
+            Note::Think(t) => Note::Think(f(&t)),
+            Note::Tool { id, text } => Note::Tool { id, text: f(&text) },
+            Note::Result { id, ok, text } => Note::Result { id, ok, text: f(&text) },
+            Note::Log(t) => Note::Log(f(&t)),
+            Note::Session(s) => Note::Session(s),
+            Note::Draft(t) => Note::Draft(f(&t)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -267,9 +300,16 @@ async fn claude(job: AgentJob<'_>) -> Result<Done, Trouble> {
     if let Some(s) = &job.resume {
         argv.extend(["--resume".into(), s.clone()])
     }
+    if job.live {
+        argv.push("--include-partial-messages".into())
+    }
     let mut env: BTreeMap<String, String> = [("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "1"), ("DISABLE_AUTOUPDATER", "1")]
         .map(|(k, v)| (k.into(), v.into()))
         .into();
+    if !job.write {
+        // It looks at Git's state when it starts. That must not lock the index of a checkout somebody else writes in.
+        env.insert("GIT_OPTIONAL_LOCKS".into(), "0".into());
+    }
     if let Some((c, key)) = &job.connection {
         if !c.base_url.is_empty() {
             env.insert("ANTHROPIC_BASE_URL".into(), c.base_url.clone());
@@ -280,6 +320,7 @@ async fn claude(job: AgentJob<'_>) -> Result<Done, Trouble> {
     }
     let (mut done, mut said, mut tail, on) = (None, None, vec![], job.on);
     let mut session = None;
+    let (mut draft, mut drafting) = (String::new(), None);
     let end = proc::run(
         Job {
             argv,
@@ -297,10 +338,29 @@ async fn claude(job: AgentJob<'_>) -> Result<Done, Trouble> {
                 on(Note::Log(line.into()));
                 return false;
             };
-            if let Some(s) = d["session_id"].as_str() {
-                session = Some(s.to_string())
+            if let Some(s) = d["session_id"].as_str().filter(|s| session.as_deref() != Some(*s)) {
+                session = Some(s.to_string());
+                on(Note::Session(s.into()))
             }
             match d["type"].as_str().unwrap_or("") {
+                // The answer is the input of a tool, so its text arrives as pieces of JSON.
+                "stream_event" => {
+                    let (e, at) = (&d["event"], d["event"]["index"].as_i64());
+                    match e["type"].as_str().unwrap_or("") {
+                        "content_block_start" if e["content_block"]["name"] == "StructuredOutput" => {
+                            draft.clear();
+                            drafting = at
+                        }
+                        "content_block_delta" if at == drafting && at.is_some() => {
+                            draft += e["delta"]["partial_json"].as_str().unwrap_or("");
+                            if let Some(t) = so_far(&draft, "reply").filter(|t| !t.is_empty()) {
+                                on(Note::Draft(t))
+                            }
+                        }
+                        "content_block_stop" if at == drafting => drafting = None,
+                        _ => {}
+                    }
+                }
                 "assistant" => {
                     for c in d["message"]["content"].as_array().into_iter().flatten() {
                         match c["type"].as_str() {
@@ -309,17 +369,27 @@ async fn claude(job: AgentJob<'_>) -> Result<Done, Trouble> {
                                     on(Note::Say(t.into()))
                                 }
                             }
-                            Some("tool_use") if c["name"] != "StructuredOutput" => {
-                                on(Note::Tool(tool_line(c["name"].as_str().unwrap_or("tool"), &c["input"], &tree)))
+                            Some("thinking") => {
+                                if let Some(t) = c["thinking"].as_str().filter(|t| !t.trim().is_empty()) {
+                                    on(Note::Think(t.into()))
+                                }
                             }
+                            Some("tool_use") if c["name"] != "StructuredOutput" => on(Note::Tool {
+                                id: text_of(&c["id"]),
+                                text: tool_line(c["name"].as_str().unwrap_or("tool"), &c["input"], &tree),
+                            }),
                             _ => {}
                         }
                     }
                 }
                 "user" => {
                     for c in d["message"]["content"].as_array().into_iter().flatten() {
-                        if c["is_error"] == true {
-                            on(Note::Log(brief(&text_of(&c["content"]), 400)))
+                        if c["type"] == "tool_result" {
+                            on(Note::Result {
+                                id: text_of(&c["tool_use_id"]),
+                                ok: c["is_error"] != true,
+                                text: brief(&text_of(&c["content"]), 2000),
+                            })
                         }
                     }
                 }
@@ -448,6 +518,7 @@ async fn codex(job: AgentJob<'_>) -> Result<Done, Trouble> {
     let prompt = if job.resume.is_some() { job.prompt.clone() } else { format!("{}\n\n{}", job.system, job.prompt) };
     let (mut last, mut session, mut usage, mut said, mut tail, on) = (None, None, None, None, vec![], job.on);
     let tree = job.walls.tree.canonicalize().unwrap_or_default().to_string_lossy().into_owned();
+    let mut running = std::collections::HashSet::new();
     let end = proc::run(
         Job {
             argv,
@@ -467,8 +538,22 @@ async fn codex(job: AgentJob<'_>) -> Result<Done, Trouble> {
             };
             let i = &d["item"];
             match d["type"].as_str().unwrap_or("") {
-                "thread.started" => session = d["thread_id"].as_str().map(str::to_string),
+                "thread.started" => {
+                    session = d["thread_id"].as_str().map(str::to_string);
+                    if let Some(s) = &session {
+                        on(Note::Session(s.clone()))
+                    }
+                }
+                "item.started" if i["type"] == "command_execution" => {
+                    running.insert(text_of(&i["id"]));
+                    on(Note::Tool { id: text_of(&i["id"]), text: shell_line(i) })
+                }
                 "item.completed" => match i["type"].as_str().unwrap_or("") {
+                    "reasoning" => {
+                        if let Some(t) = i["text"].as_str().filter(|t| !t.trim().is_empty()) {
+                            on(Note::Think(t.into()))
+                        }
+                    }
                     "agent_message" => {
                         let t = i["text"].as_str().unwrap_or("");
                         match loose_json(t) {
@@ -476,16 +561,22 @@ async fn codex(job: AgentJob<'_>) -> Result<Done, Trouble> {
                             None => on(Note::Say(t.into())),
                         }
                     }
-                    "command_execution" => on(Note::Tool(format!(
-                        "$ {}",
-                        brief(i["command"].as_str().unwrap_or("").trim_start_matches("/bin/zsh -lc "), 200)
-                    ))),
+                    "command_execution" => {
+                        if !running.remove(&text_of(&i["id"])) {
+                            on(Note::Tool { id: text_of(&i["id"]), text: shell_line(i) })
+                        }
+                        on(Note::Result {
+                            id: text_of(&i["id"]),
+                            ok: i["exit_code"].as_i64().unwrap_or(0) == 0 && i["status"] != "failed",
+                            text: brief(i["aggregated_output"].as_str().unwrap_or(""), 2000),
+                        })
+                    }
                     "file_change" => {
                         for c in i["changes"].as_array().into_iter().flatten() {
-                            on(Note::Tool(format!("Edit {}", short(c["path"].as_str().unwrap_or(""), &tree))))
+                            on(Note::tool(format!("Edit {}", short(c["path"].as_str().unwrap_or(""), &tree))))
                         }
                     }
-                    "mcp_tool_call" => on(Note::Tool(format!(
+                    "mcp_tool_call" => on(Note::tool(format!(
                         "{} {}",
                         i["server"].as_str().unwrap_or("mcp"),
                         i["tool"].as_str().unwrap_or("")
@@ -539,7 +630,8 @@ async fn external(job: AgentJob<'_>, x: &Extension) -> Result<Done, Trouble> {
     let mut hear = |v: Value| {
         on(match (v["say"].as_str(), v["tool"].as_str()) {
             (Some(s), _) => Note::Say(s.into()),
-            (_, Some(t)) => Note::Tool(t.into()),
+            (_, Some(t)) => Note::tool(t.into()),
+            _ if v["draft"].is_string() => Note::Draft(text_of(&v["draft"])),
             _ => Note::Log(v["log"].as_str().map_or_else(|| v.to_string(), str::to_string)),
         })
     };
@@ -577,7 +669,7 @@ async fn script(job: AgentJob<'_>, demo: &Value, key: &str) -> Result<Done, Trou
     let lines: Vec<_> = t["say"].as_array().cloned().unwrap_or_default();
     for l in &lines {
         let s = l.as_str().unwrap_or("");
-        (job.on)(if let Some(x) = s.strip_prefix("> ") { Note::Tool(x.into()) } else { Note::Say(s.into()) });
+        (job.on)(if let Some(x) = s.strip_prefix("> ") { Note::tool(x.into()) } else { Note::Say(s.into()) });
         let pause = Duration::from_millis(total / lines.len().max(1) as u64);
         tokio::select! {
             _ = job.cancel.cancelled() => return Err(Trouble::Cancelled),
@@ -592,6 +684,18 @@ async fn script(job: AgentJob<'_>, demo: &Value, key: &str) -> Result<Done, Trou
     }
     if let Some(e) = t["error"].as_str() {
         return Err(classify(e, None));
+    }
+    if let (true, Some(reply)) = (job.live, t["result"]["reply"].as_str()) {
+        // Word by word, the way a model writes.
+        let ends: Vec<usize> = reply.char_indices().filter(|(_, c)| c.is_whitespace()).map(|(i, _)| i).collect();
+        for i in ends {
+            (job.on)(Note::Draft(reply[..i].into()));
+            let pause = Duration::from_millis(if total == 0 { 0 } else { 35 });
+            tokio::select! {
+                _ = job.cancel.cancelled() => return Err(Trouble::Cancelled),
+                _ = tokio::time::sleep(pause) => {}
+            }
+        }
     }
     for (p, body) in t["write"].as_object().into_iter().flatten() {
         let f = job.walls.tree.join(p);
@@ -625,6 +729,9 @@ fn text_of(v: &Value) -> String {
 fn short<'a>(path: &'a str, tree: &str) -> &'a str {
     path.strip_prefix(tree).map_or(path, |p| p.trim_start_matches('/'))
 }
+fn shell_line(item: &Value) -> String {
+    format!("$ {}", brief(item["command"].as_str().unwrap_or("").trim_start_matches("/bin/zsh -lc "), 200))
+}
 fn tool_line(name: &str, input: &Value, tree: &str) -> String {
     let what = ["command", "file_path", "path", "pattern", "url", "query", "description"]
         .iter()
@@ -640,6 +747,31 @@ fn loose_json(s: &str) -> Option<Value> {
         return None;
     }
     serde_json::from_str(t).ok()
+}
+
+/// The text under `key` in JSON that is still being written, up to the last whole character.
+fn so_far(json: &str, key: &str) -> Option<String> {
+    // Inside a text the quotes are escaped, so this only finds the key itself.
+    let rest = json.split_once(&format!("\"{key}\""))?.1.trim_start().strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let (mut end, mut chars) = (0, rest.char_indices());
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '"' => return serde_json::from_str(&format!("\"{}\"", &rest[..i])).ok(),
+            '\\' => match chars.next() {
+                Some((_, 'u')) => {
+                    let Some((j, _)) = chars.nth(3) else { break };
+                    end = j + 1
+                }
+                Some((j, _)) => end = j + 1,
+                None => break,
+            },
+            _ => end = i + c.len_utf8(),
+        }
+    }
+    let whole = |s: &str| serde_json::from_str::<String>(&format!("\"{s}\"")).ok();
+    // Half of a character that takes two escapes is left for later.
+    whole(&rest[..end]).or_else(|| whole(&rest[..rest[..end].rfind("\\u")?]))
 }
 
 /// What an agent hands in. Every field is required because Codex insists on it;
@@ -697,6 +829,19 @@ pub fn chat_schema() -> Value {
     })
 }
 
+/// How to bring a tool up to date, which depends on where it came from.
+pub fn update_command(runner: &str) -> &'static str {
+    let codex = runner == "codex";
+    let at = proc::which(if codex { "codex" } else { "claude" }).and_then(|p| p.canonicalize().ok());
+    let brew = at.is_some_and(|p| p.components().any(|c| c.as_os_str() == "Caskroom"));
+    match (codex, brew) {
+        (true, true) => "brew upgrade --cask codex",
+        (true, false) => "npm install -g @openai/codex@latest",
+        (false, true) => "brew upgrade --cask claude-code",
+        (false, false) => "claude update",
+    }
+}
+
 /// Whether a command line tool is there and signed in, without spending anything.
 pub async fn probe(runner: &str) -> Value {
     let (bin, auth, tested): (&str, &[&str], &str) = if runner == "codex" {
@@ -730,7 +875,14 @@ pub async fn probe(runner: &str) -> Value {
         n(&version) < n(tested)
     };
     let signed_in = a.0 && !a.1.contains("\"loggedIn\": false");
-    json!({"installed": true, "version": version, "tested": tested, "old": old, "signed_in": signed_in})
+    json!({
+        "installed": true,
+        "version": version,
+        "tested": tested,
+        "old": old,
+        "signed_in": signed_in,
+        "update": update_command(runner),
+    })
 }
 
 #[cfg(test)]
@@ -750,6 +902,20 @@ mod tests {
         assert_eq!(classify("No conversation found with session ID: x", None), Trouble::SessionGone);
         assert_eq!(classify("error_max_budget_usd ", None), Trouble::Budget);
         assert!(matches!(classify("boom", None), Trouble::Other(_)));
+    }
+
+    #[test]
+    fn a_text_can_be_read_while_it_is_written() {
+        let all = r#"{"reply": "첫 줄\n\"둘\" \ud83d\ude00 끝", "edits": [], "task": ""}"#;
+        let mut last = String::new();
+        for (i, _) in all.char_indices() {
+            let Some(t) = so_far(&all[..i], "reply") else { continue };
+            assert!(t.starts_with(&last), "{t:?} after {last:?}");
+            last = t
+        }
+        assert_eq!(last, "첫 줄\n\"둘\" 😀 끝");
+        assert_eq!(so_far(r#"{"task": "say \"reply\": \"no\"", "reply": "yes"#, "reply").unwrap(), "yes");
+        assert!(so_far(r#"{"reply"#, "reply").is_none());
     }
 
     #[test]

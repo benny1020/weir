@@ -7,7 +7,8 @@ use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, Row, Transaction, types::ValueRef};
 use serde_json::{Map, Value};
 
-const SCHEMA: &[&str] = &["
+const SCHEMA: &[&str] = &[
+    "
 CREATE TABLE deployments(pipeline TEXT NOT NULL, number INTEGER NOT NULL, snapshot TEXT NOT NULL, \
     active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, PRIMARY KEY(pipeline, number));
 CREATE TABLE runs(id INTEGER PRIMARY KEY AUTOINCREMENT, pipeline TEXT NOT NULL, number INTEGER NOT NULL, \
@@ -62,7 +63,21 @@ CREATE TRIGGER audit_keep BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, \
     'the approval record cannot be deleted'); END;
 CREATE TRIGGER audit_fixed BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, \
     'the approval record cannot be changed'); END;
-"];
+",
+    "
+ALTER TABLE messages ADD COLUMN agent TEXT;
+ALTER TABLE messages ADD COLUMN parts TEXT;
+ALTER TABLE messages ADD COLUMN cost_usd REAL;
+ALTER TABLE messages ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN ended_at TEXT;
+UPDATE messages SET agent = (SELECT json_extract(s.value, '$.agents[0].use') FROM runs r, \
+    json_each(r.snapshot, '$.pipeline.steps') s WHERE r.id = messages.run_id \
+    AND json_extract(s.value, '$.id') = messages.step);
+CREATE INDEX messages_run ON messages(run_id, step, agent);
+CREATE INDEX runs_pipeline ON runs(pipeline, id);
+CREATE INDEX audit_run ON audit(run_id);
+",
+];
 
 pub struct Store(Mutex<Connection>);
 
@@ -116,9 +131,9 @@ impl Store {
 }
 
 /// Columns that hold JSON come back as JSON.
-const JSON: [&str; 13] = [
+const JSON: [&str; 15] = [
     "snapshot", "inputs", "state", "output", "result", "rounds", "data", "payload", "decision", "proposal", "cursor",
-    "detail", "extra",
+    "detail", "extra", "parts", "steps",
 ];
 
 pub fn rows(c: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Value>> {
@@ -165,6 +180,27 @@ pub fn after(d: chrono::Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_from_the_first_version_is_carried_over() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("weir.db");
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(SCHEMA[0]).unwrap();
+        c.pragma_update(None, "user_version", 1).unwrap();
+        c.execute_batch(
+            "INSERT INTO runs(pipeline, number, title, status, source, inputs, state, snapshot, created_at) \
+             VALUES('p', 1, 'x', 'done', 'manual', '{}', '{}', '{\"pipeline\": {\"steps\": [{\"id\": \"look\"}, \
+             {\"id\": \"plan\", \"agents\": [{\"use\": \"architect\"}]}]}}', 't'); \
+             INSERT INTO messages(run_id, step, role, body, status, created_at) VALUES(1, 'plan', 'person', 'why', \
+             'sent', 't');",
+        )
+        .unwrap();
+        drop(c);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.row("SELECT agent FROM messages", []).unwrap().unwrap()["agent"], "architect");
+        assert!(path.with_extension("v1.bak").exists(), "no copy was kept");
+    }
 
     #[test]
     fn a_failed_change_leaves_nothing_behind_and_the_record_is_permanent() {

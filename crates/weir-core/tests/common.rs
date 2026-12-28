@@ -109,7 +109,7 @@ impl Lab {
             "wanted {status}, got {}\n{:#}\n{:#}",
             self.run(id)["status"],
             self.run(id)["error"],
-            json!(self.steps(id))
+            json!([self.steps(id), self.core.current_wait(id).unwrap()])
         );
     }
     /// The open request that a person has to answer.
@@ -134,6 +134,23 @@ impl Lab {
                 )
             })
             .collect()
+    }
+    /// Say something to the first agent of a step.
+    pub fn say(&self, id: i64, step: &str, words: &str, quote: Option<&str>) -> anyhow::Result<i64> {
+        let (_, snap, _) = self.core.run(id).unwrap();
+        let s = snap.pipeline.steps.iter().find(|s| s.id == step).unwrap();
+        self.core.talk(id, step, &s.agents[0].uses, words, quote)
+    }
+    /// The answer in this message, once it is there.
+    pub async fn answer(&self, message: i64) -> Value {
+        for _ in 0..500 {
+            let m = self.core.db.row("SELECT * FROM messages WHERE id = ?1", [message]).unwrap().unwrap();
+            if m["status"] != "pending" {
+                return m;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await
+        }
+        panic!("no answer")
     }
     pub async fn approve(&self, w: &Value, choices: Value) -> anyhow::Result<Value> {
         let must_view = w["payload"]["must_view"].as_array().unwrap();

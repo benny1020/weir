@@ -72,7 +72,7 @@ listen((e) => {
 export function App() {
   useLanguage();
   const { data, error } = useCore<Json>("overview"),
-    [page = "inbox", id, sub] = useRoute();
+    [page = "inbox", id, sub, who] = useRoute();
   useEffect(() => {
     if (data) setLanguage(data.language);
   }, [data?.language]);
@@ -109,7 +109,9 @@ export function App() {
   const pages: Record<string, () => ReactNode> = {
     inbox: () => (id ? <ReviewPage key={id} id={Number(id)} /> : <InboxPage />),
     start: () => <StartPage pipeline={id} />,
-    runs: () => (id ? <RunPage key={id} id={Number(id)} step={sub} /> : <RunsPage />),
+    runs: () => (id ? <RunPage key={id} id={Number(id)} step={sub} /> : <RunsPage key="all" />),
+    talk: () => <RunPage key={id} id={Number(id)} step={sub} talk={who ?? ""} />,
+    history: () => <RunsPage key={id} pipeline={id} />,
     pipelines: () => (id ? <EditorPage key={id} id={id} /> : <PipelinesPage />),
     agents: () => <AgentsPage id={id} />,
     extensions: () => <ExtensionsPage name={id} />,
@@ -144,7 +146,7 @@ export function App() {
           <span>{t("새 업무", "New work")}</span>
         </button>
         <Nav to="inbox" icon="inbox" name={t("내 할 일", "For you")} badge={data.waiting} on={page === "inbox"} />
-        <Nav to="runs" icon="play" name={t("실행", "Runs")} on={page === "runs"} />
+        <Nav to="runs" icon="play" name={t("실행", "Runs")} on={["runs", "talk", "history"].includes(page)} />
         <Nav to="pipelines" icon="flow" name={t("파이프라인", "Pipelines")} on={page === "pipelines"} />
         <Nav to="agents" icon="bot" name={t("에이전트", "Agents")} on={page === "agents"} />
         <Nav to="extensions" icon="blocks" name={t("확장", "Extensions")} on={page === "extensions"} />

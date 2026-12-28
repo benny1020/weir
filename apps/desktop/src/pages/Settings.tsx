@@ -89,14 +89,14 @@ function Models() {
         <div className="card">
           {(
             [
-              ["claude", "Claude Code", "claude-code", "claude auth login", "claude update"],
-              ["codex", "Codex", "codex", "codex login", "npm install -g @openai/codex@latest"],
+              ["claude", "Claude Code", "claude-code", "claude auth login"],
+              ["codex", "Codex", "codex", "codex login"],
             ] as const
-          ).map(([k, n, r, c, u], i) => (
+          ).map(([k, n, r, c], i) => (
             <div key={k} style={{ borderTop: i ? "1px solid var(--line)" : 0 }}>
               <div className="row" style={{ paddingRight: 14 }}>
                 <div className="grow">
-                  <ToolState name={n} state={tools?.[k]} command={c} update={u} />
+                  <ToolState name={n} state={tools?.[k]} command={c} />
                 </div>
                 <Button
                   small

@@ -342,13 +342,31 @@
   ],
   "build:chat": [
    {
-    "ms": 2000,
+    "ms": 2400,
     "tokens": 7300,
     "cost_usd": 0.05,
+    "say": [
+     "Let me read the changed files again.",
+     "> Read src/order.js",
+     "> Read test/order.test.js"
+    ],
     "result": {
-     "reply": "Yes. An empty reason or one that is not on the list fails with `reason required`, and a test checks that.",
+     "reply": "An order can only be cancelled with a reason now.\n\n- `src/order.js`: an empty reason, or one that is not on the list, fails with `reason required`.\n- `src/view.js`: the reason appears beside the state of the order.\n- `test/order.test.js`: checks that cancelling without a reason is refused.\n\nPeople pick a reason instead of writing one, so that support can count them and no personal data slips in.",
      "edits": [],
      "task": ""
+    }
+   },
+   {
+    "ms": 2000,
+    "tokens": 6900,
+    "cost_usd": 0.04,
+    "say": [
+     "> Read src/view.js"
+    ],
+    "result": {
+     "reply": "No, orders cannot be found by their reason. It was not asked for, so I left it out. For now the reason shows only when an order is opened.\n\nTo look at orders reason by reason, this is what it takes.",
+     "edits": [],
+     "task": "Let people filter the order view by the reason for cancelling.\n\n- Offer the reasons from the list in `src/order.js`.\n- Show every order when none is picked, as now.\n- Check the filtered result with a test."
     }
    }
   ],
@@ -393,6 +411,16 @@
      "title": "Security review",
      "conclusion": "Only fixed values are kept.",
      "body": "The page only prints fixed names, so nothing can be injected."
+    }
+   }
+  ],
+  "talk": [
+   {
+    "ms": 900,
+    "result": {
+     "reply": "I am a demo agent and only have prepared answers. With a real model connected, I answer from what I read and decided in this run.",
+     "edits": [],
+     "task": ""
     }
    }
   ]

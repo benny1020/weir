@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { hear } from "./agui";
 import { addStep, clean, removeStep, setPath, setStep } from "./edit";
 import { layout, lines } from "./map";
 import type { Step } from "./types";
@@ -137,5 +138,29 @@ describe("the map", () => {
     const t = performance.now();
     for (let i = 0; i < 50; i++) layout(many, [], crew, words);
     expect((performance.now() - t) / 50).toBeLessThan(4);
+  });
+});
+
+describe("an answer that arrives piece by piece", () => {
+  const word = (at: number, delta: string) => ({ type: "TEXT_MESSAGE_CONTENT", delta, metadata: { at } });
+  it("puts the pieces together, also when one is heard twice", () => {
+    let w = { text: "", parts: [] };
+    for (const e of [word(0, "One "), word(4, "two"), word(4, "two"), word(7, " 😀"), word(10, "!")])
+      w = hear(w, e)! as typeof w;
+    expect(w.text).toBe("One two 😀!");
+    expect(hear(w, word(40, "late"))).toBeNull();
+    expect(hear(w, word(0, "Again"))!.text).toBe("Again");
+  });
+  it("keeps what the agent looked up beside how that went", () => {
+    const start = { type: "TOOL_CALL_START", toolCallId: "t", toolCallName: "Read", metadata: { at: 1 } };
+    let w = hear({ text: "", parts: [] }, { type: "REASONING_MESSAGE_CHUNK", delta: "Hm", metadata: { at: 0 } })!;
+    w = hear(w, start)!;
+    w = hear(w, { type: "TOOL_CALL_ARGS", toolCallId: "t", delta: "Read a.txt" })!;
+    w = hear(w, { type: "TOOL_CALL_RESULT", toolCallId: "t", content: "no such file", metadata: { ok: false } })!;
+    expect(w.parts).toEqual([
+      { kind: "think", text: "Hm" },
+      { kind: "tool", id: "t", text: "Read a.txt", ok: false, result: "no such file" },
+    ]);
+    expect(hear({ text: "", parts: [] }, start)).toBeNull();
   });
 });

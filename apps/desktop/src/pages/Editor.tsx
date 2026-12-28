@@ -214,6 +214,9 @@ function Editor({ id, data }: { id: string; data: Json }) {
               ["yaml", "YAML"],
             ]}
           />
+          <Button kind="ghost" icon="history" onClick={() => go("history", id)}>
+            {t("이력", "History")}
+          </Button>
           <span className="grow" style={{ minWidth: 0, textAlign: "right" }}>
             {errors.length ? (
               <button

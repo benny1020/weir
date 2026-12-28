@@ -31,6 +31,24 @@ pub(crate) struct Scene<'a> {
     pub token: &'a CancellationToken,
 }
 
+/// One question to a model.
+pub(crate) struct Ask<'a> {
+    /// Which prepared answer the demo gives.
+    pub key: &'a str,
+    /// How many answers it has given before.
+    pub turn: i64,
+    pub schema: Value,
+    pub write: bool,
+    /// Somebody is watching the answer appear.
+    pub live: bool,
+    pub limits: Option<&'a Limits>,
+    pub system: &'a str,
+    pub say: &'a str,
+    pub resume: Option<String>,
+    /// The work this belongs to and is paid from.
+    pub ar: i64,
+}
+
 async fn join_all<'a, T>(futs: Vec<Pin<Box<dyn Future<Output = T> + Send + 'a>>>) -> Vec<T> {
     let mut futs: Vec<_> = futs.into_iter().map(|f| (Some(f), None)).collect();
     std::future::poll_fn(move |cx| {
@@ -152,6 +170,7 @@ impl Core {
                         "runner": a.runner,
                         "model": a.model,
                         "connection": a.connection,
+                        "update": runner::update_command(&a.runner),
                     })));
                 }
                 Err(t) => return Ok(Outcome::Failed(format!("{name}: {t}"))),
@@ -440,11 +459,44 @@ impl Core {
         let start = s.run["worktree"].as_str().map(|w| git::head(w.as_ref())).transpose()?;
         let (mut say, mut resume, mut done_rounds) = (task.clone(), None, vec![]);
         let mut round = 0;
+        let source = agent.name.clone();
+        let mut on = |n: Note| {
+            let (kind, line) = match n {
+                Note::Say(t) => ("say", t),
+                Note::Tool { text, .. } => ("tool", text),
+                Note::Log(t) => ("log", t),
+                Note::Result { ok: false, text, .. } => ("log", prompt::cut(&text, 400)),
+                Note::Session(name) => {
+                    // Known from the start, so that people can also talk to an agent that did not finish.
+                    let _ = self.db.exec("UPDATE agent_runs SET session = ?2 WHERE id = ?1", params![ar, name]);
+                    return;
+                }
+                Note::Result { .. } | Note::Think(_) | Note::Draft(_) => return,
+            };
+            self.note(id, s.sr, &format!("{source}\u{1f}{kind}"), line)
+        };
         loop {
-            let d = match self
-                .ask(s, agent, &s.step.id, u, runner::schema(), s.step.writes_code(), &system, &say, resume.clone(), ar)
-                .await?
-            {
+            let turn = self
+                .db
+                .row(
+                    "SELECT coalesce(sum(coalesce(json_array_length(rounds), 0)), 0) AS n FROM agent_runs \
+                     WHERE run_id = ?1 AND step = ?2 AND agent = ?3",
+                    params![id, s.step.id, u.uses],
+                )?
+                .map_or(0, |r| r["n"].as_i64().unwrap_or(0));
+            let ask = Ask {
+                key: &s.step.id,
+                turn,
+                schema: runner::schema(),
+                write: s.step.writes_code(),
+                live: false,
+                limits: s.step.limits.as_ref().or(agent.limits.as_ref()),
+                system: &system,
+                say: &say,
+                resume: resume.clone(),
+                ar,
+            };
+            let d = match self.ask(s, agent, u, ask, &mut on).await? {
                 Ok(d) => d,
                 Err(Trouble::SessionGone) if resume.is_some() => {
                     resume = None;
@@ -500,19 +552,13 @@ impl Core {
     }
 
     /// One call to the model, with its notes, cost and secrets taken care of.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn ask(
         self: &Arc<Self>,
         s: &Scene<'_>,
         agent: &Agent,
-        key: &str,
         u: &AgentUse,
-        schema: Value,
-        write: bool,
-        system: &str,
-        say: &str,
-        resume: Option<String>,
-        ar: i64,
+        q: Ask<'_>,
+        on: &mut (dyn FnMut(Note) + Send),
     ) -> Result<Result<runner::Done, Trouble>> {
         let id = s.run["id"].as_i64().unwrap();
         let connection = match &agent.connection {
@@ -539,39 +585,13 @@ impl Core {
             .collect();
         let hide = Redact::new(secrets.values().cloned().chain(connection.iter().filter_map(|c| c.1.clone())));
         let walls = self.walls(s.run, s.snap);
-        let chat = key.ends_with(":chat");
-        let limits = s.step.limits.as_ref().filter(|_| !chat).or(agent.limits.as_ref());
-        let minutes = limits.and_then(|l| l.minutes).unwrap_or(60.0);
-        let source = agent.name.clone();
-        let mut on = |n: Note| {
-            let (k, t) = match &n {
-                Note::Say(t) => ("say", t),
-                Note::Tool(t) => ("tool", t),
-                Note::Log(t) => ("log", t),
-            };
-            self.note(id, s.sr, &format!("{source}\u{1f}{k}"), hide.text(t))
-        };
-        let turn = if let Some(step) = key.strip_suffix(":chat") {
-            self.db
-                .row(
-                    "SELECT count(*) AS n FROM messages WHERE run_id = ?1 AND step = ?2 AND role = 'agent' \
-                     AND status != 'pending'",
-                    params![id, step],
-                )?
-                .map_or(0, |r| r["n"].as_i64().unwrap_or(0))
-        } else {
-            self.db
-                .row(
-                    "SELECT coalesce(sum(coalesce(json_array_length(rounds), 0)), 0) AS n FROM agent_runs \
-                     WHERE run_id = ?1 AND step = ?2 AND agent = ?3",
-                    params![id, key, u.uses],
-                )?
-                .map_or(0, |r| r["n"].as_i64().unwrap_or(0))
-        };
-        let demo = self.demo.lock().unwrap().clone();
-        let who = at(&u.uses).0;
-        let named = format!("{key}/{who}");
-        let demo_key = format!("{}#{turn}", if demo[&named].is_array() { &named } else { key });
+        let minutes = q.limits.and_then(|l| l.minutes).unwrap_or(60.0);
+        let mut heard = |n: Note| on(n.map(|t| hide.text(t)));
+        let demo = if agent.runner == "demo" { self.demo_answers(&s.snap.settings.language) } else { Value::Null };
+        // The answer of this agent, of this step, or the one for every conversation without its own.
+        let named = format!("{}/{}", q.key, at(&u.uses).0);
+        let keys = [named.as_str(), q.key, if q.live { "talk" } else { q.key }];
+        let demo_key = format!("{}#{}", keys.into_iter().find(|k| demo[*k].is_array()).unwrap_or(q.key), q.turn);
         let ext = match agent.runner.split_once('/') {
             Some((x, _)) => Some(self.ws.extension(x, s.snap.ext.get(x).map_or("dev", |v| v))?),
             None => None,
@@ -579,20 +599,21 @@ impl Core {
         let out = runner::run(
             AgentJob {
                 agent,
-                system: system.into(),
-                prompt: say.into(),
-                schema,
-                write,
-                resume,
+                system: q.system.into(),
+                prompt: q.say.into(),
+                schema: q.schema,
+                write: q.write,
+                live: q.live,
+                resume: q.resume,
                 walls: &walls,
                 connection,
                 secrets,
                 limit: Duration::from_secs_f64((minutes * 60.0).clamp(5.0, 86_400.0)),
-                budget: limits.and_then(|l| l.cost_usd),
+                budget: q.limits.and_then(|l| l.cost_usd),
                 cancel: s.token,
                 track: Some(self.track(s.sr)),
                 tmp: self.data.join("tmp"),
-                on: &mut on,
+                on: &mut heard,
             },
             ext.as_ref(),
             &demo,
@@ -612,7 +633,7 @@ impl Core {
                 )?;
                 t.execute(
                     "UPDATE agent_runs SET cost_usd = coalesce(cost_usd, 0) + ?2, tokens = tokens + ?3 WHERE id = ?1",
-                    params![ar, cost, tokens],
+                    params![q.ar, cost, tokens],
                 )
                 .map_err(Into::into)
             })?;

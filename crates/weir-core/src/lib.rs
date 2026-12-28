@@ -15,5 +15,6 @@ pub mod sandbox;
 pub mod scaffold;
 pub mod secrets;
 pub mod store;
+pub mod talk;
 pub mod triggers;
 pub mod ws;

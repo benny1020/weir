@@ -42,9 +42,10 @@ async fn the_demo_runs_to_the_end() {
     );
     assert!(v["skipped"].as_array().unwrap().is_empty(), "saving the plan made the change look small");
     let w = v["wait"]["id"].clone();
-    c.call("chat.send", json!({"wait": w, "text": "통계는 이번에 빼 주세요"})).await.unwrap();
+    let to = json!({"run": id, "step": "design", "agent": "demo-architect@1", "text": "통계는 이번에 빼 주세요"});
+    c.call("talk.send", to).await.unwrap();
     let v = until(&c, id, |v| v["messages"].as_array().unwrap().last().is_some_and(|m| m["status"] == "ready")).await;
-    c.call("chat.apply", json!({"id": v["messages"][1]["id"]})).await.unwrap();
+    c.call("talk.apply", json!({"id": v["messages"][1]["id"]})).await.unwrap();
     let v = until(&c, id, |v| v["wait"]["kind"] == "approval" && v["wait"]["id"] != w).await;
     let choices = json!({"design/0": "history", "design/1": "none"});
     c.call("waits.decide", json!({"id": v["wait"]["id"], "decision": {"action": "approve", "choices": choices}}))

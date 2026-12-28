@@ -6,17 +6,7 @@ import { setLanguage, t } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { Button, Labelled, Seg } from "../ui/parts";
 
-export function ToolState({
-  name,
-  state,
-  command,
-  update,
-}: {
-  name: string;
-  state: Json;
-  command: string;
-  update: string;
-}) {
+export function ToolState({ name, state, command }: { name: string; state: Json; command: string }) {
   const [kind, text] = !state
     ? ["", t("확인하는 중", "Checking")]
     : !state.installed
@@ -41,7 +31,7 @@ export function ToolState({
         {kind === "wait" && (
           <div className="sub">
             {t("터미널에서 실행하세요: ", "Run in a terminal: ")}
-            <code className="mono">{!state.signed_in ? command : update}</code>
+            <code className="mono">{!state.signed_in ? command : state.update}</code>
           </div>
         )}
       </div>
@@ -130,17 +120,8 @@ export function SetupPage({ first }: { first: boolean }) {
             </small>
           </div>
           <div className="card">
-            {provider !== "openai" && (
-              <ToolState name="Claude Code" state={data?.claude} command="claude auth login" update="claude update" />
-            )}
-            {provider !== "claude" && (
-              <ToolState
-                name="Codex"
-                state={data?.codex}
-                command="codex login"
-                update="npm install -g @openai/codex@latest"
-              />
-            )}
+            {provider !== "openai" && <ToolState name="Claude Code" state={data?.claude} command="claude auth login" />}
+            {provider !== "claude" && <ToolState name="Codex" state={data?.codex} command="codex login" />}
           </div>
           <p className="sub">
             {t(

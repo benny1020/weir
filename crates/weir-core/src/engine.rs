@@ -26,6 +26,7 @@ use crate::prompt;
 use crate::sandbox::Walls;
 use crate::secrets::Secrets;
 use crate::store::{Store, after, now, row};
+use crate::talk::Talk;
 use crate::ws::{Snapshot, Workspace};
 
 /// Where a run stands. Saved with every step.
@@ -82,8 +83,12 @@ pub struct Core {
     pub demo: Mutex<Value>,
     pub(crate) agents: Semaphore,
     live: Mutex<HashMap<i64, CancellationToken>>,
-    /// Chats with an agent that is still answering, by run.
-    talks: Mutex<HashMap<i64, CancellationToken>>,
+    /// Answers that are being written, by message.
+    talks: Mutex<HashMap<i64, Talk>>,
+    /// One checkout is put back at a time.
+    pub(crate) looks: tokio::sync::Mutex<()>,
+    /// When people last talked about a run.
+    pub(crate) quiet: Mutex<HashMap<i64, std::time::Instant>>,
     /// Triggers that are being asked right now.
     pub(crate) asking: Mutex<std::collections::HashSet<String>>,
     logs: mpsc::UnboundedSender<(i64, i64, String, String)>,
@@ -126,6 +131,8 @@ impl Core {
             agents: Semaphore::new(s.max_agents.unwrap_or(4).clamp(1, 32)),
             live: Default::default(),
             talks: Default::default(),
+            looks: Default::default(),
+            quiet: Default::default(),
             asking: Default::default(),
             logs: tx,
             lock: Mutex::new(claim(&data.join("engine.lock"))),
@@ -200,7 +207,7 @@ impl Core {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(crate) fn talks(&self) -> std::sync::MutexGuard<'_, HashMap<i64, CancellationToken>> {
+    pub(crate) fn talks(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Talk>> {
         self.talks.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -269,7 +276,8 @@ impl Core {
                 Ok(())
             })?;
         }
-        self.db.exec("UPDATE messages SET status = 'failed' WHERE status = 'pending'", [])?;
+        self.db.exec("UPDATE messages SET status = 'stopped' WHERE status = 'pending'", [])?;
+        self.close_lost_looks();
         Ok(())
     }
 
@@ -309,6 +317,7 @@ impl Core {
             self.db.exec("UPDATE waits SET reminded = 1 WHERE id = ?1", [w["id"].as_i64()])?;
             self.notify("waiting", &w["title"], w["run_id"].as_i64().unwrap(), w["id"].as_i64(), "due");
         }
+        self.close_looks();
         self.triggers()
     }
 
@@ -462,10 +471,14 @@ impl Core {
     pub(crate) fn prepare_tree(&self, run: &Value, snap: &Snapshot) -> Result<()> {
         let Some(repo) = &snap.repository else { return Ok(()) };
         let id = run["id"].as_i64().unwrap();
-        if run["worktree"].as_str().is_some_and(|w| std::path::Path::new(w).join(".git").exists()) {
-            return Ok(());
-        }
         let path = crate::sandbox::expand(&repo.path);
+        if let Some(w) = run["worktree"].as_str().map(std::path::Path::new).filter(|w| w.join(".git").exists()) {
+            if !git::on_no_branch(w) {
+                return Ok(());
+            }
+            // Put back only to be read. Work goes onto the branch.
+            git::remove_worktree(&path, w)
+        }
         let (dir, branch) =
             (self.data.join("trees").join(id.to_string()), git::branch(id, run["title"].as_str().unwrap_or("")));
         let base = match run["base_sha"].as_str() {
@@ -1291,8 +1304,8 @@ impl Core {
             "UPDATE runs SET status = 'done', ended_at = ?2 WHERE id = ?1 AND status = 'running'",
             params![id, now()],
         )?;
-        // The branch keeps the commits, so the folder can go.
-        if let (Some(r), Some(w)) = (&snap.repository, run["worktree"].as_str()) {
+        // The branch keeps the commits, so the folder can go, unless someone talks about it with an agent.
+        if let (Some(r), Some(w), false) = (&snap.repository, run["worktree"].as_str(), self.looked_at(id)) {
             git::remove_worktree(&crate::sandbox::expand(&r.path), w.as_ref())
         }
         Ok(())
@@ -1300,13 +1313,10 @@ impl Core {
 
     /// Stop whatever is running for this run and wait until it has let go.
     pub async fn halt(&self, run: i64) {
-        // The chat as well: when its answer comes in, the checkout may already belong to the next step.
-        let both = [self.live().get(&run).cloned(), self.talks().get(&run).cloned()];
-        if both.iter().flatten().map(CancellationToken::cancel).count() == 0 {
-            return;
-        }
+        let Some(token) = self.live().get(&run).cloned() else { return };
+        token.cancel();
         for _ in 0..200 {
-            if !self.live().contains_key(&run) && !self.talks().contains_key(&run) {
+            if !self.live().contains_key(&run) {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(50)).await

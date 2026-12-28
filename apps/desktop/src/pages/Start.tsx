@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { call, go, useAction, useCore } from "../lib/core";
+import { call, go, useAction, useCore, useKept } from "../lib/core";
 import type { Json, Pipeline } from "../lib/types";
 import { t } from "../lib/words";
 import { useCrew } from "../lib/crew";
@@ -12,7 +12,7 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
     [busy, run] = useAction();
   const ready = useMemo(() => data?.filter((p) => p.number) ?? [], [data]);
   const [id, setId] = useState(pipeline ?? ""),
-    [request, setRequest] = useState(""),
+    [request, setRequest] = useKept("start request", ""),
     [done, setDone] = useState(""),
     [link, setLink] = useState("");
   useEffect(() => {
@@ -27,6 +27,7 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
         title: request.trim().split("\n")[0],
         inputs: link.trim() ? { link: link.trim() } : {},
       });
+      setRequest("");
       go("runs", r.run);
     });
   if (!data)
@@ -74,7 +75,7 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
             </Labelled>
             <Labelled label={t("무엇이 바뀌면 좋겠나요?", "What should change?")}>
               <textarea
-                rows={6}
+                rows={request.length > 300 ? 12 : 6}
                 autoFocus
                 value={request}
                 placeholder={t(

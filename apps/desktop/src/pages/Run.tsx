@@ -3,11 +3,12 @@ import { call, go, refresh, useAction, useCore, useTick } from "../lib/core";
 import { modelWord } from "../lib/crew";
 import type { Crew } from "../lib/map";
 import type { AgentRun, Json, RunView, Step, StepRun } from "../lib/types";
-import { clock, count, money, span, statusKind, statusWord, t } from "../lib/words";
+import { clock, count, money, span, statusKind, statusWord, t, with_ } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { PipelineMap } from "../ui/Map";
 import { Button, Empty, Loading, Logs, Problem, Seg, Tabs, providerOf } from "../ui/parts";
 import { Again, CodeView, Document } from "./Review";
+import { Face, Talk } from "./Talk";
 
 /** done, running, sleeping, waiting, failed, unclear, skipped or later. */
 export function stepStatus(v: RunView, s: Step): string {
@@ -42,9 +43,11 @@ export function useRunMap(v?: RunView) {
   return { ...fixed, status };
 }
 
-export function RunPage({ id, step }: { id: number; step?: string }) {
+/** `talk` names the agent of the step whose conversation is open. */
+export function RunPage({ id, step, talk }: { id: number; step?: string; talk?: string }) {
   const { data: v, error } = useCore<RunView>("runs.get", { id }),
-    [mode, setMode] = useState<"map" | "time" | "code">("map"),
+    [look, setLook] = useState<"map" | "time" | "code">("map"),
+    mode = talk === undefined ? look : "talk",
     [again, setAgain] = useState(""),
     [busy, run] = useAction();
   const live = !!v && ["running", "queued", "sleeping", "waiting"].includes(v.run.status);
@@ -92,19 +95,30 @@ export function RunPage({ id, step }: { id: number; step?: string }) {
             {!!r.test && <span className="chip">{t("시험 실행", "Test run")}</span>}
           </div>
           <div className="sub cut">
-            {[v.repository?.name, `${v.pipeline.name}${r.number ? ` v${r.number}` : ""}`, r.branch]
-              .filter(Boolean)
-              .join(", ")}
+            {v.repository && `${v.repository.name}, `}
+            <a
+              href={`#/history/${encodeURIComponent(v.pipeline.id)}`}
+              title={t("이 파이프라인의 이력", "The history of this pipeline")}
+            >
+              {v.pipeline.name}
+              {r.number ? ` v${r.number}` : ""}
+            </a>
+            {r.branch && `, ${r.branch}`}
           </div>
         </div>
         <Seg
           label={t("보기", "View")}
-          value={mode}
-          onChange={setMode}
+          value={mode as string}
+          onChange={(m) => {
+            if (m === "talk") return openTalk(v, step);
+            setLook(m as "map");
+            if (talk !== undefined) go("runs", id, ...(step ? [step] : []));
+          }}
           options={[
             ["map", t("지도", "Map")],
             ["time", t("시간", "Time")],
-            ...(v.repository ? [["code", t("코드", "Code")] as ["code", string]] : []),
+            ...(v.repository ? [["code", t("코드", "Code")] as [string, string]] : []),
+            ...(v.agent_runs.length ? [["talk", t("대화", "Talk")] as [string, string]] : []),
           ]}
         />
         {pr && (
@@ -170,7 +184,9 @@ export function RunPage({ id, step }: { id: number; step?: string }) {
           </span>
         )}
       </div>
-      {mode === "code" ? (
+      {mode === "talk" ? (
+        <TalkView v={v} step={step} agent={talk} />
+      ) : mode === "code" ? (
         <CodeView run={id} total={{ lines: `${v.change?.lines ?? ""}${r.status}` }} />
       ) : (
         <div className="split">
@@ -344,7 +360,7 @@ function StepPane({ v, step, status, again }: { v: RunView; step: Step; status: 
               </div>
             )}
             {agents.map((a) => (
-              <AgentLine key={a.id} a={a} v={v} />
+              <AgentLine key={a.id} a={a} v={v} talk />
             ))}
             {art && cur && !cur.stale ? (
               <Document a={art.data} />
@@ -443,16 +459,88 @@ export const recordWord = (w: string) =>
     }) as Record<string, string>
   )[w] ?? w;
 
-const AgentLine = ({ a, v }: { a: AgentRun; v: RunView }) => {
+/** Every agent that has worked on a run, in the order of the steps. */
+function crewOf(v: RunView) {
+  return v.pipeline.steps.flatMap((s) =>
+    (s.agents ?? []).flatMap((u) => {
+      const runs = v.agent_runs.filter((a) => a.step === s.id && a.agent === u.use),
+        said = v.messages.filter((m) => m.step === s.id && m.agent === u.use);
+      return runs.length ? [{ step: s, agent: u.use, last: runs[runs.length - 1], said }] : [];
+    }),
+  );
+}
+/** The conversation people most likely mean: the one that goes on, or the agent of the step they look at. */
+function likely(v: RunView, step?: string) {
+  const crew = crewOf(v),
+    talked = [...crew].sort((a, b) => (b.said[b.said.length - 1]?.id ?? 0) - (a.said[a.said.length - 1]?.id ?? 0))[0];
+  return (
+    crew.find((c) => c.step.id === step) ??
+    (talked?.said.length ? talked : undefined) ??
+    crew.find((c) => c.step.id === v.wait?.payload.chat_with) ??
+    crew.find((c) => c.last.status === "failed") ??
+    crew.find((c) => c.step.writes === "code" && c.last.status !== "running") ??
+    crew.filter((c) => c.last.status !== "running").pop() ??
+    crew[0]
+  );
+}
+function openTalk(v: RunView, step?: string) {
+  const to = likely(v, step);
+  if (to) go("talk", v.run.id, to.step.id, to.agent);
+}
+
+function TalkView({ v, step, agent }: { v: RunView; step?: string; agent?: string }) {
+  const crew = crewOf(v),
+    now = crew.find((c) => c.step.id === step && c.agent === agent) ?? likely(v, step);
+  return (
+    <div className="split">
+      <nav className="people scroll" aria-label={t("이 실행에서 일한 에이전트", "Agents that worked on this run")}>
+        {crew.map((c) => {
+          const who = v.agents[c.agent],
+            busy = c.last.status === "running" || c.said[c.said.length - 1]?.status === "pending",
+            n = c.said.filter((m) => m.role === "person").length;
+          return (
+            <button
+              type="button"
+              key={`${c.step.id} ${c.agent}`}
+              aria-current={c.step.id === now?.step.id && c.agent === now.agent}
+              onClick={() => go("talk", v.run.id, c.step.id, c.agent)}
+            >
+              <Face who={who} />
+              <span className="grow" style={{ minWidth: 0 }}>
+                <span className="cut" style={{ display: "block", fontWeight: 550 }}>
+                  {who?.name ?? c.agent}
+                </span>
+                <span className="sub cut" style={{ display: "block" }}>
+                  {c.step.name || c.step.id}
+                </span>
+              </span>
+              {busy ? (
+                <span className="spin" style={{ width: 12, height: 12, color: "var(--blue-ink)" }} />
+              ) : n ? (
+                <span className="sub" title={t(`질문 ${n}개`, `${n} question${n > 1 ? "s" : ""}`)}>
+                  {n}
+                </span>
+              ) : (
+                c.last.status === "failed" && <i className="dot bad" title={t("끝내지 못함", "Not finished")} />
+              )}
+            </button>
+          );
+        })}
+      </nav>
+      {now ? (
+        <Talk key={`${now.step.id} ${now.agent}`} view={v} step={now.step.id} agent={now.agent} wide />
+      ) : (
+        <Empty title={t("아직 일한 에이전트가 없습니다", "No agent has worked on this run yet")} />
+      )}
+    </div>
+  );
+}
+
+const AgentLine = ({ a, v, talk }: { a: AgentRun; v: RunView; talk?: boolean }) => {
   const x = v.agents[a.agent];
   return (
     <div className="row">
-      <span
-        className="tile"
-        style={{ width: 28, height: 28, borderRadius: 8, fontSize: 12.5, background: x?.color || "var(--blue)" }}
-      >
-        {x?.name?.[0]}
-      </span>
+      <Face who={x} />
       <span className="grow">
         <b className="cut" style={{ display: "block", fontWeight: 600, fontSize: 13.5 }}>
           {x?.name ?? a.agent}
@@ -468,7 +556,19 @@ const AgentLine = ({ a, v }: { a: AgentRun; v: RunView }) => {
       {a.status === "running" ? (
         <span className="spin" style={{ color: "var(--blue-ink)" }} />
       ) : (
-        <span className={`dot ${a.status === "done" ? "ok" : a.status === "failed" ? "bad" : ""}`} />
+        <>
+          <span className={`dot ${a.status === "done" ? "ok" : a.status === "failed" ? "bad" : ""}`} />
+          {talk && (
+            <Button
+              small
+              icon="msg"
+              name={t(`${with_(x?.name ?? a.agent, "과", "와")} 대화`, `Talk with ${x?.name ?? a.agent}`)}
+              onClick={() => go("talk", v.run.id, a.step, a.agent)}
+            >
+              {t("대화", "Talk")}
+            </Button>
+          )}
+        </>
       )}
     </div>
   );

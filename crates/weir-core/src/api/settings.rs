@@ -93,6 +93,7 @@ impl Core {
                 prompt: "Say ok.".into(),
                 schema,
                 write: false,
+                live: false,
                 resume: None,
                 walls: &walls,
                 connection,

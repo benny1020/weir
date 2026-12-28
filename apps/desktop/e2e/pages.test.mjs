@@ -14,7 +14,15 @@ const PAGES = [
   "agents",
   "extensions",
 ];
-const MORE = ["repositories", "repositories/demo-shop", "settings/models", "settings/rules", "settings/secrets"];
+const MORE = [
+  "history/demo",
+  "talk/1",
+  "repositories",
+  "repositories/demo-shop",
+  "settings/models",
+  "settings/rules",
+  "settings/secrets",
+];
 const LAST = ["settings/general", "settings/record", "setup"];
 
 for (const [language, theme] of [

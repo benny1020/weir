@@ -99,14 +99,7 @@ async fn a_document_is_changed_by_talking_and_checked_again() {
     let l = Lab::new(DEV, s).await;
     let id = l.start("Ask why");
     let old = l.asked(id, "approval").await;
-    l.core.chat(old["id"].as_i64().unwrap(), "No statistics please", Some("Show it in statistics.")).unwrap();
-    let m = loop {
-        let m = l.core.messages(id).unwrap().pop().unwrap();
-        if m["status"] == "ready" {
-            break m;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await
-    };
+    let m = l.answer(l.say(id, "design", "No statistics please", Some("Show it in statistics.")).unwrap()).await;
     // Talking alone changes nothing.
     assert_eq!(l.core.artifacts(id).unwrap()[0]["version"], 1);
     l.core.apply(m["id"].as_i64().unwrap()).await.unwrap();
@@ -121,14 +114,7 @@ async fn a_document_is_changed_by_talking_and_checked_again() {
     );
     assert!(l.core.apply(m["id"].as_i64().unwrap()).await.is_err(), "applied twice");
 
-    l.core.chat(w["id"].as_i64().unwrap(), "Why at all?", None).unwrap();
-    let m = loop {
-        let m = l.core.messages(id).unwrap().pop().unwrap();
-        if m["status"] == "ready" {
-            break m;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await
-    };
+    let m = l.answer(l.say(id, "design", "Why at all?", None).unwrap()).await;
     assert!(m["proposal"].is_null() && l.core.apply(m["id"].as_i64().unwrap()).await.is_err());
 }
 
@@ -270,9 +256,8 @@ async fn what_a_person_says_reaches_the_reviewers_too() {
     s["design:chat"] = json!([{"result": {"reply": "Done.", "edits": [], "task": "Leave the statistics out"}}]);
     let l = Lab::new(DEV, s).await;
     let id = l.start("Add a reason");
-    let w = l.asked(id, "approval").await;
-    l.core.chat(w["id"].as_i64().unwrap(), "Leave the statistics out", None).unwrap();
-    let m = answered(&l, id).await;
+    l.asked(id, "approval").await;
+    let m = l.answer(l.say(id, "design", "Leave the statistics out", None).unwrap()).await;
     l.core.apply(m["id"].as_i64().unwrap()).await.unwrap();
     let told = |step: &str| {
         let q = "SELECT prompt FROM agent_runs WHERE run_id = ?1 AND step = ?2 ORDER BY id DESC LIMIT 1";
@@ -294,13 +279,13 @@ async fn an_approval_waits_for_the_answer_in_the_chat() {
     let l = Lab::new(DEV, s).await;
     let id = l.start("Add a reason");
     let w = l.asked(id, "approval").await;
-    l.core.chat(w["id"].as_i64().unwrap(), "Is it safe?", None).unwrap();
+    l.say(id, "design", "Is it safe?", None).unwrap();
     assert!(l.approve(&w, json!({})).await.unwrap_err().to_string().contains("still answering"));
     // Going back ends the chat first, so its late answer cannot throw away what the next step writes.
     assert!(l.core.restart(id, "dev", "", false).await.is_err(), "it jumped over the approval");
     l.core.restart(id, "design", "", false).await.unwrap();
     let m = l.core.messages(id).unwrap();
-    assert_eq!(m.last().unwrap()["status"], "failed", "{m:#?}");
+    assert_eq!(m.last().unwrap()["status"], "stopped", "{m:#?}");
     l.asked(id, "approval").await;
     tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
     assert!(!l.steps(id).iter().any(|s| s.contains("failed")), "{:?}", l.steps(id));
@@ -324,17 +309,6 @@ async fn stopping_while_a_step_fails_leaves_nothing_to_decide() {
         assert_eq!(l.run(id)["status"], "stopped", "after {wait} ms");
         assert!(l.core.open_waits().unwrap().is_empty(), "after {wait} ms");
     }
-}
-
-/// The newest answer of the agent, once it is there.
-async fn answered(l: &Lab, id: i64) -> Value {
-    for _ in 0..400 {
-        if let Some(m) = l.core.messages(id).unwrap().pop().filter(|m| m["status"] == "ready") {
-            return m;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await
-    }
-    panic!("no answer: {:#?}", l.core.messages(id).unwrap())
 }
 
 #[tokio::test]
@@ -382,14 +356,9 @@ async fn nobody_has_to_wait_for_an_answer_that_does_not_come() {
     let l = Lab::new(DEV, s).await;
     let id = l.start("Add a reason");
     let w = l.asked(id, "approval").await;
-    l.core.chat(w["id"].as_i64().unwrap(), "Is it safe?", None).unwrap();
-    l.core.call("chat.cancel", json!({"run": id})).await.unwrap();
-    for _ in 0..200 {
-        if l.core.messages(id).unwrap().last().unwrap()["status"] == "failed" {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await
-    }
+    let m = l.say(id, "design", "Is it safe?", None).unwrap();
+    l.core.call("talk.stop", json!({"id": m})).await.unwrap();
+    assert_eq!(l.answer(m).await["status"], "stopped");
     let choices = json!({"design/0": "b"});
     l.approve(&w, choices).await.expect("the approval is still held up");
 }

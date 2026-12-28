@@ -89,6 +89,24 @@ pub fn add_worktree(repo: &Path, dir: &Path, branch: &str, sha: &str) -> Result<
     std::fs::write(pin(dir), git(dir, &["rev-parse", "--absolute-git-dir"])?).map_err(Into::into)
 }
 
+/// A checkout that is only looked at. It is on no branch, so none is made, moved or in the way.
+pub fn add_look(repo: &Path, dir: &Path, sha: &str) -> Result<()> {
+    if let Some(p) = dir.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    git(repo, &["worktree", "prune"])?;
+    let _ = std::fs::remove_file(pin(dir));
+    git(repo, &["worktree", "add", "--quiet", "--detach", "--", &dir.to_string_lossy(), sha])?;
+    std::fs::write(pin(dir), git(dir, &["rev-parse", "--absolute-git-dir"])?).map_err(Into::into)
+}
+
+/// Whether a checkout is one that is only looked at.
+pub fn on_no_branch(dir: &Path) -> bool {
+    std::fs::read_to_string(pin(dir))
+        .and_then(|d| std::fs::read_to_string(Path::new(d.trim()).join("HEAD")))
+        .is_ok_and(|h| !h.starts_with("ref:"))
+}
+
 pub fn remove_worktree(repo: &Path, dir: &Path) {
     let _ = git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]);
     let _ = std::fs::remove_file(pin(dir));

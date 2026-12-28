@@ -57,13 +57,14 @@ impl Core {
             "demo" => self.demo_start().await,
 
             "runs.list" => self.list_runs(&p),
+            "runs.stats" => self.run_stats(&p),
             "runs.get" => self.run_view(p.n("id")?),
             "runs.start" => self.start(&p),
             "runs.stop" => self.stop(p.n("id")?).await.map(done),
             "runs.pause" => self.pause(p.n("id")?).await.map(done),
             "runs.resume" => self.resume(p.n("id")?).map(done),
             "runs.restart" => self.restart_from(&p).await,
-            "runs.delete" => self.delete_run(p.n("id")?),
+            "runs.delete" => self.delete_run(p.n("id")?).await,
             "runs.diff" => self.diff(p.n("id")?, p.o("path")),
             "agent_runs.get" => self.agent_run(p.n("id")?),
             "artifacts.get" => self.artifact(&p),
@@ -74,13 +75,15 @@ impl Core {
             "waits.decide" => self.decide(p.n("id")?, &p.0["decision"]).await,
             "waits.undo" => self.undo(p.n("id")?).map(done),
             "waits.now" => self.go_now(p.n("id")?).map(done),
-            "chat.send" => self.send_chat(&p),
-            "chat.apply" => self.apply(p.n("id")?).await,
-            "chat.cancel" => {
-                self.hush(p.n("run")?);
+
+            "talk.get" => self.conversation(p.n("run")?, p.s("step")?, p.s("agent")?),
+            "talk.send" => self.send_words(&p),
+            "talk.stop" => {
+                self.hush(p.n("id")?);
                 Ok(json!({}))
             }
-            "chat.dismiss" => self.dismiss(p.n("id")?).map(done),
+            "talk.apply" => self.apply(p.n("id")?).await,
+            "talk.dismiss" => self.dismiss(p.n("id")?).map(done),
 
             "templates.list" => self.list_templates(),
             "pipelines.list" => self.pipelines(),

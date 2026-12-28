@@ -1,4 +1,4 @@
-//! Where people decide: approvals, questions, failures, and the chat beside them.
+//! Where people decide: approvals, questions and failures.
 //!
 //! Nothing in here can be reached by an extension or the command line. An
 //! approval names the exact versions and commit that were on screen, and is
@@ -9,15 +9,13 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result, bail};
 use rusqlite::params;
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
-use crate::agents::{Scene, is_test, steers_checks};
+use crate::agents::{is_test, steers_checks};
 use crate::check::duration;
 use crate::engine::*;
 use crate::expr::{self, text};
 use crate::git;
 use crate::model::*;
-use crate::runner::{Trouble, chat_schema};
 use crate::store::{after, now, row};
 use crate::ws::Snapshot;
 
@@ -26,7 +24,7 @@ pub fn me() -> String {
 }
 
 /// What a person says holds for every later agent as well, or a reviewer would send it back as unfounded.
-fn said(snap: &Snapshot, st: &mut State, step: &Step, words: &str) {
+pub(crate) fn said(snap: &Snapshot, st: &mut State, step: &Step, words: &str) {
     let about = if snap.settings.language == "en" {
         format!("What a person said about {}", step.title())
     } else {
@@ -177,7 +175,15 @@ impl Core {
         };
         match (w["kind"].as_str().unwrap_or(""), act) {
             ("approval", "approve") => {
-                if self.db.row("SELECT id FROM messages WHERE run_id = ?1 AND status = 'pending'", [id])?.is_some() {
+                // Only the agent of the document. Others can be talked to without holding anything up.
+                if self
+                    .db
+                    .row(
+                        "SELECT id FROM messages WHERE run_id = ?1 AND step = ?2 AND status = 'pending'",
+                        params![id, w["payload"]["chat_with"].as_str()],
+                    )?
+                    .is_some()
+                {
                     bail!("the agent is still answering. Read the answer first")
                 }
                 let p = &w["payload"];
@@ -469,6 +475,7 @@ impl Core {
             return Ok(());
         }
         self.halt(run).await;
+        self.hush_all(run).await;
         self.db.tx(|t| {
             t.execute("UPDATE waits SET status = 'void' WHERE run_id = ?1 AND status IN ('open', 'approved')", [run])?;
             t.execute(
@@ -510,6 +517,8 @@ impl Core {
         }
         self.db.exec("UPDATE runs SET status = 'paused' WHERE id = ?1", [run])?;
         self.halt(run).await;
+        // The conversations as well: they read in the checkout that is set back now.
+        self.hush_all(run).await;
         let (r, snap, mut st) = self.run(run)?;
         let i = snap.pipeline.steps.iter().position(|s| s.id == from).context("no such step")?;
         let i = if clean { 0 } else { i };
@@ -578,283 +587,6 @@ impl Core {
         Ok(json!({"run": run}))
     }
 
-    /// Say something about the document. The agent that wrote it answers, and may propose a change.
-    pub fn chat(self: &Arc<Self>, wait: i64, body: &str, quote: Option<&str>) -> Result<i64> {
-        let w = self.wait(wait)?;
-        if w["status"] != "open" || w["kind"] != "approval" {
-            bail!("this is not waiting for you any more")
-        }
-        if body.trim().is_empty() {
-            bail!("write something first")
-        }
-        let id = w["run_id"].as_i64().unwrap();
-        let with = w["payload"]["chat_with"].as_str().context("this approval has no agent to talk to")?.to_string();
-        if self.db.row("SELECT id FROM messages WHERE run_id = ?1 AND status = 'pending'", [id])?.is_some() {
-            bail!("the agent is still answering")
-        }
-        let m = self.db.tx(|t| {
-            t.execute(
-                "INSERT INTO messages(run_id, step, role, body, quote, status, created_at) VALUES(?1, ?2, \
-                 'person', ?3, ?4, 'sent', ?5)",
-                params![id, with, body, quote, now()],
-            )?;
-            t.execute(
-                "INSERT INTO messages(run_id, step, role, body, status, created_at) VALUES(?1, ?2, 'agent', '', \
-                 'pending', ?3)",
-                params![id, with, now()],
-            )?;
-            Ok(t.last_insert_rowid())
-        })?;
-        let (core, body, quote) = (self.clone(), body.to_string(), quote.map(str::to_string));
-        let token = CancellationToken::new();
-        self.talks().insert(id, token.clone());
-        tokio::spawn(async move {
-            let r = core.answer(id, &with, &body, quote.as_deref(), &token).await;
-            let (status, text, proposal) = match r {
-                Ok((t, p)) => ("ready", t, p),
-                Err(e) => ("failed", format!("{e:#}"), None),
-            };
-            let _ = core.db.exec(
-                "UPDATE messages SET status = ?2, body = ?3, proposal = ?4 WHERE id = ?1",
-                params![m, status, text, proposal.map(|p| p.to_string())],
-            );
-            core.talks().remove(&id);
-            core.say(json!({"type": "chat", "run": id}));
-        });
-        self.say(json!({"type": "chat", "run": id}));
-        Ok(m)
-    }
-
-    async fn answer(
-        self: &Arc<Self>,
-        id: i64,
-        with: &str,
-        body: &str,
-        quote: Option<&str>,
-        token: &CancellationToken,
-    ) -> Result<(String, Option<Value>)> {
-        let (run, snap, st) = self.run(id)?;
-        let step = snap.pipeline.steps.iter().find(|s| s.id == with).context("step")?;
-        let u = step.agents.first().context("no agent")?;
-        let mut agent = self.placed(&snap, u)?;
-        // The approval waits for this answer, so it may not take as long as real work.
-        agent.limits.get_or_insert_default().minutes = Some(5.0);
-        let last = self
-            .db
-            .row(
-                "SELECT * FROM agent_runs WHERE run_id = ?1 AND step = ?2 AND agent = ?3 AND session IS NOT NULL \
-                 ORDER BY id DESC LIMIT 1",
-                params![id, with, u.uses],
-            )?
-            .context("that agent has not run yet")?;
-        let art = self.artifacts(id)?.into_iter().find(|a| a["step"] == with).context("there is no document yet")?;
-        let ctx = self.values(&run, &snap, &st)?;
-        let sr = last["step_run_id"].as_i64().unwrap();
-        let s = Scene { run: &run, snap: &snap, st: &st, step, ctx: &ctx, sr, token };
-        let code = step.writes_code();
-        let how = if code {
-            "You cannot change files during this conversation. When a change is wanted, describe it in \
-             `task` so that it can be carried out after the person agrees. Leave `edits` empty."
-        } else {
-            "When a change to the document is wanted, put it in `edits`: \
-             `find` is text copied exactly from the current body or conclusion, long enough to appear once, \
-             and `replace` is what it becomes. If the change is too large for that, leave `edits` empty and \
-             describe it in `task`."
-        };
-        let now_doc = format!(
-            "# The document as it is now (version {})\n\n{}\n\n{}",
-            art["version"],
-            text(&art["data"]["conclusion"]),
-            text(&art["data"]["body"])
-        );
-        let ask = format!(
-            "A person is reading your result and says:\n\n{}{body}\n\n\
-             Answer in `reply`, briefly and honestly. If they only ask something, just answer. \
-             Do not agree with something that is wrong: say why. {how} Nothing changes until the person \
-             accepts it, and you cannot approve anything.",
-            quote.map_or(String::new(), |q| format!("> {}\n\n", q.replace('\n', "\n> ")))
-        );
-        let system = text(&last["system"]);
-        let ar = last["id"].as_i64().unwrap();
-        let key = format!("{with}:chat");
-        let first = self
-            .ask(
-                &s,
-                &agent,
-                &key,
-                u,
-                chat_schema(),
-                false,
-                &system,
-                &format!("{now_doc}\n\n{ask}"),
-                last["session"].as_str().map(str::to_string),
-                ar,
-            )
-            .await?;
-        let d = match first {
-            // The command line tool forgot the session. Everything needed is in the database.
-            Err(Trouble::SessionGone) => {
-                let talk = self
-                    .db
-                    .rows(
-                        "SELECT role, body FROM messages WHERE run_id = ?1 AND step = ?2 AND status != 'pending' \
-                         ORDER BY id",
-                        params![id, with],
-                    )?
-                    .iter()
-                    .map(|m| format!("{}: {}", text(&m["role"]), text(&m["body"])))
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
-                self.ask(
-                    &s,
-                    &agent,
-                    &key,
-                    u,
-                    chat_schema(),
-                    false,
-                    &system,
-                    &format!("{}\n\n{now_doc}\n\n# Conversation so far\n\n{talk}\n\n{ask}", text(&last["prompt"])),
-                    None,
-                    ar,
-                )
-                .await?
-                .map_err(|t| anyhow::anyhow!("{t}"))?
-            }
-            r => r.map_err(|t| anyhow::anyhow!("{t}"))?,
-        };
-        if d.session.is_some() {
-            self.db.exec("UPDATE agent_runs SET session = ?2 WHERE id = ?1", params![ar, d.session])?;
-        }
-        if let Some(w) = run["worktree"].as_str() {
-            git::reset(w.as_ref(), &git::head(w.as_ref())?)?
-        }
-        let edits: Vec<Value> = d.result["edits"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|e| e["find"].as_str().is_some_and(|f| !f.is_empty()) && e["find"] != e["replace"])
-            .collect();
-        let fits = !code && !edits.is_empty() && edit(&art["data"], &edits).is_some();
-        let task = d.result["task"].as_str().unwrap_or("").trim().to_string();
-        let proposal = if fits {
-            Some(json!({"version": art["version"], "edits": edits}))
-        } else if !task.is_empty() {
-            Some(json!({"version": art["version"], "task": task}))
-        } else if !edits.is_empty() {
-            // Too large to apply as it is, so the edits become the task.
-            let changes: Vec<String> = edits
-                .iter()
-                .map(|e| format!("Change \"{}\" to \"{}\"", text(&e["find"]), text(&e["replace"])))
-                .collect();
-            Some(json!({"version": art["version"], "task": changes.join("\n")}))
-        } else {
-            None
-        };
-        Ok((text(&d.result["reply"]), proposal))
-    }
-
-    /// Stop waiting for an answer in the chat.
-    pub fn hush(&self, run: i64) {
-        if let Some(t) = self.talks().get(&run) {
-            t.cancel()
-        }
-    }
-
-    /// Accept a proposed change. The steps that check the document run again before anyone can approve it.
-    pub async fn apply(self: &Arc<Self>, message: i64) -> Result<Value> {
-        let m = self.db.row("SELECT * FROM messages WHERE id = ?1", [message])?.context("message")?;
-        if m["status"] != "ready" || m["proposal"].is_null() {
-            bail!("there is nothing to apply")
-        }
-        let id = m["run_id"].as_i64().unwrap();
-        let (run, snap, mut st) = self.run(id)?;
-        let Some(w) =
-            self.db.row("SELECT * FROM waits WHERE run_id = ?1 AND kind = 'approval' AND status = 'open'", [id])?
-        else {
-            bail!("this is not waiting for you any more")
-        };
-        let pos = |s: &Value| snap.pipeline.steps.iter().position(|x| *s == x.id.as_str());
-        let (a, b) = (pos(&m["step"]).context("step")?, pos(&w["step"]).context("step")?);
-        let art = self.artifacts(id)?.into_iter().find(|x| x["step"] == m["step"]).context("document")?;
-        let p = &m["proposal"];
-        if p["version"] != art["version"] {
-            bail!("the document changed since this was proposed")
-        }
-        let asked = self.db.row(
-            "SELECT body FROM messages WHERE run_id = ?1 AND role = 'person' AND id < ?2 ORDER BY id DESC LIMIT 1",
-            params![id, message],
-        )?;
-        if let Some(words) = asked.as_ref().and_then(|m| m["body"].as_str()) {
-            said(&snap, &mut st, &snap.pipeline.steps[a], words)
-        }
-        let checks = &snap.pipeline.steps[a + 1..=b];
-        if let Some(edits) = p["edits"].as_array() {
-            let new = edit(&art["data"], edits).context("the text to change is no longer there")?;
-            self.save_document(&run, &snap, &snap.pipeline.steps[a], &self.values(&run, &snap, &st)?, &new, &[])?;
-            self.db.tx(|t| {
-                let v = add_artifact(t, id, art["step"].as_str().unwrap(), &new, &me())?;
-                t.execute("UPDATE messages SET status = 'applied' WHERE id = ?1", [message])?;
-                t.execute("UPDATE waits SET status = 'void' WHERE id = ?1", [w["id"].as_i64()])?;
-                stale(t, id, checks)?;
-                if st.late.is_empty() {
-                    st.at = a + 1
-                } else {
-                    let rest = st.late.split_off(1);
-                    st.late = checks.iter().map(|s| s.id.clone()).collect();
-                    st.late.extend(rest)
-                }
-                for s in checks {
-                    st.loops.remove(&s.id);
-                }
-                audit(
-                    t,
-                    Some(id),
-                    &me(),
-                    "changed the document",
-                    json!({"step": art["step"], "version": v, "edits": edits}),
-                )?;
-                save_state(t, id, &st)?;
-                t.execute("UPDATE runs SET status = 'running' WHERE id = ?1", [id]).map_err(Into::into)
-            })?;
-        } else {
-            let task = text(&p["task"]);
-            st.feedback
-                .entry(snap.pipeline.steps[a].id.clone())
-                .or_default()
-                .push(format!("Agreed with a person: {task}"));
-            for s in &snap.pipeline.steps[a..=b] {
-                st.loops.remove(&s.id);
-            }
-            self.db.tx(|t| {
-                t.execute("UPDATE messages SET status = 'applied' WHERE id = ?1", [message])?;
-                t.execute("UPDATE waits SET status = 'void' WHERE id = ?1", [w["id"].as_i64()])?;
-                stale(t, id, &snap.pipeline.steps[a..=b])?;
-                st.at = a;
-                st.late.clear();
-                audit(
-                    t,
-                    Some(id),
-                    &me(),
-                    "asked for a change",
-                    json!({"step": snap.pipeline.steps[a].id, "task": task}),
-                )?;
-                save_state(t, id, &st)?;
-                t.execute("UPDATE runs SET status = 'running' WHERE id = ?1", [id]).map_err(Into::into)
-            })?;
-        }
-        self.drive(id);
-        self.changed(id);
-        Ok(json!({"run": id}))
-    }
-
-    pub fn dismiss(&self, message: i64) -> Result<()> {
-        self.db.exec("UPDATE messages SET status = 'dismissed' WHERE id = ?1 AND status = 'ready'", [message]).map(drop)
-    }
-
-    pub fn messages(&self, run: i64) -> Result<Vec<Value>> {
-        self.db.rows("SELECT * FROM messages WHERE run_id = ?1 ORDER BY id", [run])
-    }
     pub fn open_waits(&self) -> Result<Vec<Value>> {
         self.db.rows(
             "SELECT w.id, w.run_id, w.step, w.kind, w.status, w.payload, w.created_at, w.due_at, w.effective_at, \
@@ -871,38 +603,5 @@ impl Core {
                 [run],
             )
         })
-    }
-}
-
-/// Replace each passage, which has to appear exactly once across the readable parts.
-pub fn edit(doc: &Value, edits: &[Value]) -> Option<Value> {
-    let mut d = doc.clone();
-    for e in edits {
-        let (find, new) = (e["find"].as_str()?, e["replace"].as_str()?);
-        let hits: Vec<&str> =
-            ["conclusion", "body"].into_iter().filter(|k| d[*k].as_str().is_some_and(|t| t.contains(find))).collect();
-        if hits.is_empty()
-            || d["conclusion"].as_str().unwrap_or("").matches(find).count()
-                + d["body"].as_str().unwrap_or("").matches(find).count()
-                != 1
-        {
-            return None;
-        }
-        d[hits[0]] = d[hits[0]].as_str()?.replacen(find, new, 1).into();
-    }
-    Some(d)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_edit_has_to_match_exactly_one_place() {
-        let d = json!({"conclusion": "Do A.", "body": "Do B. Do C. Do C."});
-        let e = |f: &str, r: &str| vec![json!({"find": f, "replace": r})];
-        assert_eq!(edit(&d, &e("Do B.", "Skip B.")).unwrap()["body"], "Skip B. Do C. Do C.");
-        assert_eq!(edit(&d, &e("Do A.", "x")).unwrap()["conclusion"], "x");
-        assert!(edit(&d, &e("Do C.", "x")).is_none() && edit(&d, &e("Do Z.", "x")).is_none());
     }
 }

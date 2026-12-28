@@ -1,13 +1,13 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { call, go, refresh, toast, useAction, useCore, useKept, useTick } from "../lib/core";
-import { modelWord } from "../lib/crew";
-import type { Artifact, Json, Message, RunView, Step, Wait } from "../lib/types";
+import type { Artifact, Json, RunView, Wait } from "../lib/types";
 import { ago, t } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { PipelineMap } from "../ui/Map";
 import { Button, Dialog, Diff, Empty, Labelled, Loading, Markdown, Tabs } from "../ui/parts";
 import { stepStatus, useRunMap } from "./Run";
 import { waitWord } from "./Inbox";
+import { Talk } from "./Talk";
 
 /** One request to a person. What to decide comes first, the talk with the agent stands beside it. */
 export function ReviewPage({ id }: { id: number }) {
@@ -170,7 +170,7 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
   const open = p.decisions.filter((d: Json) => !chosen(d)).length,
     unseen = p.must_view.filter((m: Json) => !viewed.includes(m.path));
   const approved = wait.status === "approved",
-    answering = view.messages.some((m) => m.status === "pending");
+    answering = view.messages.some((m) => m.status === "pending" && m.step === p.chat_with);
   const decide = (decision: Json) =>
     run(async () => {
       await call("waits.decide", { id: wait.id, decision });
@@ -332,14 +332,16 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
           )}
         </div>
         {p.chat_with && (
-          <Chat
-            view={view}
-            wait={wait}
-            step={view.pipeline.steps.find((s) => s.id === p.chat_with)!}
-            quote={quote}
-            clear={() => setQuote("")}
-            locked={approved}
-          />
+          <aside className="sheet" style={{ flex: "1 1 0", minWidth: 300 }}>
+            <Talk
+              view={view}
+              step={p.chat_with}
+              agent={view.pipeline.steps.find((s) => s.id === p.chat_with)!.agents![0].use}
+              quote={quote}
+              clear={() => setQuote("")}
+              locked={approved}
+            />
+          </aside>
         )}
       </div>
       {dialog === "reject" && (
@@ -754,201 +756,6 @@ export function CodeView({
   );
 }
 
-function Chat({
-  view,
-  wait,
-  step,
-  quote,
-  clear,
-  locked,
-}: {
-  view: RunView;
-  wait: Wait;
-  step: Step;
-  quote: string;
-  clear: () => void;
-  locked: boolean;
-}) {
-  const [text, setText] = useKept(`message ${wait.id}`, ""),
-    [busy, run] = useAction(),
-    end = useRef<HTMLDivElement>(null),
-    box = useRef<HTMLTextAreaElement>(null);
-  const list = view.messages.filter((m) => m.step === step.id),
-    a = view.agents[step.agents?.[0]?.use ?? ""],
-    waiting = list[list.length - 1]?.status === "pending";
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [list.length, waiting]);
-  useEffect(() => {
-    if (quote) box.current?.focus();
-  }, [quote]);
-  const send = (body: string) => {
-    if (!body.trim() || waiting || busy || locked) return;
-    void run(async () => {
-      await call("chat.send", { wait: wait.id, text: body, quote: quote || undefined });
-      setText("");
-      clear();
-    });
-  };
-  const apply = (m: Message) =>
-    run(async () => {
-      await call("chat.apply", { id: m.id });
-      toast(
-        t(
-          "적용했습니다. 검사를 다시 통과하면 승인할 수 있습니다.",
-          "Applied. You can approve once the checks have passed again.",
-        ),
-      );
-      refresh("runs.", "waits.", "overview");
-    });
-  const ideas = [
-    t("더 단순하게 할 수 있나요?", "Can this be simpler?"),
-    t("가장 걱정되는 점은요?", "What worries you most?"),
-    t("쉬운 말로 다시 설명해 주세요", "Say it again in plain words"),
-  ];
-  return (
-    <aside
-      className="sheet"
-      style={{ flex: "1 1 0", minWidth: 300 }}
-      aria-label={t("에이전트와 대화", "Talk with the agent")}
-    >
-      <div data-tauri-drag-region className="bar" style={{ minHeight: 46, padding: "6px 14px" }}>
-        <span
-          className="tile"
-          style={{ width: 26, height: 26, borderRadius: 8, fontSize: 12.5, background: a?.color || "var(--blue)" }}
-        >
-          {a?.name?.[0] ?? "A"}
-        </span>
-        <b style={{ fontWeight: 600 }}>{a?.name ?? step.id}</b>
-        <span className="sub cut">{modelWord(a?.model)}</span>
-      </div>
-      <div className="grow scroll talk" aria-live="polite">
-        {!list.length && (
-          <p style={{ color: "var(--ink2)" }}>
-            {t(
-              "마음에 안 드는 곳이나 궁금한 것을 말해 주세요. 문서에서 문장을 끌어 고르면 그 부분을 집어 말할 수 있습니다.",
-              "Say what you would change, or ask anything. Select a sentence in the document to talk about that part.",
-            )}
-          </p>
-        )}
-        {list.map((m) =>
-          m.role === "person" ? (
-            <div key={m.id} className="me">
-              {m.quote && <q>{m.quote}</q>}
-              {m.body}
-            </div>
-          ) : (
-            <div key={m.id} className="you">
-              {m.status === "pending" ? (
-                <span className="row sub">
-                  <span className="spin" />
-                  {t("생각하는 중", "Thinking")}
-                  <button type="button" className="link" onClick={() => void call("chat.cancel", { run: view.run.id })}>
-                    {t("그만 기다리기", "Stop waiting")}
-                  </button>
-                </span>
-              ) : (
-                <span style={{ color: m.status === "failed" ? "var(--red-ink)" : undefined }}>{m.body}</span>
-              )}
-              {m.proposal && (
-                <div className="offer">
-                  {m.proposal.edits?.map((e: Json, i: number) => (
-                    <div key={i}>
-                      <div className="del">- {e.find.trim()}</div>
-                      {e.replace.trim() && <div className="add">+ {e.replace.trim()}</div>}
-                    </div>
-                  ))}
-                  {m.proposal.task && <div className="add">{m.proposal.task}</div>}
-                  <footer>
-                    {m.status === "ready" ? (
-                      <>
-                        <Button small kind="pri" busy={busy} disabled={locked} onClick={() => apply(m)}>
-                          {t("이대로 고치기", "Make this change")}
-                        </Button>
-                        <Button
-                          small
-                          kind="ghost"
-                          onClick={() =>
-                            run(async () => {
-                              await call("chat.dismiss", { id: m.id });
-                              refresh("runs.");
-                            })
-                          }
-                        >
-                          {t("그만두기", "Leave it")}
-                        </Button>
-                      </>
-                    ) : (
-                      <span className="sub row">
-                        {m.status === "applied" ? (
-                          <>
-                            <Icon name="check" size={14} width={2.25} />
-                            {t("적용함", "Applied")}
-                          </>
-                        ) : (
-                          t("적용하지 않음", "Not applied")
-                        )}
-                      </span>
-                    )}
-                  </footer>
-                </div>
-              )}
-            </div>
-          ),
-        )}
-        <div ref={end} />
-      </div>
-      <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-        {!list.length && (
-          <div className="row wrap" style={{ gap: 6 }}>
-            {ideas.map((x) => (
-              <Button key={x} small onClick={() => send(x)} disabled={busy || locked}>
-                {x}
-              </Button>
-            ))}
-          </div>
-        )}
-        {quote && (
-          <div className="note row" style={{ padding: "7px 10px" }}>
-            <span className="grow cut">“{quote}”</span>
-            <Button small kind="ghost" icon="x" name={t("인용 빼기", "Remove the quote")} onClick={clear} />
-          </div>
-        )}
-        <div style={{ border: "1px solid var(--line2)", borderRadius: 13, background: "var(--field)", padding: 4 }}>
-          <textarea
-            ref={box}
-            rows={3}
-            value={text}
-            disabled={locked}
-            aria-label={t("에이전트에게 말하기", "Message to the agent")}
-            style={{ border: 0, background: "none", resize: "none", outline: 0 }}
-            placeholder={t("고쳤으면 하는 점을 말해 주세요", "Say what you would change")}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                e.preventDefault();
-                send(text);
-              }
-            }}
-          />
-          <div className="row" style={{ padding: "0 4px 4px 10px" }}>
-            <span className="sub grow">{t("채팅으로는 승인되지 않습니다", "Talking never approves anything")}</span>
-            <Button
-              small
-              kind="pri"
-              icon="send"
-              name={t("보내기", "Send")}
-              busy={busy || waiting}
-              disabled={!text.trim() || locked}
-              onClick={() => send(text)}
-            />
-          </div>
-        </div>
-      </div>
-    </aside>
-  );
-}
-
 function Reject({ busy, onClose, onDone }: { busy: boolean; onClose: () => void; onDone: (reason: string) => void }) {
   const list = [
       t("요구사항과 다름", "Not what was asked"),
@@ -1001,8 +808,11 @@ export function Again({
   onClose,
   onDone,
   from,
+  start = "",
 }: {
   view: RunView;
+  /** What should be different, when a conversation came to that already. */
+  start?: string;
   until?: string;
   busy: boolean;
   onClose: () => void;
@@ -1013,7 +823,7 @@ export function Again({
     last = until ? steps.findIndex((s) => s.id === until) : steps.length;
   const able = steps.filter((s, i) => i < last && s.use !== "core/approval" && stepStatus(view, s) !== "later");
   const [step, setStep] = useState(from ?? able[able.length - 1]?.id ?? steps[0].id),
-    [note, setNote] = useState(""),
+    [note, setNote] = useState(start),
     [clean, setClean] = useState(false);
   const i = clean ? 0 : steps.findIndex((s) => s.id === step),
     lost = steps.slice(i).filter((s) => stepStatus(view, s) === "done"),
@@ -1030,7 +840,7 @@ export function Again({
         </select>
       </Labelled>
       <Labelled label={t("이번에는 무엇을 다르게 할까요?", "What should be different this time?")}>
-        <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
+        <textarea rows={start ? 7 : 3} value={note} onChange={(e) => setNote(e.target.value)} />
       </Labelled>
       <label className="check">
         <input type="checkbox" checked={clean} onChange={(e) => setClean(e.target.checked)} />
@@ -1063,14 +873,13 @@ export function Again({
   );
 }
 
-/** Questions, failures and limits. */
 /** Something on this computer stands in the way. Say what to do, and try again afterwards. */
-function Need({ p, busy, onRetry }: { p: Json; busy: boolean; onRetry: () => void }) {
+export function Need({ p, busy, onRetry, retry }: { p: Json; busy: boolean; onRetry: () => void; retry?: string }) {
   const claude = p.runner === "claude-code",
     tool = claude ? "Claude Code" : p.runner === "codex" ? "Codex" : p.runner;
   const command = {
     "sign-in": claude ? "claude auth login" : "codex login",
-    model: claude ? "claude update" : "npm install -g @openai/codex@latest",
+    model: p.update ?? (claude ? "claude update" : "npm install -g @openai/codex@latest"),
   }[p.need as "sign-in" | "model"];
   return (
     <>
@@ -1111,7 +920,7 @@ function Need({ p, busy, onRetry }: { p: Json; busy: boolean; onRetry: () => voi
       )}
       <div className="row wrap">
         <Button kind="pri" busy={busy} onClick={onRetry}>
-          {t("이 스텝 다시 하기", "Try this step again")}
+          {retry ?? t("이 스텝 다시 하기", "Try this step again")}
         </Button>
         <Button onClick={() => go("settings", "models")}>{t("모델 연결 보기", "Model connections")}</Button>
       </div>
@@ -1125,6 +934,7 @@ function Need({ p, busy, onRetry }: { p: Json; busy: boolean; onRetry: () => voi
   );
 }
 
+/** Questions, failures and limits. */
 function Other({ view, wait }: { view: RunView; wait: Wait }) {
   const p = wait.payload,
     step = view.pipeline.steps.find((s) => s.id === wait.step)!,

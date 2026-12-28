@@ -13,35 +13,42 @@ use crate::engine::{Core, audit};
 use crate::expr::text;
 use crate::people::me;
 use crate::sandbox::expand;
+use crate::store::after;
 use crate::triggers::{NewRun, queue};
 use crate::ws::Snapshot;
 use crate::{git, prompt};
 
 impl Core {
     pub(super) fn list_runs(&self, p: &P) -> Result<Value> {
-        let rows = self.db.rows(
+        let status = p.0["status"].as_array().filter(|s| !s.is_empty()).map(|s| json!(s).to_string());
+        let find = p.o("find").map(|f| f.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+        let mut rows = self.db.rows(
             "SELECT id, pipeline, number, title, status, source, repository, branch, test, error, cost_usd, tokens, \
-             created_at, ended_at, state, snapshot FROM runs \
-             WHERE (?1 IS NULL OR status = ?1) AND (?2 IS NULL OR repository = ?2) \
-             AND (?3 IS NULL OR pipeline = ?3) AND (?4 IS NULL OR id < ?4) \
+             created_at, ended_at, json_extract(snapshot, '$.pipeline.name') AS name, \
+             (SELECT json_group_array(json_object('id', json_extract(s.value, '$.id'), \
+              'name', json_extract(s.value, '$.name'), 'use', json_extract(s.value, '$.use'))) \
+              FROM json_each(snapshot, '$.pipeline.steps') s) AS steps, \
+             (SELECT count(*) FROM audit a WHERE a.run_id = runs.id AND a.what IN \
+              ('changed the document', 'asked for a change', 'run again', 'start over')) AS changes \
+             FROM runs WHERE (?1 IS NULL OR status IN (SELECT value FROM json_each(?1))) \
+             AND (?2 IS NULL OR repository = ?2) AND (?3 IS NULL OR pipeline = ?3) \
+             AND (?4 IS NULL OR title LIKE '%' || ?4 || '%' ESCAPE '\\' OR CAST(id AS TEXT) = ?4) \
              ORDER BY id DESC LIMIT ?5",
             params![
-                p.o("status"),
+                status,
                 p.o("repository"),
                 p.o("pipeline"),
-                p.0["before"].as_i64(),
-                p.0["limit"].as_i64().unwrap_or(50).clamp(1, 200)
+                find,
+                p.0["limit"].as_i64().unwrap_or(50).clamp(1, 1000)
             ],
         )?;
-        let mut out = vec![];
-        for mut r in rows {
-            self.summarise_run(&mut r)?;
-            out.push(r);
+        for r in &mut rows {
+            self.summarise_run(r)?
         }
-        Ok(json!(out))
+        Ok(json!(rows))
     }
 
-    /// Swaps the snapshot and state of a listed run for what the list shows.
+    /// Adds what the list shows of how far a run has come.
     fn summarise_run(&self, r: &mut Value) -> Result<()> {
         let id = r["id"].as_i64();
         let done: BTreeMap<String, String> = self
@@ -50,28 +57,52 @@ impl Core {
             .into_iter()
             .map(|s| (text(&s["step"]), text(&s["status"])))
             .collect();
-        let steps = r["snapshot"]["pipeline"]["steps"].as_array().into_iter().flatten().map(|s| {
-            let status = done.get(s["id"].as_str().unwrap_or(""));
-            json!({"id": s["id"], "name": s["name"], "use": s["use"], "status": status})
-        });
-        r["steps"] = steps.collect();
-        r["name"] = r["snapshot"]["pipeline"]["name"].clone();
+        for s in r["steps"].as_array_mut().into_iter().flatten() {
+            s["status"] = json!(done.get(s["id"].as_str().unwrap_or("")))
+        }
         let wait = self.db.row(
             "SELECT id, kind, step, status FROM waits WHERE run_id = ?1 AND status IN ('open', 'approved') \
              ORDER BY id DESC LIMIT 1",
             [id],
         )?;
         r["wait"] = wait.unwrap_or(Value::Null);
-        let changes = self.db.row(
-            "SELECT count(*) AS n FROM audit WHERE run_id = ?1 \
-             AND what IN ('changed the document', 'asked for a change', 'run again', 'start over')",
-            [id],
-        )?;
-        r["changes"] = changes.map_or(json!(0), |x| x["n"].clone());
-        let o = r.as_object_mut().unwrap();
-        o.remove("snapshot");
-        o.remove("state");
         Ok(())
+    }
+
+    /// How the last 90 days went: for a pipeline and each of its versions, and side by side for the repositories.
+    pub(super) fn run_stats(&self, p: &P) -> Result<Value> {
+        const DAYS: i64 = 90;
+        let rows = self.db.rows(
+            "SELECT number, repository, status, cost_usd, \
+             (julianday(ended_at) - julianday(created_at)) * 1440 AS minutes, \
+             (SELECT count(*) FROM audit a WHERE a.run_id = runs.id AND a.what IN \
+              ('changed the document', 'asked for a change', 'run again', 'start over')) AS changes \
+             FROM runs WHERE test = 0 AND (?1 IS NULL OR pipeline = ?1) AND created_at >= ?2",
+            params![p.o("pipeline"), after(-chrono::Duration::days(DAYS))],
+        )?;
+        let group = |k: &str| -> Vec<Value> {
+            let mut by: BTreeMap<String, (Value, Vec<&Value>)> = BTreeMap::new();
+            for r in rows.iter().filter(|r| !r[k].is_null()) {
+                // Numbers in the order of numbers.
+                let key = r[k].as_i64().map_or_else(|| text(&r[k]), |n| format!("{n:09}"));
+                by.entry(key).or_insert_with(|| (r[k].clone(), vec![])).1.push(r)
+            }
+            by.into_values().map(|(id, list)| tally(id, &list)).collect()
+        };
+        let known = |sql: &str| self.db.rows(sql, []);
+        Ok(json!({
+            "days": DAYS,
+            "all": tally(Value::Null, &rows.iter().collect::<Vec<_>>()),
+            "versions": if p.o("pipeline").is_some() { group("number") } else { vec![] },
+            "by_repository": group("repository"),
+            "pipelines": known(
+                "SELECT pipeline AS id, json_extract(snapshot, '$.pipeline.name') AS name FROM runs \
+                 WHERE id IN (SELECT max(id) FROM runs GROUP BY pipeline) ORDER BY name",
+            )?,
+            "repositories": known(
+                "SELECT DISTINCT repository AS id FROM runs WHERE repository IS NOT NULL ORDER BY repository",
+            )?,
+        }))
     }
 
     pub(super) fn run_view(&self, id: i64) -> Result<Value> {
@@ -214,14 +245,22 @@ impl Core {
     }
 
     pub(super) async fn restart_from(self: &Arc<Self>, p: &P<'_>) -> Result<Value> {
-        self.restart(p.n("id")?, p.s("step")?, p.o("note").unwrap_or(""), p.b("clean")).await
+        let r = self.restart(p.n("id")?, p.s("step")?, p.o("note").unwrap_or(""), p.b("clean")).await?;
+        // The change came out of a conversation, where it is shown as carried out from now on.
+        self.db.exec(
+            "UPDATE messages SET status = 'applied' WHERE id = ?1 AND run_id = ?2 AND status = 'ready'",
+            params![p.0["message"].as_i64(), p.n("id")?],
+        )?;
+        self.say(json!({"type": "chat", "run": p.n("id")?}));
+        Ok(r)
     }
 
-    pub(super) fn delete_run(&self, id: i64) -> Result<Value> {
+    pub(super) async fn delete_run(&self, id: i64) -> Result<Value> {
         let (run, snap, _) = self.run(id)?;
         if ["running", "queued", "waiting", "sleeping", "paused"].contains(&run["status"].as_str().unwrap_or("")) {
             bail!("stop the run first")
         }
+        self.hush_all(id).await;
         if let (Some(r), Some(w)) = (&snap.repository, run["worktree"].as_str()) {
             git::remove_worktree(&expand(&r.path), w.as_ref())
         }
@@ -260,9 +299,29 @@ impl Core {
         Ok(json!(rows))
     }
 
-    pub(super) fn send_chat(self: &Arc<Self>, p: &P) -> Result<Value> {
-        Ok(json!({"id": self.chat(p.n("wait")?, p.s("text")?, p.o("quote"))?}))
+    pub(super) fn send_words(self: &Arc<Self>, p: &P) -> Result<Value> {
+        Ok(json!({"id": self.talk(p.n("run")?, p.s("step")?, p.s("agent")?, p.s("text")?, p.o("quote"))?}))
     }
+}
+
+/// Counts of a group of runs. `back` are those that people sent back at least once, or rejected.
+fn tally(id: Value, rows: &[&Value]) -> Value {
+    let is = |r: &Value, s: &[&str]| s.contains(&r["status"].as_str().unwrap_or(""));
+    let count = |f: &dyn Fn(&Value) -> bool| rows.iter().filter(|r| f(r)).count();
+    let done: Vec<&&Value> = rows.iter().filter(|r| is(r, &["done"])).collect();
+    let mut minutes: Vec<f64> = done.iter().filter_map(|r| r["minutes"].as_f64()).collect();
+    minutes.sort_by(f64::total_cmp);
+    let cost: f64 = done.iter().filter_map(|r| r["cost_usd"].as_f64()).sum();
+    json!({
+        "id": id,
+        "runs": rows.len(),
+        "done": done.len(),
+        "bad": count(&|r| is(r, &["failed", "rejected", "stopped"])),
+        "judged": count(&|r| is(r, &["done", "rejected"])),
+        "back": count(&|r| is(r, &["rejected"]) || is(r, &["done"]) && r["changes"].as_i64() > Some(0)),
+        "minutes": minutes.get(minutes.len() / 2),
+        "cost_usd": if done.is_empty() { 0.0 } else { cost / done.len() as f64 },
+    })
 }
 
 /// One `git diff --numstat -z` entry: added, removed and path.

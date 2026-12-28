@@ -99,6 +99,15 @@ impl Core {
         Ok(())
     }
 
+    /// What the demo's agents say. A demo that was begun before the last start goes on with the same answers.
+    pub(crate) fn demo_answers(&self, language: &str) -> Value {
+        let mut held = self.demo.lock().unwrap_or_else(|e| e.into_inner());
+        if held.is_null() {
+            *held = serde_json::from_str::<Value>(starter(language).demo).map_or(Value::Null, |s| s["answers"].clone())
+        }
+        held.clone()
+    }
+
     /// A small shop with prepared answers, so the whole flow can be seen without a model or a cost.
     pub(super) async fn demo_start(self: &Arc<Self>) -> Result<Value> {
         if !self.ws.home.join("weir.yml").exists() {
