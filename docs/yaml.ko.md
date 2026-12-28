@@ -102,6 +102,17 @@ steps: []
 
 `run`은 셸 명령입니다. 실행에서 나온 값은 명령에 끼워 넣지 않고 `env`를 통해 변수로만 전달합니다. 그래서 밖에서 온 글이 명령이 될 수 없습니다.
 
+```yaml
+- id: authenticated
+  use: core/http
+  with:
+    url: https://example.com/x
+    secrets:
+      X-API-Key: api_key
+```
+
+`with.secrets`의 키에는 헤더 이름(`X-API-Key`)을, 값에는 미리 저장한 비밀값의 이름(`api_key`)을 적습니다. `core/http`는 비밀값을 하나라도 헤더로 보내면 리다이렉트를 따라가지 않습니다.
+
 ## 값
 
 `${{ }}` 안에는 경로, 글자, 숫자, `== != < > <= >= && || !`, `contains(a, b)`만 쓸 수 있습니다. 코드를 부르거나 파일을 읽지 못합니다.
