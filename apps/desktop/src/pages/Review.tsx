@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { call, go, refresh, toast, useAction, useCore, useKept, useTick } from "../lib/core";
-import type { Artifact, Json, RunView, Wait } from "../lib/types";
+import type { Artifact, Json, RunView, Step, Wait } from "../lib/types";
 import { ago, t } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { PipelineMap } from "../ui/Map";
@@ -237,7 +237,7 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
           ) : (
             <>
               <Button kind="ghost" icon="redo" onClick={() => setDialog("again")}>
-                {t("앞 스텝부터", "Run again")}
+                {t("앞 스텝으로", "Go back")}
               </Button>
               <Button kind="ghost" onClick={() => setDialog("reject")}>
                 {t("반려", "Reject")}
@@ -354,7 +354,7 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
           until={wait.step}
           busy={busy}
           onClose={() => setDialog("")}
-          onDone={(s, note, clean) => decide({ action: "restart", step: s, note, clean })}
+          onDone={(s, note, how) => decide({ action: "restart", step: s, note, how })}
         />
       )}
     </div>
@@ -770,7 +770,7 @@ function Reject({ busy, onClose, onDone }: { busy: boolean; onClose: () => void;
     <Dialog title={t("반려하고 끝내기", "Reject and end this run")} onClose={onClose}>
       <p className="sub">
         {t(
-          "실행이 여기서 끝납니다. 고쳐서 이어 가려면 채팅으로 말하거나 앞 스텝부터 다시 돌리세요.",
+          "실행이 여기서 끝납니다. 고쳐서 이어 가려면 채팅으로 말하거나 앞 스텝으로 돌아가세요.",
           "The run ends here. To keep going, talk to the agent or run it again from an earlier step.",
         )}
       </p>
@@ -802,6 +802,8 @@ function Reject({ busy, onClose, onDone }: { busy: boolean; onClose: () => void;
   );
 }
 
+export type Redo = "top" | "before" | "start";
+/** Going back to a step, also in a run that ended long ago. */
 export function Again({
   view,
   until,
@@ -817,7 +819,7 @@ export function Again({
   until?: string;
   busy: boolean;
   onClose: () => void;
-  onDone: (step: string, note: string, clean: boolean) => void;
+  onDone: (step: string, note: string, how: Redo) => void;
   from?: string;
 }) {
   const steps = view.pipeline.steps,
@@ -825,15 +827,46 @@ export function Again({
   const able = steps.filter((s, i) => i < last && s.use !== "core/approval" && stepStatus(view, s) !== "later");
   const [step, setStep] = useState(from ?? able[able.length - 1]?.id ?? steps[0].id),
     [note, setNote] = useState(start),
-    [clean, setClean] = useState(false);
-  const i = clean ? 0 : steps.findIndex((s) => s.id === step),
-    lost = steps.slice(i).filter((s) => stepStatus(view, s) === "done"),
-    out = lost.filter((s) => view.outside.includes(s.id));
+    [how, setHow] = useState<Redo>("top");
+  const i = how === "start" ? 0 : steps.findIndex((s) => s.id === step),
+    again = steps.slice(i).filter((s) => ["done", "failed", "waiting"].includes(stepStatus(view, s))),
+    out = again.filter((s) => view.outside.includes(s.id) && stepStatus(view, s) === "done"),
+    names = (list: Step[]) => list.map((s) => s.name || s.id).join(", "),
+    agent = steps[i]?.use === "core/agent";
+  const ways: [Redo, string, string][] = [
+    [
+      "top",
+      t("지금까지 한 일 위에서 고치기", "Change the work that is there"),
+      agent
+        ? t(
+            "이 스텝의 에이전트가 하던 대화를 이어 가며 필요한 곳만 바꿉니다.",
+            "The agent of this step goes on in its own conversation and changes only what it has to.",
+          )
+        : t("코드를 그대로 두고 이 스텝부터 다시 합니다.", "The code stays, and it runs again from this step."),
+    ],
+    [
+      "before",
+      t("이 스텝 전으로 되돌리고 다시", "Take this step back and do it again"),
+      t(
+        "이 스텝부터 바뀐 코드를 버리고, 에이전트가 새로 시작합니다.",
+        "Code changed from this step on is thrown away, and the agent starts afresh.",
+      ),
+    ],
+    [
+      "start",
+      t("모두 버리고 처음부터", "Throw everything away and start over"),
+      t("브랜치의 변경과 산출물을 모두 버립니다.", "Every change on the branch and every result is thrown away."),
+    ],
+  ];
   return (
-    <Dialog title={t("다시 실행", "Run again")} onClose={onClose}>
+    <Dialog title={t("앞 스텝으로 돌아가기", "Go back to a step")} onClose={onClose}>
       <Labelled label={t("어느 스텝부터", "From which step")}>
-        <select value={step} disabled={clean} onChange={(e) => setStep(e.target.value)}>
-          {able.map((s) => (
+        <select
+          value={how === "start" ? steps[0].id : step}
+          disabled={how === "start"}
+          onChange={(e) => setStep(e.target.value)}
+        >
+          {(how === "start" ? steps.slice(0, 1) : able).map((s) => (
             <option key={s.id} value={s.id}>
               {s.name || s.id}
             </option>
@@ -843,27 +876,36 @@ export function Again({
       <Labelled label={t("이번에는 무엇을 다르게 할까요?", "What should be different this time?")}>
         <textarea rows={start ? 7 : 3} value={note} onChange={(e) => setNote(e.target.value)} />
       </Labelled>
-      <label className="check">
-        <input type="checkbox" checked={clean} onChange={(e) => setClean(e.target.checked)} />
-        {t("브랜치와 산출물을 모두 버리고 처음부터", "Throw away the branch and every result and start over")}
-      </label>
-      {lost.length > 0 && (
+      <div className="col" style={{ gap: 8 }} role="radiogroup" aria-label={t("돌아가는 방법", "How to go back")}>
+        {ways.map(([k, name, help]) => (
+          <label key={k} className="pick" style={{ alignItems: "flex-start" }}>
+            <input type="radio" name="how" checked={how === k} onChange={() => setHow(k)} style={{ marginTop: 3 }} />
+            <span>
+              {name}
+              <span className="sub" style={{ display: "block" }}>
+                {help}
+              </span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {again.length > 0 && (
         <div className="note wait">
-          {t("무효가 되는 것: ", "No longer counts: ")}
-          {lost.map((s) => s.name || s.id).join(", ")}
+          {t("다시 하는 스텝: ", "Done again: ")}
+          {names(again)}
           {out.length > 0 && (
             <>
               <br />
               {t(
-                `이미 밖에 반영된 일은 되돌리지 않습니다: ${out.map((s) => s.name || s.id).join(", ")}`,
-                `What already happened outside is not undone: ${out.map((s) => s.name || s.id).join(", ")}`,
+                `이미 밖에 반영된 일은 되돌리지 않습니다: ${names(out)}`,
+                `What already happened outside is not undone: ${names(out)}`,
               )}
             </>
           )}
         </div>
       )}
       <div className="row">
-        <Button kind="pri" busy={busy} onClick={() => onDone(step, note, clean)}>
+        <Button kind="pri" busy={busy} onClick={() => onDone(step, note, how)}>
           {t("다시 실행", "Run again")}
         </Button>
         <Button kind="ghost" onClick={onClose}>
@@ -1088,7 +1130,7 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
                       <Button
                         kind="pri"
                         busy={busy}
-                        onClick={() => decide({ action: "restart", step: maker.id, note, clean: false })}
+                        onClick={() => decide({ action: "restart", step: maker.id, note })}
                       >
                         {t(`${maker.name || maker.id}부터 다시 하기`, `Go back to ${maker.name || maker.id}`)}
                       </Button>
@@ -1100,7 +1142,7 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
                     >
                       {t("이 스텝 다시 하기", "Try this step again")}
                     </Button>
-                    <Button onClick={() => setAgain(true)}>{t("앞 스텝부터", "From an earlier step")}</Button>
+                    <Button onClick={() => setAgain(true)}>{t("앞 스텝으로", "Go back to a step")}</Button>
                     {(!step.lock || p.overrule) && (
                       <Button
                         kind="ghost"
@@ -1150,7 +1192,7 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
           until={wait.step}
           busy={busy}
           onClose={() => setAgain(false)}
-          onDone={(s, n, clean) => decide({ action: "restart", step: s, note: n, clean })}
+          onDone={(s, n, how) => decide({ action: "restart", step: s, note: n, how })}
         />
       )}
     </div>

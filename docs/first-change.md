@@ -54,7 +54,7 @@ With a GitHub repository, the pull request is open and its checks have passed be
 | --- | --- |
 | "Not signed in, or its sign-in has expired" | Run the command on the page in a terminal, then **Try this step again** |
 | Tests fail only in the sandbox | Add the folder they write to under the repository's **More folders**. For tests that need a database or Docker, a separate unit test command is better |
-| An agent keeps failing at the same place | Choose **From an earlier step** and say what to do differently |
+| An agent keeps failing at the same place | Choose **Go back to a step** and say what to do differently |
 | You worry about cost | Lower the pipeline's cost limit (30 dollars to begin with), and give the analysts a smaller model |
 
 To share it with your team, put `~/Weir` into a private repository or send a pipeline with **Export**. Keys are in neither.

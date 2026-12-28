@@ -6,6 +6,7 @@ use std::time::Duration;
 use common::*;
 use serde_json::{Value, json};
 use weir_core::git;
+use weir_core::people::Redo;
 
 const WORK: &str = r#"
 version: 1
@@ -201,11 +202,12 @@ fn echo(home: &Path) {
     write(
         dir.join("main.mjs"),
         r#"import { createInterface } from "node:readline";
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 const lines = createInterface({ input: process.stdin });
 for await (const line of lines) {
   const { id, params: p } = JSON.parse(line);
   const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+  appendFileSync(`${p.dir}/../../resumed`, `${p.resume ?? "-"}\n`);
   if (p.prompt.includes("fail now")) send({ id, error: { code: 1, message: "it broke" } });
   else if (p.resume && existsSync(`${p.dir}/../../forget`)) send({ id, error: { code: 1, message: "No conversation found" } });
   else {
@@ -242,6 +244,63 @@ async fn an_agent_goes_on_where_it_stopped_and_can_be_told_everything_again() {
     let said = a["body"].as_str().unwrap();
     assert!(said.starts_with("resume= write=false") && said.contains("# Task") && said.contains("The body"), "{said}");
     assert!(said.contains("Why so?") && said.contains("And now?"), "the earlier words are missing: {said}");
+}
+
+#[tokio::test]
+async fn finished_work_is_adjusted_on_top_of_what_is_there() {
+    let mut s = script();
+    s["dev"] = json!([
+        writes(json!({"src/order.txt": "cancel(reason)\n"})),
+        writes(json!({"src/note.txt": "a note\n"})),
+        writes(json!({"src/other.txt": "another way\n"})),
+    ]);
+    let l = Lab::new(WORK, s).await;
+    let id = finished(&l).await;
+    let branch = l.run(id)["branch"].as_str().unwrap().to_string();
+    let files = || git::git(&l.repo(), &["ls-tree", "--name-only", &branch, "src/"]).unwrap();
+    // A folder with the branch open is in the way, and the run stays what it was.
+    git::git(&l.repo(), &["checkout", "-q", &branch]).unwrap();
+    let e = l.core.restart(id, "dev", "Add a note", Redo::OnTop).await.unwrap_err().to_string();
+    assert!(e.contains("open in another folder"), "{e}");
+    assert_eq!(l.run(id)["status"], "done");
+    git::git(&l.repo(), &["checkout", "-q", "main"]).unwrap();
+
+    l.core.restart(id, "dev", "Add a note", Redo::OnTop).await.unwrap();
+    l.until(id, "done").await;
+    assert_eq!(files(), "src/note.txt\nsrc/order.txt", "the first change is gone");
+    assert_eq!(l.steps(id), ["design:done", "review:done", "plan:done", "dev:done~", "dev:done"]);
+
+    l.core.restart(id, "dev", "Another way", Redo::Before).await.unwrap();
+    l.until(id, "done").await;
+    assert_eq!(files(), "src/order.txt\nsrc/other.txt", "the work of the step was not taken back");
+    assert_eq!(git::git(&l.repo(), &["show", &format!("{branch}:src/order.txt")]).unwrap(), "cancel()");
+
+    // Back to a step in front of an approval: it is asked for again before anything is built.
+    l.core.restart(id, "design", "Keep it small", Redo::OnTop).await.unwrap();
+    l.asked(id, "approval").await;
+    assert_eq!(files(), "src/order.txt\nsrc/other.txt");
+}
+
+#[tokio::test]
+async fn a_step_done_again_goes_on_in_the_same_conversation() {
+    let l = Lab::with(HELP, json!({}), echo).await;
+    let id = l.start("Look at it");
+    l.until(id, "done").await;
+    l.answer(l.say(id, "look", "Is it short enough?", None).unwrap()).await;
+    let prompts = || l.core.db.rows("SELECT prompt, session, tokens FROM agent_runs ORDER BY id", []).unwrap();
+    let resumed = || std::fs::read_to_string(l.dir.path().join("data/resumed")).unwrap();
+    l.core.restart(id, "look", "Make it shorter", Redo::OnTop).await.unwrap();
+    l.until(id, "done").await;
+    assert_eq!(resumed().lines().last(), Some("s1"));
+    let p = prompts();
+    assert!(p[1]["prompt"].as_str().unwrap().contains("in the work that is there: Make it shorter"));
+    // What was said before is known to this conversation, so it is not repeated.
+    let said = l.answer(l.say(id, "look", "Better?", None).unwrap()).await;
+    assert!(!said["body"].as_str().unwrap().contains("Is it short enough?"), "{said:#}");
+
+    l.core.restart(id, "look", "From scratch", Redo::Before).await.unwrap();
+    l.until(id, "done").await;
+    assert_eq!(resumed().lines().last(), Some("-"));
 }
 
 #[tokio::test]

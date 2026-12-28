@@ -40,6 +40,8 @@ pub struct State {
     pub late: Vec<String>,
     pub loops: BTreeMap<String, u32>,
     pub feedback: BTreeMap<String, Vec<String>>,
+    /// Conversations that go on when a step is done again, by step and agent.
+    pub resume: BTreeMap<String, BTreeMap<String, String>>,
     /// What people chose, handed to every later agent.
     pub choices: Vec<Value>,
     pub event: Value,
@@ -490,7 +492,14 @@ impl Core {
             .ok()
             .filter(|_| run["base_sha"].is_string())
             .unwrap_or_else(|| base.clone());
-        git::add_worktree(&path, &dir, &branch, &from)?;
+        git::add_worktree(&path, &dir, &branch, &from).map_err(|e| {
+            if format!("{e:#}").contains("already") {
+                return anyhow::anyhow!(
+                    "the branch `{branch}` is open in another folder. Switch that folder to another branch first"
+                );
+            }
+            e
+        })?;
         self.db.exec(
             "UPDATE runs SET worktree = ?2, branch = ?3, base_sha = ?4 WHERE id = ?1",
             params![id, dir.to_string_lossy(), branch, base],
@@ -1171,6 +1180,8 @@ impl Core {
         out: Outcome,
     ) -> Result<bool> {
         let (run, _, mut st) = self.run(id)?;
+        // Once the step has an outcome, the next try starts a conversation of its own.
+        st.resume.remove(&step.id);
         let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
         let observe = step.mode == Some(Mode::Observe);
         let mut told: Option<(i64, &str)> = None;

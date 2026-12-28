@@ -8,6 +8,7 @@ import { clock, count, money, span, t, with_ } from "../lib/words";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, Loading, Markdown, Problem } from "../ui/parts";
 import { Again, Need } from "./Review";
+import { stepStatus } from "./Run";
 
 export const Face = ({ who, size = 28 }: { who?: { name?: string; color?: string }; size?: number }) => (
   <span
@@ -181,6 +182,7 @@ export function Talk({
                 onRetry={() => send(messages[i - 1]?.body ?? "", messages[i - 1]?.quote)}
                 last={i === messages.length - 1}
                 onAgain={() => setAgain(m)}
+                over={view.pipeline.steps.some((s) => view.outside.includes(s.id) && stepStatus(view, s) === "done")}
                 act={act}
               />
             ),
@@ -277,9 +279,9 @@ export function Talk({
           start={taskOf(again)}
           busy={busy}
           onClose={() => setAgain(null)}
-          onDone={async (from, note, clean) => {
+          onDone={async (from, note, how) => {
             await act(async () => {
-              await call("runs.restart", { id: run, step: from, note, clean, message: again.id });
+              await call("runs.restart", { id: run, step: from, note, how, message: again.id });
               refresh("runs.", "talk.", "waits.", "overview");
               go("runs", run);
             });
@@ -328,6 +330,7 @@ function Answer({
   last,
   onRetry,
   onAgain,
+  over,
   act,
 }: {
   m: Message;
@@ -336,6 +339,8 @@ function Answer({
   busy: boolean;
   locked: boolean;
   last: boolean;
+  /** Something of this run is already out in the world, such as a merged change. */
+  over: boolean;
   onRetry: () => void;
   onAgain: () => void;
   act: ReturnType<typeof useAction>[1];
@@ -385,7 +390,7 @@ function Answer({
         )
       )}
       {m.status === "stopped" && <span className="sub">{t("여기서 멈췄습니다", "Stopped here")}</span>}
-      {m.proposal && <Offer m={m} c={c} busy={busy} locked={locked} onAgain={onAgain} act={act} />}
+      {m.proposal && <Offer m={m} c={c} busy={busy} locked={locked} over={over} onAgain={onAgain} act={act} />}
       {!writing && (
         <footer>
           {body && m.status !== "failed" && (
@@ -494,6 +499,7 @@ function Offer({
   c,
   busy,
   locked,
+  over,
   onAgain,
   act,
 }: {
@@ -501,10 +507,10 @@ function Offer({
   c: Conversation;
   busy: boolean;
   locked: boolean;
+  over: boolean;
   onAgain: () => void;
   act: ReturnType<typeof useAction>[1];
 }) {
-  const over = ["done"].includes(c.run.status);
   const apply = () =>
     act(async () => {
       await call("talk.apply", { id: m.id });
@@ -530,7 +536,7 @@ function Offer({
   };
   const redo = (
     <Button key="redo" small kind={over ? undefined : "pri"} busy={busy} disabled={locked} onClick={onAgain}>
-      {t("이 스텝부터 다시", "Run again from this step")}
+      {t("이 스텝에서 고치기", "Change it in this step")}
     </Button>
   );
   const next = (

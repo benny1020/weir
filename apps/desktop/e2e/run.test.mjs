@@ -69,7 +69,7 @@ test("a plan can be sent back and rejected, and the keyboard is enough", async (
     await p.keyboard.press("Enter");
     await p.getByText("사유를 어디에 저장할까요?").first().waitFor();
 
-    await b("앞 스텝부터").click();
+    await b("앞 스텝으로").click();
     const back = p.getByRole("dialog");
     await back.getByLabel(/어느 스텝부터/).selectOption({ label: "영향도 분석" });
     await back.getByRole("button", { name: "다시 실행" }).click();

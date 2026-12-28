@@ -186,7 +186,12 @@ impl Core {
              AND status NOT IN ('pending', 'failed') AND body != '' ORDER BY id",
             params![to.run, to.step, to.agent, m - 1],
         )?;
-        let known = talk.iter().any(|x| x["role"] == "agent" && x["created_at"].as_str() > last["started_at"].as_str());
+        let going = self.db.row(
+            "SELECT id FROM agent_runs WHERE run_id = ?1 AND session = ?2 AND id < ?3 LIMIT 1",
+            params![to.run, last["session"].as_str(), last["id"].as_i64()],
+        )?;
+        let known = going.is_some()
+            || talk.iter().any(|x| x["role"] == "agent" && x["created_at"].as_str() > last["started_at"].as_str());
         let before = if talk.is_empty() {
             String::new()
         } else {

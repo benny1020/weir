@@ -57,15 +57,18 @@ test("someone asks an agent about a run that ended long ago", async () => {
     assert.match(await wish.inputValue(), /골라 볼 수 있게[\s\S]*실행 1/);
     await p.goBack();
 
-    // Or as the same work once more, from this step on.
-    await offer.getByRole("button", { name: "이 스텝부터 다시" }).click();
-    const note = p.getByLabel("이번에는 무엇을 다르게 할까요?");
-    assert.match(await note.inputValue(), /골라 볼 수 있게/);
-    await p.getByRole("dialog").getByRole("button", { name: "다시 실행", exact: true }).click();
+    // Or as a change to the same run, although it has ended: the agent goes on where it was.
+    await offer.getByRole("button", { name: "이 스텝에서 고치기" }).click();
+    const dialog = p.getByRole("dialog");
+    assert.match(await dialog.getByLabel("이번에는 무엇을 다르게 할까요?").inputValue(), /골라 볼 수 있게/);
+    assert.ok(await dialog.getByRole("radio", { name: /지금까지 한 일 위에서 고치기/ }).isChecked());
+    await dialog.getByRole("button", { name: "다시 실행", exact: true }).click();
     await until("the approval", async () => (await call("runs.get", { id })).wait?.step === "final-approval");
     const v = await call("runs.get", { id });
     assert.equal(v.messages.find((m) => m.proposal).status, "applied");
     assert.equal(v.agent_runs.filter((a) => a.step === "build").length, 2);
+    // The map shows what is done again and what still counts.
+    await p.getByText("9개 중 8개 완료").waitFor();
     assert.deepEqual(w.problems, []);
   } finally {
     await w.close();

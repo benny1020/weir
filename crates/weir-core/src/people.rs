@@ -42,6 +42,27 @@ fn never(s: &Step, ctx: &Value) -> bool {
     fixed && !expr::is_true(w, ctx).unwrap_or(true)
 }
 
+/// How to do a step again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Redo {
+    /// On top of the work that is there. The agents of the step go on in their own conversation.
+    OnTop,
+    /// From the commit before the step, as if it had never been done.
+    Before,
+    /// Everything from the beginning, on an empty branch.
+    Start,
+}
+impl Redo {
+    pub fn of(v: &Value) -> Result<Redo> {
+        Ok(match v.as_str() {
+            None | Some("top") => Redo::OnTop,
+            Some("before") => Redo::Before,
+            Some("start") => Redo::Start,
+            Some(x) => bail!("`{x}` is not a way to run again"),
+        })
+    }
+}
+
 impl Core {
     /// Returns false when nobody has to approve this change.
     pub(crate) fn open_approval(
@@ -378,7 +399,7 @@ impl Core {
                         id,
                         d["step"].as_str().context("which step")?,
                         d["note"].as_str().unwrap_or(""),
-                        d["clean"] == true,
+                        Redo::of(&d["how"])?,
                     )
                     .await;
             }
@@ -507,9 +528,10 @@ impl Core {
         Ok(())
     }
 
-    /// Run again from a step. Approvals and results from there on no longer count.
-    pub async fn restart(self: &Arc<Self>, run: i64, from: &str, note: &str, clean: bool) -> Result<Value> {
-        let (_, snap, st) = self.run(run)?;
+    /// Go back to a step and run again from there, also when the run has long ended. Approvals and results from
+    /// there on no longer count.
+    pub async fn restart(self: &Arc<Self>, run: i64, from: &str, note: &str, how: Redo) -> Result<Value> {
+        let (was, snap, st) = self.run(run)?;
         let to = snap.pipeline.steps.iter().position(|s| s.id == from).context("no such step")?;
         if to > st.at {
             // Or going "back" would be a way past an approval.
@@ -519,31 +541,45 @@ impl Core {
         self.halt(run).await;
         // The conversations as well: they read in the checkout that is set back now.
         self.hush_all(run).await;
+        let r = self.go_back(run, from, note, how);
+        if r.is_err() && !["running", "queued", "sleeping"].contains(&was["status"].as_str().unwrap_or("")) {
+            // Nothing has changed, so it stays what it was.
+            self.db.exec("UPDATE runs SET status = ?2 WHERE id = ?1", params![run, was["status"].as_str()])?;
+        }
+        r?;
+        self.drive(run);
+        self.changed(run);
+        Ok(json!({"run": run}))
+    }
+
+    fn go_back(&self, run: i64, from: &str, note: &str, how: Redo) -> Result<()> {
         let (r, snap, mut st) = self.run(run)?;
         let i = snap.pipeline.steps.iter().position(|s| s.id == from).context("no such step")?;
-        let i = if clean { 0 } else { i };
+        let i = if how == Redo::Start { 0 } else { i };
         let after_it = &snap.pipeline.steps[i..];
         if snap.repository.is_some() {
-            // Back to the commit from before the first of these steps.
-            let ids: Vec<&str> = after_it.iter().map(|s| s.id.as_str()).collect();
-            let first = self
-                .db
-                .rows(
-                    "SELECT step, start_sha FROM step_runs WHERE run_id = ?1 AND stale = 0 AND start_sha IS NOT NULL \
-                     ORDER BY id",
-                    [run],
-                )?
-                .into_iter()
-                .find(|s| ids.contains(&s["step"].as_str().unwrap_or("")));
-            let sha = if clean {
-                r["base_sha"].as_str().map(str::to_string)
-            } else {
-                first.and_then(|s| s["start_sha"].as_str().map(str::to_string))
-            };
+            // Where the first of these steps began, the first time since the steps in front of it were done.
+            let runs = self.db.rows(
+                "SELECT id, step, start_sha, stale FROM step_runs WHERE run_id = ?1 AND start_sha IS NOT NULL \
+                 ORDER BY id",
+                [run],
+            )?;
+            let (front, back) = snap.pipeline.steps.split_at(i);
+            let is = |r: &Value, list: &[Step]| list.iter().any(|s| r["step"] == s.id.as_str());
+            let since = runs.iter().rposition(|r| r["stale"] == 0 && is(r, front)).map_or(0, |x| x + 1);
+            let first = runs[since..].iter().find(|r| is(r, back)).and_then(|r| r["start_sha"].as_str());
             self.prepare_tree(&r, &snap)?;
             let (r, ..) = self.run(run)?;
-            if let (Some(w), Some(sha)) = (r["worktree"].as_str(), sha) {
-                git::reset(w.as_ref(), &sha)?;
+            if let Some(w) = r["worktree"].as_str() {
+                let sha = match how {
+                    // Only what a stopped step left lying about goes.
+                    Redo::OnTop => Some(git::head(w.as_ref())?),
+                    Redo::Before => first.map(str::to_string),
+                    Redo::Start => r["base_sha"].as_str().map(str::to_string),
+                };
+                if let Some(sha) = sha {
+                    git::reset(w.as_ref(), &sha)?
+                }
             }
         }
         let ids: Vec<&str> = after_it.iter().map(|s| s.id.as_str()).collect();
@@ -555,12 +591,27 @@ impl Core {
         for s in after_it {
             st.feedback.remove(&s.id);
         }
-        if !note.trim().is_empty() {
-            let step = &snap.pipeline.steps[i];
-            st.feedback.entry(step.id.clone()).or_default().push(format!("From a person: {note}"));
-            if clean {
-                st.choices.clear()
+        if how == Redo::Start {
+            st.choices.clear()
+        }
+        let step = &snap.pipeline.steps[i];
+        st.resume.clear();
+        if how == Redo::OnTop {
+            // Reviewers of later steps start afresh. Only who does the work remembers it.
+            let mine = self.db.rows(
+                "SELECT agent, session FROM agent_runs WHERE run_id = ?1 AND step = ?2 AND session IS NOT NULL \
+                 ORDER BY id",
+                params![run, step.id],
+            )?;
+            let mine: std::collections::BTreeMap<_, _> =
+                mine.iter().map(|a| (text(&a["agent"]), text(&a["session"]))).collect();
+            if !mine.is_empty() {
+                st.resume.insert(step.id.clone(), mine);
             }
+        }
+        if !note.trim().is_empty() {
+            let where_ = if how == Redo::OnTop { ", to be changed in the work that is there" } else { "" };
+            st.feedback.entry(step.id.clone()).or_default().push(format!("From a person{where_}: {note}"));
             said(&snap, &mut st, step, note)
         }
         self.db.tx(|t| {
@@ -575,16 +626,14 @@ impl Core {
                 t,
                 Some(run),
                 &me(),
-                if clean { "start over" } else { "run again" },
-                json!({"from": snap.pipeline.steps[i].id, "note": note}),
+                if how == Redo::Start { "start over" } else { "run again" },
+                json!({"from": step.id, "note": note, "on_top": how == Redo::OnTop}),
             )?;
             save_state(t, run, &st)?;
             t.execute("UPDATE runs SET status = 'running', error = NULL, ended_at = NULL WHERE id = ?1", [run])
+                .map(drop)
                 .map_err(Into::into)
-        })?;
-        self.drive(run);
-        self.changed(run);
-        Ok(json!({"run": run}))
+        })
     }
 
     pub fn open_waits(&self) -> Result<Vec<Value>> {

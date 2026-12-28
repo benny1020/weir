@@ -457,7 +457,9 @@ impl Core {
         let id = s.run["id"].as_i64().unwrap();
         let most = agent.harness.max_rounds.unwrap_or(2);
         let start = s.run["worktree"].as_str().map(|w| git::head(w.as_ref())).transpose()?;
-        let (mut say, mut resume, mut done_rounds) = (task.clone(), None, vec![]);
+        // Doing a step again on top of what is there goes on in the agent's own conversation.
+        let going = s.st.resume.get(&s.step.id).and_then(|m| m.get(&u.uses)).cloned();
+        let (mut say, mut resume, mut done_rounds) = (task.clone(), going, vec![]);
         let mut round = 0;
         let source = agent.name.clone();
         let mut on = |n: Note| {
@@ -500,7 +502,9 @@ impl Core {
                 Ok(d) => d,
                 Err(Trouble::SessionGone) if resume.is_some() => {
                     resume = None;
-                    say = format!("{task}\n\n{say}");
+                    if say != task {
+                        say = format!("{task}\n\n{say}")
+                    }
                     continue;
                 }
                 Err(t) => return Ok(Err(t)),
@@ -596,7 +600,7 @@ impl Core {
             Some((x, _)) => Some(self.ws.extension(x, s.snap.ext.get(x).map_or("dev", |v| v))?),
             None => None,
         };
-        let resumed = q.resume.is_some();
+        let going = q.resume.clone();
         let mut out = runner::run(
             AgentJob {
                 agent,
@@ -625,8 +629,11 @@ impl Core {
             if d.all_turns {
                 // Codex counts from the beginning of the conversation. What was counted before is taken off.
                 let all = d.tokens as i64;
-                let known = self.db.row("SELECT session_tokens AS n FROM agent_runs WHERE id = ?1", [q.ar])?;
-                let known = known.and_then(|r| r["n"].as_i64()).filter(|n| resumed && *n <= all).unwrap_or(0);
+                let known = self.db.row(
+                    "SELECT max(session_tokens) AS n FROM agent_runs WHERE run_id = ?1 AND session = ?2",
+                    params![id, going],
+                )?;
+                let known = known.and_then(|r| r["n"].as_i64()).filter(|n| *n <= all).unwrap_or(0);
                 d.tokens = (all - known) as u64;
                 self.db.exec("UPDATE agent_runs SET session_tokens = ?2 WHERE id = ?1", params![q.ar, all])?;
             }

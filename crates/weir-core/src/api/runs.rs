@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::P;
 use crate::engine::{Core, audit};
 use crate::expr::text;
-use crate::people::me;
+use crate::people::{Redo, me};
 use crate::sandbox::expand;
 use crate::store::after;
 use crate::triggers::{NewRun, queue};
@@ -245,7 +245,7 @@ impl Core {
     }
 
     pub(super) async fn restart_from(self: &Arc<Self>, p: &P<'_>) -> Result<Value> {
-        let r = self.restart(p.n("id")?, p.s("step")?, p.o("note").unwrap_or(""), p.b("clean")).await?;
+        let r = self.restart(p.n("id")?, p.s("step")?, p.o("note").unwrap_or(""), Redo::of(&p.0["how"])?).await?;
         // The change came out of a conversation, where it is shown as carried out from now on.
         self.db.exec(
             "UPDATE messages SET status = 'applied' WHERE id = ?1 AND run_id = ?2 AND status = 'ready'",

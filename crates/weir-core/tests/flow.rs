@@ -2,6 +2,7 @@ mod common;
 use common::*;
 use serde_json::{Value, json};
 use weir_core::git;
+use weir_core::people::Redo;
 
 const DEV: &str = r#"
 version: 1
@@ -156,7 +157,7 @@ async fn running_again_from_a_step_undoes_what_came_after() {
     l.core
         .decide(
             w["id"].as_i64().unwrap(),
-            &json!({"action": "restart", "step": "design", "note": "Start from the API"}),
+            &json!({"action": "restart", "step": "design", "how": "before", "note": "Start from the API"}),
         )
         .await
         .unwrap();
@@ -266,7 +267,7 @@ async fn what_a_person_says_reaches_the_reviewers_too() {
     l.asked(id, "approval").await;
     assert!(told("review").contains("**Leave the statistics out**"), "{}", told("review"));
     // It still holds after going back once more with something else to say.
-    l.core.restart(id, "design", "Round down to whole won", false).await.unwrap();
+    l.core.restart(id, "design", "Round down to whole won", Redo::Before).await.unwrap();
     l.asked(id, "approval").await;
     let r = told("review");
     assert!(r.contains("**Leave the statistics out**") && r.contains("**Round down to whole won**"), "{r}");
@@ -282,8 +283,8 @@ async fn an_approval_waits_for_the_answer_in_the_chat() {
     l.say(id, "design", "Is it safe?", None).unwrap();
     assert!(l.approve(&w, json!({})).await.unwrap_err().to_string().contains("still answering"));
     // Going back ends the chat first, so its late answer cannot throw away what the next step writes.
-    assert!(l.core.restart(id, "dev", "", false).await.is_err(), "it jumped over the approval");
-    l.core.restart(id, "design", "", false).await.unwrap();
+    assert!(l.core.restart(id, "dev", "", Redo::OnTop).await.is_err(), "it jumped over the approval");
+    l.core.restart(id, "design", "", Redo::Before).await.unwrap();
     let m = l.core.messages(id).unwrap();
     assert_eq!(m.last().unwrap()["status"], "stopped", "{m:#?}");
     l.asked(id, "approval").await;

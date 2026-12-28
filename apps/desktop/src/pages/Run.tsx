@@ -249,8 +249,8 @@ export function RunPage({ id, step, agent, talk }: { id: number; step?: string; 
           from={again}
           busy={busy}
           onClose={() => setAgain("")}
-          onDone={async (s, note, clean) => {
-            await act("runs.restart", { step: s, note, clean });
+          onDone={async (s, note, how) => {
+            await act("runs.restart", { step: s, note, how });
             setAgain("");
           }}
         />
@@ -367,8 +367,8 @@ function StepPane({
             {step.name || step.id}
           </h2>
           {cur && !["running", "waiting"].includes(status) && (
-            <Button small icon="redo" onClick={again}>
-              {t("여기부터 다시", "Again from here")}
+            <Button small icon="undo" onClick={again}>
+              {t("여기로 돌아가기", "Go back here")}
             </Button>
           )}
         </div>
