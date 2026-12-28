@@ -197,14 +197,7 @@ impl Core {
         match (w["kind"].as_str().unwrap_or(""), act) {
             ("approval", "approve") => {
                 // Only the agent of the document. Others can be talked to without holding anything up.
-                if self
-                    .db
-                    .row(
-                        "SELECT id FROM messages WHERE run_id = ?1 AND step = ?2 AND status = 'pending'",
-                        params![id, w["payload"]["chat_with"].as_str()],
-                    )?
-                    .is_some()
-                {
+                if self.answering(id, w["payload"]["chat_with"].as_str().unwrap_or(""), None)? {
                     bail!("the agent is still answering. Read the answer first")
                 }
                 let p = &w["payload"];
@@ -496,7 +489,7 @@ impl Core {
             return Ok(());
         }
         self.halt(run).await;
-        self.hush_all(run).await;
+        let _ = self.hush_all(run).await;
         self.db.tx(|t| {
             t.execute("UPDATE waits SET status = 'void' WHERE run_id = ?1 AND status IN ('open', 'approved')", [run])?;
             t.execute(
@@ -540,8 +533,10 @@ impl Core {
         self.db.exec("UPDATE runs SET status = 'paused' WHERE id = ?1", [run])?;
         self.halt(run).await;
         // The conversations as well: they read in the checkout that is set back now.
-        self.hush_all(run).await;
-        let r = self.go_back(run, from, note, how);
+        let r = match self.hush_all(run).await {
+            Ok(()) => self.go_back(run, from, note, how),
+            e => e,
+        };
         if r.is_err() && !["running", "queued", "sleeping"].contains(&was["status"].as_str().unwrap_or("")) {
             // Nothing has changed, so it stays what it was.
             self.db.exec("UPDATE runs SET status = ?2 WHERE id = ?1", params![run, was["status"].as_str()])?;

@@ -4,7 +4,7 @@ import type { Json } from "../lib/types";
 import { ago, t } from "../lib/words";
 import { Button, Dialog, Labelled, Lines, Loading, Seg, Tabs } from "../ui/parts";
 import { MODELS } from "./Agents";
-import { recordWord } from "./Run";
+import { recordWord } from "./RunPane";
 import { ToolState } from "./Setup";
 
 type Tab = "models" | "rules" | "secrets" | "general" | "record";

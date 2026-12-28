@@ -72,6 +72,13 @@ impl Core {
             Some(_) => bail!("the agent is working right now. Talk to it when it is done"),
             None => {}
         }
+        if !self.leads() {
+            // It could not be stopped from there when the run goes back to a step.
+            bail!("another Weir is moving the runs. Talk to the agent there")
+        }
+        if self.answering(run, step, Some(agent))? {
+            bail!("the agent is still answering")
+        }
         let m = self.db.tx(|t| {
             let open: i64 = t.query_row(
                 "SELECT count(*) FROM messages WHERE run_id = ?1 AND step = ?2 AND agent = ?3 AND status = 'pending'",
@@ -106,6 +113,24 @@ impl Core {
         });
         self.say(json!({"type": "chat", "run": run}));
         Ok(m)
+    }
+
+    /// Whether an answer is on its way. One that nobody is writing any more does not count, and is closed.
+    pub(crate) fn answering(&self, run: i64, step: &str, agent: Option<&str>) -> Result<bool> {
+        let open = self.db.rows(
+            "SELECT id FROM messages WHERE run_id = ?1 AND step = ?2 AND (?3 IS NULL OR agent = ?3) \
+             AND status = 'pending'",
+            params![run, step, agent],
+        )?;
+        let mut on = false;
+        for m in open.iter().filter_map(|m| m["id"].as_i64()) {
+            if !self.leads() || self.talks().contains_key(&m) {
+                on = true
+            } else {
+                self.db.exec("UPDATE messages SET status = 'stopped' WHERE id = ?1 AND status = 'pending'", [m])?;
+            }
+        }
+        Ok(on)
     }
 
     /// Why an agent cannot be talked to right now.
@@ -149,10 +174,10 @@ impl Core {
         let approval = self.approval_of(&snap, to)?;
         // An approval waits for this answer, so it may not take as long as real work.
         agent.limits.get_or_insert_default().minutes = Some(if approval.is_some() { 5.0 } else { 10.0 });
-        if approval.is_none() {
-            // Tools of its own could write into a checkout that belongs to another step by now.
-            agent.tools.clear()
-        }
+        // Nobody can tell which of its own tools and servers only read, and talking has to change nothing: not the
+        // checkout, which may belong to another step by now, and nothing outside either.
+        agent.tools.clear();
+        agent.mcp.clear();
         let last = self
             .db
             .row(
@@ -428,12 +453,15 @@ impl Core {
                     t.parts.push(json!({"kind": "say", "text": text}))
                 }
                 Note::Think(text) => {
+                    let id = format!("{id}-{at}");
+                    out.push(json!({"type": "REASONING_START", "messageId": id}));
                     out.push(json!({
                         "type": "REASONING_MESSAGE_CHUNK",
-                        "messageId": format!("{id}-{at}"),
+                        "messageId": id,
                         "delta": text,
                         "metadata": part,
                     }));
+                    out.push(json!({"type": "REASONING_END", "messageId": id}));
                     t.parts.push(json!({"kind": "think", "text": text}))
                 }
                 Note::Tool { id: call, text } => {
@@ -446,7 +474,8 @@ impl Core {
                         "parentMessageId": id,
                         "metadata": part,
                     }));
-                    out.push(json!({"type": "TOOL_CALL_ARGS", "toolCallId": call, "delta": text}));
+                    let args = json!({"text": text}).to_string();
+                    out.push(json!({"type": "TOOL_CALL_ARGS", "toolCallId": call, "delta": args}));
                     out.push(json!({"type": "TOOL_CALL_END", "toolCallId": call}));
                     t.parts.push(json!({"kind": "tool", "id": call, "text": text}))
                 }
@@ -486,7 +515,7 @@ impl Core {
                     Some(p) => json!({"type": "interrupt", "interrupts": [{
                         "id": m.to_string(),
                         "reason": "weir:change",
-                        "message": p["task"],
+                        "message": p["task"].as_str().unwrap_or("A change to the document"),
                         "metadata": p,
                     }]}),
                 };
@@ -536,15 +565,16 @@ impl Core {
         }
     }
     /// End every conversation about a run and wait until they have let go of its checkout.
-    pub(crate) async fn hush_all(&self, run: i64) {
+    pub(crate) async fn hush_all(&self, run: i64) -> Result<()> {
         let mine =
             |c: &Self| -> usize { c.talks().values().filter(|t| t.run == run).map(|t| t.token.cancel()).count() };
         for _ in 0..200 {
             if mine(self) == 0 {
-                return;
+                return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(50)).await
         }
+        bail!("an answer in a conversation does not stop. Try again in a moment")
     }
 
     /// Accept a proposed change. The steps that check the document run again before anyone can approve it.

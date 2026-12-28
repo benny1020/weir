@@ -155,7 +155,7 @@ describe("an answer that arrives piece by piece", () => {
     const start = { type: "TOOL_CALL_START", toolCallId: "t", toolCallName: "Read", metadata: { at: 1 } };
     let w = hear({ text: "", parts: [] }, { type: "REASONING_MESSAGE_CHUNK", delta: "Hm", metadata: { at: 0 } })!;
     w = hear(w, start)!;
-    w = hear(w, { type: "TOOL_CALL_ARGS", toolCallId: "t", delta: "Read a.txt" })!;
+    w = hear(w, { type: "TOOL_CALL_ARGS", toolCallId: "t", delta: '{"text":"Read a.txt"}' })!;
     w = hear(w, { type: "TOOL_CALL_RESULT", toolCallId: "t", content: "no such file", metadata: { ok: false } })!;
     expect(w.parts).toEqual([
       { kind: "think", text: "Hm" },

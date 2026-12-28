@@ -236,7 +236,8 @@ async fn an_agent_goes_on_where_it_stopped_and_can_be_told_everything_again() {
     assert!(said.contains("> The plan\n\nWhy so?") && said.contains("- After (after): done"), "{said}");
     assert!(!said.contains("# Task"), "a session that is still there was told everything again: {said}");
     assert_eq!((a["cost_usd"].as_f64(), a["tokens"].as_i64()), (Some(0.5), Some(5)));
-    assert_eq!(l.run(id)["cost_usd"], 1.0, "talking is paid from the run");
+    let r = l.core.call("runs.get", json!({"id": id})).await.unwrap();
+    assert_eq!((r["run"]["cost_usd"].as_f64(), r["talk"]["cost_usd"].as_f64()), (Some(0.5), Some(0.5)));
 
     // The tool has cleaned up its old sessions.
     std::fs::write(l.dir.path().join("data/forget"), "").unwrap();
@@ -361,4 +362,5 @@ async fn the_history_of_a_pipeline_can_be_read_on_its_own() {
     let all = &v["all"];
     assert_eq!((all["runs"].as_i64(), all["done"].as_i64(), all["back"].as_i64()), (Some(2), Some(1), Some(1)));
     assert_eq!((v["versions"][0]["id"].as_i64(), v["pipelines"].as_array().unwrap().len()), (Some(1), 2));
+    assert_eq!((&v["exists"], &rows[0]["at"], &rows[1]["at"]), (&json!(true), &json!("plan"), &Value::Null));
 }

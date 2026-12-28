@@ -2,13 +2,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { call, go, keep, refresh, toast, useAction, useKept } from "../lib/core";
 import { modelWord } from "../lib/crew";
 import type { Writing } from "../lib/agui";
+import { stepStatus } from "../lib/standing";
 import { useTalk } from "../lib/talk";
 import type { Conversation, Json, Message, Part, RunView } from "../lib/types";
 import { clock, count, money, span, t, with_ } from "../lib/words";
 import { Icon, type IconName } from "../ui/icons";
-import { Button, Loading, Markdown, Problem } from "../ui/parts";
-import { Again, Need } from "./Review";
-import { stepStatus } from "./Run";
+import { Button, Loading, Logs, Markdown, Problem } from "../ui/parts";
+import { Again, Need } from "./Dialogs";
 
 export const Face = ({ who, size = 28 }: { who?: { name?: string; color?: string }; size?: number }) => (
   <span
@@ -61,6 +61,8 @@ export function Talk({
   clear,
   locked = false,
   place = "approval",
+  wide = false,
+  onCode,
 }: {
   view: RunView;
   step: string;
@@ -68,10 +70,13 @@ export function Talk({
   quote?: string;
   clear?: () => void;
   locked?: boolean;
-  /** Beside an approval, beside the map of a run, or on the whole page. */
-  place?: "approval" | "map" | "page";
+  /** Beside an open approval, or in a run. */
+  place?: "approval" | "run";
+  /** On the whole page instead of beside the map. */
+  wide?: boolean;
+  /** Shows the changed code. */
+  onCode?: () => void;
 }) {
-  const wide = place === "page";
   const run = view.run.id as number,
     { data, error, pending, writing } = useTalk(run, step, agent),
     [text, setText] = useKept(`message ${run} ${step} ${agent}`, ""),
@@ -80,11 +85,13 @@ export function Talk({
   const list = useRef<HTMLDivElement>(null),
     box = useRef<HTMLTextAreaElement>(null),
     stick = useRef(true),
+    sent = useRef(0),
     [away, setAway] = useState(false);
+  // Follows the talk only when something was said, not when somebody unfolds a part of it to read.
   useLayoutEffect(() => {
     const l = list.current;
     if (l && stick.current) l.scrollTop = l.scrollHeight;
-  });
+  }, [data?.messages.length, pending?.id, writing?.text, writing?.parts.length]);
   useEffect(() => {
     if (quote) box.current?.focus();
   }, [quote]);
@@ -100,11 +107,16 @@ export function Talk({
         {error ? <Problem text={error} /> : <Loading />}
       </section>
     );
+  const model = modelWord(data.agent.model) + (data.agent.runner === "demo" ? t(", 시연", ", demo") : ""),
+    busyRun = view.agent_runs.filter((a) => a.step === step && a.agent === agent && a.status === "running").pop(),
+    files = view.artifacts.filter((a) => a.step === step && !a.stale).pop()?.data.files ?? [];
   const off = locked || !!data.silent,
     free = !pending && !busy && !off;
   const send = (body: string, about?: string | null) => {
     if (!body.trim() || !free) return;
     stick.current = true;
+    sent.current = Date.now();
+    box.current?.focus();
     void act(async () => {
       await call("talk.send", { run, step, agent, text: body, quote: about || undefined });
       refresh("talk.");
@@ -126,22 +138,13 @@ export function Talk({
       className={`talk ${wide ? "wide" : ""}`}
       aria-label={t(`${with_(data.agent.name, "과", "와")} 대화`, `Talk with ${data.agent.name}`)}
     >
-      {place !== "map" && (
+      {place === "approval" && (
         <header data-tauri-drag-region>
-          <Face who={data.agent} size={wide ? 30 : 26} />
+          <Face who={data.agent} size={26} />
           <div className="grow" style={{ minWidth: 0 }}>
             <b className="cut">{data.agent.name}</b>
-            <span className="sub cut">
-              {[wide && data.step.name, modelWord(data.agent.model), data.agent.runner === "demo" && t("시연", "demo")]
-                .filter(Boolean)
-                .join(", ")}
-            </span>
+            <span className="sub cut">{model}</span>
           </div>
-          {wide && (
-            <Button small kind="ghost" icon="file" onClick={() => go("runs", run, step)}>
-              {t("이 스텝 보기", "See this step")}
-            </Button>
-          )}
         </header>
       )}
       <div
@@ -156,7 +159,12 @@ export function Talk({
         }}
       >
         <div className="said">
-          {place !== "approval" && data.work && <Work c={data} />}
+          {place === "run" && <Work c={data} model={model} />}
+          {busyRun && (
+            <div style={{ height: 230, display: "flex" }}>
+              <Logs key={busyRun.step_run_id} step={busyRun.step_run_id} live />
+            </div>
+          )}
           {place === "approval" && !messages.length && (
             <p style={{ color: "var(--ink2)" }}>
               {t(
@@ -183,6 +191,7 @@ export function Talk({
                 last={i === messages.length - 1}
                 onAgain={() => setAgain(m)}
                 over={view.pipeline.steps.some((s) => view.outside.includes(s.id) && stepStatus(view, s) === "done")}
+                done={() => box.current?.focus()}
                 act={act}
               />
             ),
@@ -194,7 +203,7 @@ export function Talk({
           <button
             type="button"
             className="bottom"
-            aria-label={t("맨 아래로", "To the end")}
+            aria-label={t("맨 아래로", "Jump to the latest")}
             onClick={() => {
               const l = list.current!;
               l.scrollTo({ top: l.scrollHeight, behavior: "smooth" });
@@ -217,6 +226,16 @@ export function Talk({
             <span className="grow cut">“{quote}”</span>
             <Button small kind="ghost" icon="x" name={t("인용 빼기", "Remove the quote")} onClick={clear} />
           </div>
+        )}
+        {place === "run" && data.step.code && files.length > 0 && (
+          <button type="button" className="changed" onClick={onCode}>
+            <Icon name="diff" size={14} />
+            <span className="grow">
+              {t(`파일 ${files.length}개 바뀜`, `${files.length} file${files.length > 1 ? "s" : ""} changed`)}
+            </span>
+            <b className="plus">+{files.reduce((n, f) => n + (f.added ?? 0), 0)}</b>
+            <b className="minus">−{files.reduce((n, f) => n + (f.removed ?? 0), 0)}</b>
+          </button>
         )}
         <div className="box" onClick={() => box.current?.focus()}>
           <textarea
@@ -249,7 +268,10 @@ export function Talk({
               className="round"
               aria-label={t("답 멈추기", "Stop the answer")}
               title={t("답 멈추기", "Stop the answer")}
-              onClick={() => void call("talk.stop", { id: pending.id })}
+              onClick={() => {
+                // The second half of a double click on "Send" lands here.
+                if (Date.now() - sent.current > 600) void act(() => call("talk.stop", { id: pending.id }));
+              }}
             >
               <i />
             </button>
@@ -268,8 +290,14 @@ export function Talk({
         </div>
         <span className="sub" style={{ textAlign: "center" }}>
           {data.approval
-            ? t("채팅으로는 승인되지 않습니다", "Talking never approves anything")
-            : t("대화만으로는 아무것도 바뀌지 않습니다", "Talking alone changes nothing")}
+            ? t(
+                "대화로는 승인되지 않습니다. Shift+Enter로 줄을 바꿉니다",
+                "Talking never approves anything. Shift+Enter for a new line",
+              )
+            : t(
+                "대화만으로는 아무것도 바뀌지 않습니다. Shift+Enter로 줄을 바꿉니다",
+                "Talking alone changes nothing. Shift+Enter for a new line",
+              )}
         </span>
       </div>
       {again && (
@@ -294,10 +322,26 @@ export function Talk({
 }
 
 /** What the agent handed in, as the beginning of the conversation. */
-function Work({ c }: { c: Conversation }) {
-  const w = c.work!;
+function Work({ c, model }: { c: Conversation; model: string }) {
+  const w = c.work;
   return (
     <div className="card work">
+      <span className="row">
+        <Face who={c.agent} size={24} />
+        <b>{c.agent.name}</b>
+        <span className="sub cut">{model}</span>
+      </span>
+      {w ? (
+        <Did w={w} />
+      ) : (
+        <span className="sub">{t("이 실행에서 아직 일하지 않았습니다.", "It has not worked on this run yet.")}</span>
+      )}
+    </div>
+  );
+}
+function Did({ w }: { w: NonNullable<Conversation["work"]> }) {
+  return (
+    <>
       <span className="sub">
         {clock(w.started_at)}
         {w.ended_at && `, ${span(w.started_at, w.ended_at)}`}
@@ -317,7 +361,7 @@ function Work({ c }: { c: Conversation }) {
           {w.error.length > 600 ? `${w.error.slice(0, 600)}…` : w.error}
         </p>
       )}
-    </div>
+    </>
   );
 }
 
@@ -331,6 +375,7 @@ function Answer({
   onRetry,
   onAgain,
   over,
+  done: after,
   act,
 }: {
   m: Message;
@@ -341,6 +386,8 @@ function Answer({
   last: boolean;
   /** Something of this run is already out in the world, such as a merged change. */
   over: boolean;
+  /** The buttons of a card go away once pressed, so the keyboard goes back to the message. */
+  done: () => void;
   onRetry: () => void;
   onAgain: () => void;
   act: ReturnType<typeof useAction>[1];
@@ -390,7 +437,9 @@ function Answer({
         )
       )}
       {m.status === "stopped" && <span className="sub">{t("여기서 멈췄습니다", "Stopped here")}</span>}
-      {m.proposal && <Offer m={m} c={c} busy={busy} locked={locked} over={over} onAgain={onAgain} act={act} />}
+      {m.proposal && (
+        <Offer m={m} c={c} busy={busy} locked={locked} over={over} done={after} onAgain={onAgain} act={act} />
+      )}
       {!writing && (
         <footer>
           {body && m.status !== "failed" && (
@@ -398,10 +447,12 @@ function Answer({
               type="button"
               aria-label={t("답 복사", "Copy the answer")}
               title={t("답 복사", "Copy the answer")}
-              onClick={() => {
-                void navigator.clipboard.writeText(body);
-                toast(t("복사했습니다", "Copied"));
-              }}
+              onClick={() =>
+                void act(async () => {
+                  await navigator.clipboard.writeText(body);
+                  toast(t("복사했습니다", "Copied"));
+                })
+              }
             >
               <Icon name="copy" size={14} />
             </button>
@@ -440,7 +491,7 @@ function Steps({ parts, live }: { parts: Part[]; live: boolean }) {
         {live
           ? t("찾아보는 중", "Looking into it")
           : tools
-            ? t(`${tools}번 찾아보고 답함`, `Looked up ${tools} ${tools > 1 ? "things" : "thing"} first`)
+            ? t(`도구를 ${tools}번 쓰고 답함`, `Used tools ${tools}× first`)
             : t("답하기까지의 생각", "What it thought first")}
       </button>
       {shown && (
@@ -456,21 +507,24 @@ function Steps({ parts, live }: { parts: Part[]; live: boolean }) {
 function One({ p, live }: { p: Part; live: boolean }) {
   if (p.kind !== "tool") return <li className={p.kind}>{p.text}</li>;
   const word = p.text ?? "",
+    lines = p.result ? p.result.trimEnd().split("\n").length : 0,
     icon: IconName = word.startsWith("$") ? "code" : /^(Grep|Glob|WebSearch)\b/.test(word) ? "search" : "file";
   const head = (
     <>
       <Icon name={icon} size={14} />
       <span className="mono cut grow">{word}</span>
+      {!!p.result && <small>{t(`${lines}줄`, `${lines} line${lines > 1 ? "s" : ""}`)}</small>}
       {p.ok === false ? (
         <span style={{ color: "var(--red-ink)", display: "flex" }} title={t("실패", "Failed")}>
           <Icon name="x" size={14} width={2.25} />
         </span>
-      ) : live && p.ok === undefined ? (
-        <span className="spin" style={{ width: 11, height: 11 }} />
-      ) : (
+      ) : p.ok ? (
         <span style={{ color: "var(--green-ink)", display: "flex" }}>
           <Icon name="check" size={14} width={2.25} />
         </span>
+      ) : (
+        // Not every tool says how it went. No sign is better than a wrong one.
+        live && <span className="spin" style={{ width: 11, height: 11 }} />
       )}
     </>
   );
@@ -500,6 +554,7 @@ function Offer({
   busy,
   locked,
   over,
+  done,
   onAgain,
   act,
 }: {
@@ -508,6 +563,7 @@ function Offer({
   busy: boolean;
   locked: boolean;
   over: boolean;
+  done: () => void;
   onAgain: () => void;
   act: ReturnType<typeof useAction>[1];
 }) {
@@ -521,11 +577,13 @@ function Offer({
         ),
       );
       refresh("runs.", "talk.", "waits.", "overview");
+      done();
     });
   const leave = () =>
     act(async () => {
       await call("talk.dismiss", { id: m.id });
       refresh("talk.", "runs.");
+      done();
     });
   const fresh = () => {
     keep(
@@ -571,7 +629,7 @@ function Offer({
               [redo, next]
             )}
             <Button small kind="ghost" onClick={leave}>
-              {t("그만두기", "Leave it")}
+              {t("적용 안 함", "Dismiss")}
             </Button>
           </>
         ) : (

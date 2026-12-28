@@ -132,7 +132,7 @@ export function PipelinesPage() {
                           }}
                         />
                       ))}
-                      {!p.recent.length && <span className="sub">{t("없음", "none")}</span>}
+                      <span className="link">{t("이력", "History")}</span>
                     </button>
                   </td>
                   <td>

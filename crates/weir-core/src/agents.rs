@@ -240,7 +240,14 @@ impl Core {
 
     pub(crate) fn over_budget(&self, run: i64, snap: &Snapshot) -> Result<Option<String>> {
         let Some(max) = snap.pipeline.limits.as_ref().and_then(|l| l.cost_usd) else { return Ok(None) };
-        let r = self.db.row("SELECT cost_usd, extra_usd FROM runs WHERE id = ?1", [run])?.context("run")?;
+        let r = self
+            .db
+            .row(
+                "SELECT cost_usd + coalesce((SELECT sum(cost_usd) FROM messages WHERE run_id = ?1), 0) AS cost_usd, \
+                 extra_usd FROM runs WHERE id = ?1",
+                [run],
+            )?
+            .context("run")?;
         let (used, max) = (r["cost_usd"].as_f64().unwrap_or(0.0), max + r["extra_usd"].as_f64().unwrap_or(0.0));
         Ok((used >= max).then(|| format!("this run has used ${used:.2} of ${max:.2}")))
     }
@@ -625,18 +632,21 @@ impl Core {
             &demo_key,
         )
         .await;
-        if let Ok(d) = &mut out {
-            if d.all_turns {
-                // Codex counts from the beginning of the conversation. What was counted before is taken off.
-                let all = d.tokens as i64;
-                let known = self.db.row(
-                    "SELECT max(session_tokens) AS n FROM agent_runs WHERE run_id = ?1 AND session = ?2",
-                    params![id, going],
-                )?;
-                let known = known.and_then(|r| r["n"].as_i64()).filter(|n| *n <= all).unwrap_or(0);
-                d.tokens = (all - known) as u64;
-                self.db.exec("UPDATE agent_runs SET session_tokens = ?2 WHERE id = ?1", params![q.ar, all])?;
-            }
+        if let Ok(d) = &mut out
+            && d.all_turns
+        {
+            // Codex counts from the beginning of the conversation. What was counted before is taken off.
+            let all = d.tokens as i64;
+            let known = self.db.row(
+                "SELECT max(session_tokens) AS n FROM agent_runs WHERE run_id = ?1 AND session = ?2",
+                params![id, going],
+            )?;
+            let known = known.and_then(|r| r["n"].as_i64()).filter(|n| *n <= all).unwrap_or(0);
+            d.tokens = (all - known) as u64;
+            self.db.exec("UPDATE agent_runs SET session_tokens = ?2 WHERE id = ?1", params![q.ar, all])?;
+        }
+        // A conversation is counted on its own, so that asking about a run does not change how the run went.
+        if let (Ok(d), false) = (&out, q.live) {
             let (cost, tokens) = (d.cost_usd.unwrap_or(0.0), d.tokens as i64);
             self.db.tx(|t| {
                 t.execute(
@@ -668,7 +678,9 @@ impl Core {
             .db
             .rows(
                 "SELECT a.agent, a.cost_usd, r.snapshot FROM agent_runs a JOIN runs r ON r.id = a.run_id \
-                 WHERE a.started_at >= ?1 AND a.cost_usd > 0",
+                 WHERE a.started_at >= ?1 AND a.cost_usd > 0 \
+                 UNION ALL SELECT m.agent, m.cost_usd, r.snapshot FROM messages m JOIN runs r ON r.id = m.run_id \
+                 WHERE m.created_at >= ?1 AND m.cost_usd > 0",
                 [from],
             )?
             .iter()

@@ -24,7 +24,7 @@ impl Core {
         let find = p.o("find").map(|f| f.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
         let mut rows = self.db.rows(
             "SELECT id, pipeline, number, title, status, source, repository, branch, test, error, cost_usd, tokens, \
-             created_at, ended_at, json_extract(snapshot, '$.pipeline.name') AS name, \
+             created_at, ended_at, state, json_extract(snapshot, '$.pipeline.name') AS name, \
              (SELECT json_group_array(json_object('id', json_extract(s.value, '$.id'), \
               'name', json_extract(s.value, '$.name'), 'use', json_extract(s.value, '$.use'))) \
               FROM json_each(snapshot, '$.pipeline.steps') s) AS steps, \
@@ -57,6 +57,14 @@ impl Core {
             .into_iter()
             .map(|s| (text(&s["step"]), text(&s["status"])))
             .collect();
+        let st = std::mem::take(&mut r["state"]);
+        r["at"] = if st["late"][0].is_string() {
+            st["late"][0].clone()
+        } else {
+            r["steps"][st["at"].as_u64().unwrap_or(0) as usize]["id"].clone()
+        };
+        r["late"] = st["late"].clone();
+        r.as_object_mut().unwrap().remove("state");
         for s in r["steps"].as_array_mut().into_iter().flatten() {
             s["status"] = json!(done.get(s["id"].as_str().unwrap_or("")))
         }
@@ -99,6 +107,7 @@ impl Core {
                 "SELECT pipeline AS id, json_extract(snapshot, '$.pipeline.name') AS name FROM runs \
                  WHERE id IN (SELECT max(id) FROM runs GROUP BY pipeline) ORDER BY name",
             )?,
+            "exists": p.o("pipeline").is_some_and(|id| self.ws.pipelines().iter().any(|x| x == id)),
             "repositories": known(
                 "SELECT DISTINCT repository AS id FROM runs WHERE repository IS NOT NULL ORDER BY repository",
             )?,
@@ -147,6 +156,11 @@ impl Core {
         )?;
         let wait = self.current_wait(id)?;
         let messages = self.messages(id)?;
+        let talk = self.db.row(
+            "SELECT count(*) AS n, coalesce(sum(cost_usd), 0) AS cost_usd, coalesce(sum(tokens), 0) AS tokens \
+             FROM messages WHERE run_id = ?1 AND role = 'agent'",
+            [id],
+        )?;
         let record = self.db.rows("SELECT at, who, what, detail FROM audit WHERE run_id = ?1 ORDER BY id", [id])?;
         Ok(json!({
             "run": run,
@@ -160,8 +174,10 @@ impl Core {
             "wait": wait,
             "messages": messages,
             "choices": st.choices,
+            "at": st.here(&snap.pipeline.steps),
             "late": st.late,
             "skipped": st.skipped,
+            "talk": talk,
             "change": change,
             "record": record,
         }))
@@ -260,7 +276,7 @@ impl Core {
         if ["running", "queued", "waiting", "sleeping", "paused"].contains(&run["status"].as_str().unwrap_or("")) {
             bail!("stop the run first")
         }
-        self.hush_all(id).await;
+        self.hush_all(id).await?;
         if let (Some(r), Some(w)) = (&snap.repository, run["worktree"].as_str()) {
             git::remove_worktree(&expand(&r.path), w.as_ref())
         }

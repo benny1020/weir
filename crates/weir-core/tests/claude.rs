@@ -57,7 +57,7 @@ esac
         "version: 1\nname: One\nrepository: shop\nsteps:\n  - { id: look, use: core/agent, agents: [helper@1] }\n";
     let at = d.path().display().to_string();
     let l = Lab::with(one, json!({}), |home| {
-        let agent = "name: Helper\nrunner: claude-code\nmodel: claude-opus-5-6\ntools: [\"Bash(npm test)\"]\n";
+        let agent = "name: Helper\nrunner: claude-code\nmodel: claude-opus-5-6\ntools: [\"Bash(npm test)\"]\nmcp:\n  tracker: { command: tracker, args: [--write] }\n";
         write(home.join("agents/helper/1.yml"), agent);
         write(home.parent().unwrap().join("data/stand-in"), &at);
     })
@@ -76,5 +76,7 @@ esac
     assert_eq!(text, "One two");
     let args = std::fs::read_to_string(d.path().join("args")).unwrap();
     assert!(args.contains("--resume\nc1\n") && args.contains("--tools\nRead,Grep,Glob\n"), "{args}");
+    // Whatever the agent may do in its step: asked about it, it can neither run commands nor reach other systems.
+    assert!(!args.contains("mcp__") && !args.contains("Bash"), "{args}");
     assert_eq!(std::fs::read_to_string(d.path().join("locks")).unwrap(), "0\n");
 }

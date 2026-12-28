@@ -164,12 +164,14 @@ const kept = new Map<string, Json>();
 export const keep = (key: string, value: Json) => void kept.set(key, value);
 export const forget = (key: string) => void kept.delete(key);
 export const recall = (key: string) => kept.get(key);
-export function useKept<T>(key: string, start: T): [T, (value: T) => void] {
+export function useKept<T>(key: string, start: T): [T, (value: T | ((before: T) => T)) => void] {
   const [value, set] = useState<T>(() => kept.get(key) ?? start);
   const change = useCallback(
-    (next: T) => {
-      keep(key, next);
-      set(next);
+    (next: T | ((before: T) => T)) => {
+      // What is kept, and not what was on screen when the person pressed: two quick presses both count.
+      const now = typeof next === "function" ? (next as (before: T) => T)(kept.get(key) ?? start) : next;
+      keep(key, now);
+      set(now);
     },
     [key],
   );
@@ -222,12 +224,19 @@ export const useToasts = () =>
     () => toasts,
   );
 
+/** Where the person was when the window closed. It opens there again. */
+const LAST = "weir-place";
+if (location.hash.length < 3) {
+  const last = localStorage.getItem(LAST);
+  if (last) history.replaceState(null, "", last);
+}
 /** Where the person is: `#/runs/12`. The back button works. */
 const readRoute = () => location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
 let route = readRoute();
 const routeSubs = new Set<() => void>();
 window.addEventListener("hashchange", () => {
   route = readRoute();
+  localStorage.setItem(LAST, location.hash);
   routeSubs.forEach((f) => f());
 });
 export const go = (...path: (string | number)[]) => {

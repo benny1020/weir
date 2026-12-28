@@ -31,9 +31,11 @@ export function hear(w: Writing, e: Json): Writing | null {
     case "TOOL_CALL_START":
       return put({ kind: "tool", id: e.toolCallId, text: e.toolCallName });
     case "TOOL_CALL_ARGS":
-      return change({ text: e.delta });
+      return change({ text: JSON.parse(e.delta).text });
     case "TOOL_CALL_RESULT":
-      return change({ ok: e.metadata?.ok !== false, result: e.content });
+      return w.parts.some((p) => p.id === e.toolCallId)
+        ? change({ ok: e.metadata?.ok !== false, result: e.content })
+        : null;
     default:
       return w;
   }

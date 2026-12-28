@@ -1,7 +1,9 @@
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Crew, type Kind, type Lane, type Layout, layout, type Node } from "../lib/map";
 import type { Step, Trigger } from "../lib/types";
-import { t, with_ } from "../lib/words";
+import type { Mark } from "../lib/standing";
+import { span, t, with_ } from "../lib/words";
+import { useTick } from "../lib/core";
 import { Icon, type IconName } from "./icons";
 import { Button, ProviderMark } from "./parts";
 
@@ -86,6 +88,8 @@ export interface MapProps {
   selected?: string;
   /** The agent of the selected step that is looked at. */
   picked?: string;
+  /** Kept in sight when the map of a run is larger than its window. */
+  focus?: string;
   onSelect?: (id: string, agent?: string) => void;
   status?: Record<string, string>;
   /** What a run adds to a step and its agents. With it the agents can be pressed on their own. */
@@ -97,12 +101,6 @@ export interface MapProps {
   still?: boolean;
 }
 
-export interface Mark {
-  took?: string;
-  /** By agent: how its work stands and how many questions people have asked it. */
-  crew: Record<string, { state: string; said: number }>;
-}
-
 /** The same picture in the editor, in a run and in a template. */
 export function PipelineMap({
   steps,
@@ -110,6 +108,7 @@ export function PipelineMap({
   crew,
   selected,
   picked,
+  focus,
   onSelect,
   status,
   marks,
@@ -135,17 +134,37 @@ export function PipelineMap({
     return best;
   }, [steps, triggers, crew, size, still, run]);
   const world = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState({ x: 12, y: 8, k: 1 });
+  const [view, setView] = useState({ x: 12, y: 8, k: 1 }),
+    [glide, setGlide] = useState(false),
+    [whole, setWhole] = useState(false);
   const v = useRef(view);
   v.current = view;
   const touched = useRef(false);
+  // In a run the names have to stay readable. What does not fit then follows the step that is looked at.
+  const eye = run && !whole ? l.nodes.find((n) => n.id === focus) : undefined,
+    least = still ? 0.25 : run && !whole ? 0.72 : 0.42;
   const fit = useCallback(() => {
     const b = box.current;
     if (!b || !b.clientWidth) return;
-    const room = b.clientHeight - (still ? 10 : 60),
-      k = Math.min(1, Math.max(still ? 0.25 : 0.42, Math.min((b.clientWidth - 20) / l.width, room / l.height)));
-    setView({ k, x: Math.max(6, (b.clientWidth - l.width * k) / 2), y: Math.max(5, (room - l.height * k) / 2.4) });
-  }, [l.width, l.height, still]);
+    const w = b.clientWidth,
+      h = b.clientHeight - (still ? 10 : 60),
+      k = Math.min(1, Math.max(least, Math.min((w - 20) / l.width, h / l.height)));
+    // In the middle when it fits, and otherwise as far as it takes to have this step in sight.
+    const along = (size: number, room: number, from: number, long: number, now: number, first: number) => {
+      if (size * k <= room) return first;
+      if (!long) return 8;
+      const [low, high] = [room - size * k - 8, 8],
+        clear = now + from * k > 16 && now + (from + long) * k < room - 16 && now >= low && now <= high;
+      return clear ? now : Math.min(high, Math.max(low, room / 2 - (from + long / 2) * k));
+    };
+    const same = Math.abs(v.current.k - k) < 0.001;
+    setView({
+      k,
+      x: along(l.width, w, eye?.x ?? 0, eye?.w ?? 0, same ? v.current.x : 1e9, Math.max(6, (w - l.width * k) / 2)),
+      y: along(l.height, h, eye?.y ?? 0, eye?.h ?? 0, same ? v.current.y : 1e9, Math.max(5, (h - l.height * k) / 2.4)),
+    });
+    setGlide(same);
+  }, [l.width, l.height, still, least, eye?.x, eye?.y, eye?.w, eye?.h]);
   useLayoutEffect(() => {
     if (!touched.current) fit();
   }, [fit]);
@@ -167,6 +186,7 @@ export function PipelineMap({
   }, []);
   const zoom = (by: number, cx?: number, cy?: number) => {
     touched.current = true;
+    setGlide(false);
     const b = box.current!,
       { x, y, k } = v.current,
       n = Math.min(1.6, Math.max(0.3, k * by)),
@@ -180,6 +200,7 @@ export function PipelineMap({
     const wheel = (e: WheelEvent) => {
       e.preventDefault();
       touched.current = true;
+      setGlide(false);
       if (e.ctrlKey || e.metaKey) {
         const r = b.getBoundingClientRect();
         zoom(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
@@ -195,6 +216,7 @@ export function PipelineMap({
     b.setPointerCapture(e.pointerId);
     b.classList.add("drag-on");
     touched.current = true;
+    setGlide(false);
     const move = (m: PointerEvent) => setView((s) => ({ ...s, x: m.clientX - from.x, y: m.clientY - from.y }));
     const up = () => {
       b.classList.remove("drag-on");
@@ -213,7 +235,7 @@ export function PipelineMap({
     <div ref={box} className="map" onPointerDown={drag}>
       <div
         ref={world}
-        className="world"
+        className={`world ${glide ? "glide" : ""}`}
         style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, width: l.width, height: l.height }}
       >
         <Scene l={l} selected={selected} picked={picked} onSelect={onSelect} status={status} marks={marks} />
@@ -261,12 +283,14 @@ export function PipelineMap({
             small
             kind="ghost"
             icon="fit"
-            name={t("화면에 맞추기", "Fit")}
+            name={run && whole ? t("읽기 좋은 크기로", "Readable size") : t("전체 보기", "Show all of it")}
             onClick={() => {
               touched.current = false;
               const b = box.current!;
               setSize({ w: b.clientWidth, h: b.clientHeight });
-              fit();
+              // In a run this shows all of it, and once more brings back the readable size.
+              if (run) setWhole(!whole);
+              else fit();
             }}
           />
         </div>
@@ -402,7 +426,13 @@ const statusIcon: Record<string, ReactNode> = {
   waiting: <Icon name="hand" size={12} width={2.25} />,
   failed: <Icon name="x" size={12} width={3} />,
   unclear: <Icon name="alert" size={12} width={2.25} />,
+  stopped: <Icon name="stop" size={11} width={3} />,
 };
+/** Seconds that go on by themselves, so that the rest of the map does not have to be drawn again. */
+function Since({ from }: { from: string }) {
+  useTick(1000);
+  return span(from);
+}
 const NodeBox = memo(function NodeBox({
   n,
   on,
@@ -419,16 +449,20 @@ const NodeBox = memo(function NodeBox({
   onSelect?: MapProps["onSelect"];
 }) {
   const word =
-    {
-      done: t("끝남", "done"),
-      running: t("일하는 중", "working"),
-      waiting: t("사람을 기다림", "waiting for a person"),
-      failed: t("실패", "failed"),
-      skipped: t("건너뜀", "skipped"),
-    }[status] ?? "";
+      {
+        done: t("끝남", "done"),
+        running: t("일하는 중", "working"),
+        sleeping: t("정한 시간을 기다림", "waiting for the set time"),
+        waiting: t("사람을 기다림", "waiting for a person"),
+        failed: t("실패", "failed"),
+        unclear: t("확인 필요", "needs a look"),
+        stopped: t("여기서 멈춤", "stopped here"),
+        skipped: t("건너뜀", "left out"),
+      }[status] ?? "",
+    said = { unclear: t("확인 필요", "Check"), stopped: t("멈춤", "Stopped") }[status];
   return (
     <div
-      className={`node ${n.kind} ${on ? "on" : ""} ${status ? `st-${status === "unclear" ? "failed" : status}` : ""}`}
+      className={`node ${n.kind} ${on ? "on" : ""} ${status ? `st-${status}` : ""}`}
       style={{ left: n.x, top: n.y, width: n.w, minHeight: n.h }}
     >
       {/* Lies over the whole step, and under its agents. */}
@@ -439,12 +473,25 @@ const NodeBox = memo(function NodeBox({
         aria-label={`${n.name}, ${laneWord(n.lane)}${word ? `, ${word}` : ""}`}
         onClick={() => onSelect?.(n.id)}
       />
+      {!!mark && mark.tries > 1 && (
+        <span className="tries" title={t(`${mark.tries}번째로 한 결과`, `Result of try ${mark.tries}`)}>
+          {t(`${mark.tries}번째`, `Try ${mark.tries}`)}
+        </span>
+      )}
       <header>
         <i>
           <Icon name={KIND_ICON[n.kind]} size={14} width={2} />
         </i>
         <b className="cut">{n.name}</b>
-        {mark?.took && status === "done" && <small>{mark.took}</small>}
+        {said ? (
+          <small>{said}</small>
+        ) : status === "running" && mark?.since ? (
+          <small>
+            <Since from={mark.since} />
+          </small>
+        ) : (
+          mark?.took && ["done", "failed"].includes(status) && <small>{mark.took}</small>
+        )}
         {statusIcon[status] ? (
           <span className="state">{statusIcon[status]}</span>
         ) : (
@@ -486,7 +533,7 @@ const NodeBox = memo(function NodeBox({
             <span className="talks">
               {at.state === "running" ? (
                 <span className="spin" />
-              ) : at.state === "failed" ? (
+              ) : at.state === "later" ? null : at.state === "failed" ? (
                 <Icon name="x" size={13} width={2.5} />
               ) : (
                 <Icon name="msg" size={14} width={2} />

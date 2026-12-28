@@ -46,6 +46,12 @@ pub struct State {
     pub choices: Vec<Value>,
     pub event: Value,
 }
+impl State {
+    /// The step a run is at. None once all of them are over.
+    pub fn here<'a>(&'a self, steps: &'a [Step]) -> Option<&'a str> {
+        self.late.first().map(String::as_str).or_else(|| steps.get(self.at).map(|s| s.id.as_str()))
+    }
+}
 
 pub enum Outcome {
     Done {

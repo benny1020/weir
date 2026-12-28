@@ -1,8 +1,10 @@
-import { useDeferredValue, useRef, useState } from "react";
-import { go, useCore, useTick } from "../lib/core";
+import { useDeferredValue, useRef } from "react";
+import { go, keep, useCore, useKept, useTick } from "../lib/core";
+import { rowSteps } from "../lib/standing";
 import type { RunRow, Tally } from "../lib/types";
 import { ago, money, span, statusKind, statusWord, t } from "../lib/words";
 import { Button, Empty, Loading, Seg } from "../ui/parts";
+import { StepsLine } from "../ui/Progress";
 
 interface Stats {
   days: number;
@@ -11,6 +13,8 @@ interface Stats {
   by_repository: Tally[];
   pipelines: { id: string; name: string }[];
   repositories: { id: string }[];
+  /** Whether the pipeline is still there. Its runs stay either way. */
+  exists: boolean;
 }
 const STEP = 50;
 const GROUPS: Record<string, string[]> = {
@@ -27,10 +31,12 @@ const minutes = (m: number | null) =>
 /** Every run, or the history of one pipeline. */
 export function RunsPage({ pipeline }: { pipeline?: string }) {
   useTick(30_000);
-  const [show, setShow] = useState("all"),
-    [repository, setRepository] = useState(""),
-    [find, setFind] = useState(""),
-    [limit, setLimit] = useState(STEP),
+  // Kept, so that coming back from a run finds the list as it was left.
+  const own = `runs ${pipeline ?? ""}`,
+    [show, setShow] = useKept(`${own} status`, "all"),
+    [repository, setRepository] = useKept(`${own} repository`, ""),
+    [find, setFind] = useKept(`${own} find`, ""),
+    [limit, setLimit] = useKept(`${own} limit`, STEP),
     words = useDeferredValue(find.trim());
   const { data: found } = useCore<RunRow[]>("runs.list", {
       pipeline,
@@ -58,7 +64,7 @@ export function RunsPage({ pipeline }: { pipeline?: string }) {
           <Button kind="ghost" icon="undo" name={t("모든 실행으로", "Back to every run")} onClick={() => go("runs")} />
         )}
         <h1 className="grow cut">{pipeline ? t(`${name} 이력`, `History of ${name}`) : t("실행", "Runs")}</h1>
-        {pipeline && (
+        {pipeline && stats?.exists && (
           <Button kind="ghost" icon="flow" onClick={() => go("pipelines", pipeline)}>
             {t("파이프라인 보기", "See the pipeline")}
           </Button>
@@ -106,9 +112,9 @@ export function RunsPage({ pipeline }: { pipeline?: string }) {
             <div className="facts">
               {[
                 [t(`최근 ${stats!.days}일`, `Last ${stats!.days} days`), t(`${all.runs}건`, `${all.runs} runs`)],
-                [t("끝까지 간 비율", "Finished"), part(all.done, all.done + all.bad)],
+                [t("끝까지 간 비율", "Completion rate"), part(all.done, all.done + all.bad)],
                 [t("사람이 되돌린 비율", "Sent back by people"), part(all.back, all.judged)],
-                [t("걸린 시간", "Typical time"), minutes(all.minutes)],
+                [t("보통 걸린 시간", "Typical time"), minutes(all.minutes)],
                 [t("평균 비용", "Average cost"), all.done ? money(all.cost_usd) : t("아직 없음", "none yet")],
               ].map(([k, x]) => (
                 <span key={k}>
@@ -157,7 +163,15 @@ export function RunsPage({ pipeline }: { pipeline?: string }) {
             </thead>
             <tbody>
               {data.map((r) => (
-                <Row key={r.id} r={r} own={!!pipeline} />
+                <Row
+                  key={r.id}
+                  r={r}
+                  own={!!pipeline}
+                  open={() => {
+                    keep("runs back", pipeline);
+                    go("runs", r.id);
+                  }}
+                />
               ))}
             </tbody>
           </table>
@@ -171,22 +185,26 @@ export function RunsPage({ pipeline }: { pipeline?: string }) {
               <Button onClick={() => setLimit(limit + STEP)}>{t("이전 실행 더 보기", "Show earlier runs")}</Button>
             </div>
           )}
+          {data.length >= 1000 && (
+            <p className="sub" style={{ textAlign: "center" }}>
+              {t("더 오래된 실행은 이름이나 번호로 찾으세요.", "Find older runs by their name or number.")}
+            </p>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-function Row({ r, own }: { r: RunRow; own: boolean }) {
-  const now =
-    r.steps.find((s) => s.id === r.wait?.step) ??
-    r.steps.find((s) => s.status === "running" || s.status === "sleeping");
+function Row({ r, own, open }: { r: RunRow; own: boolean; open: () => void }) {
+  const steps = rowSteps(r),
+    now = steps.find((s) => !["done", "skipped", "later"].includes(s.state));
   return (
     <tr
       tabIndex={0}
-      onClick={() => go("runs", r.id)}
+      onClick={open}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && e.target === e.currentTarget) go("runs", r.id);
+        if (e.key === "Enter") open();
       }}
     >
       <td style={{ maxWidth: 340 }}>
@@ -200,26 +218,7 @@ function Row({ r, own }: { r: RunRow; own: boolean }) {
       </td>
       <td className="cut">{own ? (r.number ? `v${r.number}` : t("시험", "test")) : r.repository}</td>
       <td>
-        <span className="steps-line">
-          {r.steps.map((s) => (
-            <i
-              key={s.id}
-              className={
-                s.id === r.wait?.step
-                  ? "human"
-                  : s.status === "done"
-                    ? "done"
-                    : s.status === "running" || s.status === "sleeping"
-                      ? "now"
-                      : s.status === "failed" || s.status === "unclear"
-                        ? "bad"
-                        : s.status === "skipped"
-                          ? "skipped"
-                          : ""
-              }
-            />
-          ))}
-        </span>
+        <StepsLine steps={steps} />
         {now && (
           <span className="sub cut" style={{ display: "block", marginTop: 3 }}>
             {now.name || now.id}
@@ -247,9 +246,9 @@ function Versions({ list }: { list: Tally[] }) {
           <tr>
             <th>{t("버전", "Version")}</th>
             <th className="num">{t("실행", "Runs")}</th>
-            <th className="num">{t("끝까지 간 비율", "Finished")}</th>
+            <th className="num">{t("끝까지 간 비율", "Completion rate")}</th>
             <th className="num">{t("사람이 되돌린 비율", "Sent back by people")}</th>
-            <th className="num">{t("걸린 시간", "Typical time")}</th>
+            <th className="num">{t("보통 걸린 시간", "Typical time")}</th>
             <th className="num">{t("평균 비용", "Average cost")}</th>
           </tr>
         </thead>

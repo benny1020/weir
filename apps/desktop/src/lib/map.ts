@@ -130,7 +130,7 @@ export function layout(
     away: (to: Step) => string;
   },
   fold = 7,
-  /** A run also shows how long each step took and a sign beside each agent. */
+  /** In a run it matters how far the work is: no ways back, closer rows, and room for how long a step took. */
   run = false,
 ): Layout {
   // Steps that follow each other and share a group make one band.
@@ -162,16 +162,16 @@ export function layout(
       // A way back into another line is said on the step itself: a wire across the page would only confuse.
       const far = backs(s).find((id) => !g.steps.some((x) => x.id === id)),
         to = far && steps.find((x) => x.id === far),
-        away = to ? words.away(to) : "";
+        away = to && !run ? words.away(to) : "";
       return { s, kind, lane: laneOf(kind), crew, note, away, h: tall(kind, crew.length, !!note, !!away) };
     });
     const used = LANES.filter((l) => made.some((m) => m.lane === l));
     const turns = (lane: Lane) =>
-      made.some((m) => m.lane === lane && backs(m.s).some((id) => g.steps.some((x) => x.id === id)));
+      !run && made.some((m) => m.lane === lane && backs(m.s).some((id) => g.steps.some((x) => x.id === id)));
     let y = top + (g.name ? HEAD : 0);
     const lanes = used.map((lane) => {
       const above = lane === "human" && turns(lane) ? 36 : 30,
-        below = lane !== "human" && turns(lane) ? 34 : 14;
+        below = lane !== "human" && turns(lane) ? 34 : run ? 10 : 14;
       const h = Math.max(...made.filter((m) => m.lane === lane).map((m) => m.h)) + above + below;
       const out = { lane, y, h, inner: y + above };
       y += h + 6;
@@ -204,7 +204,7 @@ export function layout(
       prev = m;
     }
     bands.push({ name: g.name, y: top, lanes: lanes.map(({ lane, y, h }) => ({ lane, y, h })) });
-    top = y + 34;
+    top = y + (run ? 28 : 34);
   });
   const width = Math.max(...nodes.map((n) => n.x + W), LEFT + START) + 48;
 
@@ -325,7 +325,7 @@ export function layout(
       py: 0,
     });
   };
-  for (const s of steps) {
+  for (const s of run ? [] : steps) {
     const from = at.get(s.id)!;
     const to = s.on_fail?.back_to && at.get(s.on_fail.back_to);
     if (to)
@@ -340,5 +340,5 @@ export function layout(
     const talk = s.chat_with && at.get(s.chat_with);
     if (talk && from.kind === "gate") back(from, talk, words.review(s));
   }
-  return { nodes, edges, bands, starts, width, height: top - 14 };
+  return { nodes, edges, bands, starts, width, height: top - (run ? 8 : 14) };
 }

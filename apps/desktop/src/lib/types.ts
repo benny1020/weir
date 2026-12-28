@@ -256,8 +256,11 @@ export interface RunView {
   wait: Wait | null;
   messages: Message[];
   choices: Json[];
+  /** The step the run is at. Null once all of them are over. */
+  at: string | null;
   late: string[];
   skipped: string[];
+  talk: { n: number; cost_usd: number; tokens: number };
   change: Json;
   record: Json[];
 }
@@ -278,5 +281,7 @@ export interface RunRow {
   ended_at: string | null;
   steps: { id: string; name: string; use: string; status: string | null }[];
   wait: { id: number; kind: string; step: string; status: string } | null;
+  at: string | null;
+  late: string[];
   changes: number;
 }

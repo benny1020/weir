@@ -24,21 +24,35 @@ test("someone asks an agent about a run that ended long ago", async () => {
   try {
     const { page: p, call } = w;
     const id = await finished(call);
+    const cost = (await call("runs.get", { id })).run.cost_usd;
     await w.go("#/history/demo");
     await p.getByRole("heading", { name: "개발 (시연) 이력" }).waitFor();
     assert.match(await p.locator(".facts").innerText(), /끝까지 간 비율\s*100%/);
     // From the list to the map, and from the agent on the map to its conversation.
     await p.getByText("주문 취소 사유 입력 추가").click();
     await p.getByText("9개 중 9개 완료").waitFor();
+    await p.getByText("에이전트를 누르면 대화합니다").waitFor();
     await p.getByRole("button", { name: "설계자와 대화" }).click();
     await p.getByRole("region", { name: "설계자와 대화" }).waitFor();
     await p.getByRole("button", { name: "개발자와 대화" }).click();
     const talk = p.getByRole("region", { name: "개발자와 대화" });
+    // The map stays, and is large enough to read and to press.
+    const row = await p.getByRole("button", { name: "개발자와 대화" }).boundingBox();
+    assert.ok(row.height >= 24, `an agent on the map is only ${row.height}px high`);
     await talk.getByText("사유를 고르지 않으면 취소할 수 없고").waitFor();
     await p.getByRole("button", { name: "무엇을 왜 바꿨나요?" }).click();
     await talk.getByText("고객센터가 모아서 볼 수 있고").waitFor();
-    await p.getByRole("button", { name: "2번 찾아보고 답함" }).click();
+    await p.getByRole("button", { name: "도구를 2번 쓰고 답함" }).click();
     await talk.getByText("Read test/order.test.js").waitFor();
+
+    // On the whole page it is the same talk, with what is being typed.
+    await p.getByLabel("에이전트에게 말하기").fill("쓰던 말");
+    await p.getByRole("button", { name: "대화 넓게 보기" }).click();
+    assert.equal(await p.locator(".map").isVisible(), false);
+    assert.equal(await p.getByLabel("에이전트에게 말하기").inputValue(), "쓰던 말");
+    await p.keyboard.press("Escape");
+    await p.locator(".map").waitFor();
+    await talk.getByText("고객센터가 모아서 볼 수 있고").waitFor();
 
     // Half a Korean syllable is finished with Enter as well, and that must not send anything.
     const box = p.getByLabel("에이전트에게 말하기");
@@ -49,7 +63,9 @@ test("someone asks an agent about a run that ended long ago", async () => {
     const offer = p.getByRole("group", { name: "제안하는 변경" });
     await offer.getByText("취소 사유로 주문을 골라 볼 수 있게 합니다").waitFor();
     assert.equal(await box.inputValue(), "");
-    assert.equal((await call("runs.get", { id })).run.status, "done", "talking changed the run");
+    const { run, talk: paid } = await call("runs.get", { id });
+    assert.equal(run.status, "done", "talking changed the run");
+    assert.ok(paid.cost_usd > 0 && Math.abs(run.cost_usd - cost) < 1e-9, "talking changed what the run has cost");
 
     // As new work, with everything that is needed to understand it.
     await offer.getByRole("button", { name: "새 업무로 시작" }).click();
@@ -83,7 +99,7 @@ test("an answer can be watched, stopped and asked for again", async () => {
     await until("the first result", async () =>
       (await call("runs.get", { id })).steps.some((s) => s.step === "impact"),
     );
-    await w.go(`#/talk/${id}/requirements/demo-requirements@1`);
+    await w.go(`#/runs/${id}/requirements/demo-requirements@1`);
     const box = p.getByLabel("에이전트에게 말하기");
     await box.fill("무엇을 근거로 정했나요?");
     await box.press("Enter");
@@ -96,10 +112,52 @@ test("an answer can be watched, stopped and asked for again", async () => {
     await talk.getByRole("button", { name: "다시 묻기" }).click();
     await talk.getByText("이어서 답합니다").waitFor();
     // Another agent has a conversation of its own.
-    const other = p.getByRole("navigation", { name: "이 실행에서 일한 에이전트" });
-    await other.getByRole("button", { name: /코드 조사관/ }).click();
+    await p.getByRole("button", { name: "코드 조사관과 대화" }).click();
     await p.getByRole("region", { name: "코드 조사관과 대화" }).waitFor();
     assert.equal(await p.locator(".talk .me").count(), 0);
+    assert.deepEqual(w.problems, []);
+  } finally {
+    await w.close();
+  }
+});
+
+test("the map says where a run was stopped, paused or rejected", async () => {
+  const w = await open({ fast: false });
+  try {
+    const { page: p, call } = w;
+    const get = (id) => call("runs.get", { id });
+    const at = (id, step) =>
+      until(step, async () => (await get(id)).steps.some((s) => s.step === step && s.status === "running"));
+    const { run: a } = await call("demo");
+    await at(a, "requirements");
+    await call("runs.pause", { id: a });
+    await w.go(`#/runs/${a}`);
+    await p.getByText("멈춘 곳: 요구사항 분석, 일시 정지").waitFor();
+    await p.getByRole("button", { name: /요구사항 분석, 에이전트, 여기서 멈춤/ }).waitFor();
+    await call("runs.stop", { id: a });
+    await p.getByText("멈춘 곳: 요구사항 분석, 중단").waitFor();
+    // Somebody who has not worked yet says so, instead of a box that does nothing.
+    await p.getByRole("button", { name: "개발자와 대화" }).click();
+    await p.getByText("이 실행에서 아직 일하지 않았습니다.").waitFor();
+    assert.ok(await p.getByLabel("에이전트에게 말하기").isDisabled());
+
+    const { run: b } = await call("demo");
+    const wait = await until("an approval", async () => (await get(b)).wait);
+    await call("waits.decide", { id: wait.id, decision: { action: "reject", reason: "지금 할 일이 아님" } });
+    await w.go("#/history/demo");
+    await p.getByRole("searchbox").fill("취소 사유");
+    await p.getByRole("button", { name: "끝나지 못함" }).click();
+    await p.getByText("#2").click();
+    await p.getByText("9개 중 4개 완료").waitFor();
+    await p.getByText("멈춘 곳: 계획 승인, 반려").waitFor();
+    // Back to the history of the pipeline, as it was left.
+    await p.getByRole("button", { name: "이력으로" }).click();
+    assert.equal(await p.getByRole("searchbox").inputValue(), "취소 사유");
+    assert.equal(await p.getByRole("button", { name: "끝나지 못함" }).getAttribute("aria-pressed"), "true");
+    // The same place after the window was opened again.
+    await w.go(`#/runs/${b}/design/demo-architect@1`);
+    await p.reload();
+    await p.getByRole("region", { name: "설계자와 대화" }).waitFor();
     assert.deepEqual(w.problems, []);
   } finally {
     await w.close();

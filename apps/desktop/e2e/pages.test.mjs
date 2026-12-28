@@ -16,7 +16,7 @@ const PAGES = [
 ];
 const MORE = [
   "history/demo",
-  "talk/1",
+  "runs/1/build/demo-developer@1",
   "repositories",
   "repositories/demo-shop",
   "settings/models",
