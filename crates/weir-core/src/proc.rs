@@ -20,10 +20,17 @@ const LINE_CAP: usize = 8 << 20;
 const GRACE: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stream { Out, Err }
+pub enum Stream {
+    Out,
+    Err,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum End { Exit(i32), Timeout, Cancelled }
+pub enum End {
+    Exit(i32),
+    Timeout,
+    Cancelled,
+}
 
 #[derive(Default)]
 pub struct Job {
@@ -49,23 +56,40 @@ pub fn path_var() -> &'static str {
     static PATH: OnceLock<String> = OnceLock::new();
     PATH.get_or_init(|| {
         let mut dirs: Vec<String> = vec![];
-        let mut add = |list: &str| for d in list.split(':') { if d.starts_with('/') && !dirs.iter().any(|x| x == d) { dirs.push(d.into()) } };
+        let mut add = |list: &str| {
+            for d in list.split(':') {
+                if d.starts_with('/') && !dirs.iter().any(|x| x == d) {
+                    dirs.push(d.into())
+                }
+            }
+        };
         add(&std::env::var("PATH").unwrap_or_default());
-        if std::env::var_os("WEIR_NO_LOGIN_PATH").is_none() { add(&login_path().unwrap_or_default()) }
+        if std::env::var_os("WEIR_NO_LOGIN_PATH").is_none() {
+            add(&login_path().unwrap_or_default())
+        }
         let home = std::env::var("HOME").unwrap_or_default();
-        add(&format!("/opt/homebrew/bin:/usr/local/bin:{home}/.local/bin:{home}/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"));
+        add(&format!(
+            "/opt/homebrew/bin:/usr/local/bin:{home}/.local/bin:{home}/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        ));
         dirs.join(":")
     })
 }
 
 fn login_path() -> Option<String> {
     let shell = std::env::var("SHELL").ok()?;
-    let mut child = std::process::Command::new(shell).args(["-lic", "printf '\\n__weir__%s\\n' \"$PATH\""])
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut child = std::process::Command::new(shell)
+        .args(["-lic", "printf '\\n__weir__%s\\n' \"$PATH\""])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
     for _ in 0..60 {
         if child.try_wait().ok()?.is_some() {
             let out = child.wait_with_output().ok()?;
-            return String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.strip_prefix("__weir__").map(str::to_string));
+            return String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .find_map(|l| l.strip_prefix("__weir__").map(str::to_string));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -80,17 +104,25 @@ pub fn started(pid: i32) -> Option<String> {
 }
 
 /// End a process group left behind by an earlier run of the app.
-pub fn end_group(group: i32) { signal(group, libc::SIGKILL) }
+pub fn end_group(group: i32) {
+    signal(group, libc::SIGKILL)
+}
 
 pub fn which(name: &str) -> Option<PathBuf> {
-    if name.contains('/') { return Some(PathBuf::from(name)).filter(|p| p.exists()) }
+    if name.contains('/') {
+        return Some(PathBuf::from(name)).filter(|p| p.exists());
+    }
     path_var().split(':').map(|d| PathBuf::from(d).join(name)).find(|p| p.is_file())
 }
 
 fn base_env(cmd: &mut Command, inherit: bool) {
     if !inherit {
         cmd.env_clear();
-        for k in ["HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "SHELL"] { if let Some(v) = std::env::var_os(k) { cmd.env(k, v); } }
+        for k in ["HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "SHELL"] {
+            if let Some(v) = std::env::var_os(k) {
+                cmd.env(k, v);
+            }
+        }
     }
     cmd.env("PATH", path_var());
     // The token of `weir serve` never reaches a child: whoever holds it can approve.
@@ -100,41 +132,73 @@ fn base_env(cmd: &mut Command, inherit: bool) {
 async fn pump(mut from: impl AsyncRead + Unpin, which: Stream, to: mpsc::Sender<(Stream, String)>) {
     let (mut buf, mut line, mut cut) = ([0u8; 16384], Vec::new(), false);
     while let Ok(n) = from.read(&mut buf).await {
-        if n == 0 { break }
+        if n == 0 {
+            break;
+        }
         for part in buf[..n].split_inclusive(|b| *b == b'\n') {
             let room = LINE_CAP.saturating_sub(line.len());
-            if part.len() > room { cut = true }
+            if part.len() > room {
+                cut = true
+            }
             line.extend_from_slice(&part[..part.len().min(room)]);
             if part.ends_with(b"\n") {
-                while line.last().is_some_and(|b| matches!(b, b'\n' | b'\r')) { line.pop(); }
+                while line.last().is_some_and(|b| matches!(b, b'\n' | b'\r')) {
+                    line.pop();
+                }
                 let mut text = String::from_utf8_lossy(&line).into_owned();
-                if cut { text.push_str(" … (line cut)"); }
-                if to.send((which, text)).await.is_err() { return }
+                if cut {
+                    text.push_str(" … (line cut)");
+                }
+                if to.send((which, text)).await.is_err() {
+                    return;
+                }
                 line.clear();
                 cut = false;
             }
         }
     }
-    if !line.is_empty() { let _ = to.send((which, String::from_utf8_lossy(&line).into_owned())).await; }
+    if !line.is_empty() {
+        let _ = to.send((which, String::from_utf8_lossy(&line).into_owned())).await;
+    }
 }
 
-fn signal(group: i32, sig: i32) { if group > 1 { unsafe { libc::kill(-group, sig); } } }
+fn signal(group: i32, sig: i32) {
+    if group > 1 {
+        unsafe {
+            libc::kill(-group, sig);
+        }
+    }
+}
 
 /// Ends the group when the future is dropped, so nothing outlives its step.
 struct Group(i32, Option<Track>);
-impl Drop for Group { fn drop(&mut self) { signal(self.0, libc::SIGKILL); if let Some(t) = &self.1 { t(self.0, false) } } }
+impl Drop for Group {
+    fn drop(&mut self) {
+        signal(self.0, libc::SIGKILL);
+        if let Some(t) = &self.1 {
+            t(self.0, false)
+        }
+    }
+}
 
 /// Run a job. `on_line` returns true once it has what it needs.
 pub async fn run(job: Job, cancel: &CancellationToken, mut on_line: impl FnMut(Stream, &str) -> bool) -> Result<End> {
     let (name, args) = job.argv.split_first().context("nothing to run")?;
     let program = which(name).with_context(|| format!("`{name}` is not installed or not on PATH"))?;
     let mut cmd = Command::new(program);
-    cmd.args(args).current_dir(&job.dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+    cmd.args(args)
+        .current_dir(&job.dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
     base_env(&mut cmd, job.inherit);
     cmd.envs(&job.env);
     let mut child = cmd.spawn().with_context(|| format!("could not start `{name}`"))?;
     let group = Group(child.id().map_or(0, |i| i as i32), job.track);
-    if let Some(t) = &group.1 { t(group.0, true) }
+    if let Some(t) = &group.1 {
+        t(group.0, true)
+    }
 
     let (tx, mut rx) = mpsc::channel(256);
     tokio::spawn(pump(child.stdout.take().unwrap(), Stream::Out, tx.clone()));
@@ -144,7 +208,10 @@ pub async fn run(job: Job, cancel: &CancellationToken, mut on_line: impl FnMut(S
     let input = job.stdin;
     // Written beside the reads: a child that talks before it listens must not block us.
     let writer = tokio::spawn(async move {
-        if let Some(w) = stdin.as_mut() { let _ = w.write_all(&input).await; let _ = w.flush().await; }
+        if let Some(w) = stdin.as_mut() {
+            let _ = w.write_all(&input).await;
+            let _ = w.flush().await;
+        }
         if keep { stdin } else { None }
     });
 
@@ -169,15 +236,31 @@ pub async fn run(job: Job, cancel: &CancellationToken, mut on_line: impl FnMut(S
             }
         }
     }
-    let pipe = if keep { timeout(Duration::from_millis(200), writer).await.ok().and_then(Result::ok).flatten() } else { writer.abort(); None };
+    let pipe = if keep {
+        timeout(Duration::from_millis(200), writer).await.ok().and_then(Result::ok).flatten()
+    } else {
+        writer.abort();
+        None
+    };
     if end.is_some() || done {
-        if let (Some(mut w), Some(l), true) = (pipe, &job.cancel_line, end.is_some()) { let _ = timeout(GRACE, w.write_all(format!("{l}\n").as_bytes())).await; }
-        else if end.is_some() { signal(group.0, libc::SIGTERM) }
+        if let (Some(mut w), Some(l), true) = (pipe, &job.cancel_line, end.is_some()) {
+            let _ = timeout(GRACE, w.write_all(format!("{l}\n").as_bytes())).await;
+        } else if end.is_some() {
+            signal(group.0, libc::SIGTERM)
+        }
         let _ = timeout(GRACE, async { while rx.recv().await.is_some() {} }).await;
     }
-    let status = match exited { Some(s) => Some(s), None => timeout(if end.is_some() || done { GRACE } else { Duration::from_secs(5) }, child.wait()).await.ok().and_then(Result::ok) };
+    let status = match exited {
+        Some(s) => Some(s),
+        None => timeout(if end.is_some() || done { GRACE } else { Duration::from_secs(5) }, child.wait())
+            .await
+            .ok()
+            .and_then(Result::ok),
+    };
     drop(group);
-    if status.is_none() { let _ = child.wait().await; }
+    if status.is_none() {
+        let _ = child.wait().await;
+    }
     Ok(end.unwrap_or_else(|| End::Exit(if done { 0 } else { status.and_then(|s| s.code()).unwrap_or(-1) })))
 }
 
@@ -209,22 +292,42 @@ mod tests {
     use super::*;
 
     fn sh(script: &str, secs: f64) -> Job {
-        Job { argv: vec!["sh".into(), "-c".into(), script.into()], dir: ".".into(), limit: Duration::from_secs_f64(secs), ..Default::default() }
+        Job {
+            argv: vec!["sh".into(), "-c".into(), script.into()],
+            dir: ".".into(),
+            limit: Duration::from_secs_f64(secs),
+            ..Default::default()
+        }
     }
 
     #[tokio::test]
     async fn collects_lines_and_the_exit_code() {
         let mut got = vec![];
-        let end = run(sh("echo one; echo two >&2; printf three; exit 3", 5.0), &CancellationToken::new(), |s, l| { got.push((s, l.to_string())); false }).await.unwrap();
+        let end = run(sh("echo one; echo two >&2; printf three; exit 3", 5.0), &CancellationToken::new(), |s, l| {
+            got.push((s, l.to_string()));
+            false
+        })
+        .await
+        .unwrap();
         assert_eq!(end, End::Exit(3));
-        assert!(got.contains(&(Stream::Out, "one".into())) && got.contains(&(Stream::Err, "two".into())) && got.contains(&(Stream::Out, "three".into())));
+        assert!(
+            got.contains(&(Stream::Out, "one".into()))
+                && got.contains(&(Stream::Err, "two".into()))
+                && got.contains(&(Stream::Out, "three".into()))
+        );
     }
 
     #[tokio::test]
     async fn a_timeout_ends_the_whole_family() {
         let mark = std::env::temp_dir().join(format!("weir-family-{}", std::process::id()));
         let started = std::time::Instant::now();
-        let end = run(sh(&format!("(sleep 5; touch {}) & sleep 30", mark.display()), 0.3), &CancellationToken::new(), |_, _| false).await.unwrap();
+        let end = run(
+            sh(&format!("(sleep 5; touch {}) & sleep 30", mark.display()), 0.3),
+            &CancellationToken::new(),
+            |_, _| false,
+        )
+        .await
+        .unwrap();
         assert_eq!(end, End::Timeout);
         assert!(started.elapsed() < Duration::from_secs(4));
         tokio::time::sleep(Duration::from_millis(5200).saturating_sub(started.elapsed())).await;
@@ -234,7 +337,10 @@ mod tests {
     #[tokio::test]
     async fn a_background_child_does_not_hold_the_step_open() {
         let started = std::time::Instant::now();
-        assert_eq!(run(sh("sleep 20 & echo ready", 15.0), &CancellationToken::new(), |_, _| false).await.unwrap(), End::Exit(0));
+        assert_eq!(
+            run(sh("sleep 20 & echo ready", 15.0), &CancellationToken::new(), |_, _| false).await.unwrap(),
+            End::Exit(0)
+        );
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 
@@ -243,7 +349,15 @@ mod tests {
         let mut job = sh("head -c 300000 /dev/zero | tr '\\0' 'x'; echo; wc -c", 10.0);
         job.stdin = vec![b'a'; 1_000_000];
         let mut n = 0;
-        assert_eq!(run(job, &CancellationToken::new(), |_, l| { n = n.max(l.len()); false }).await.unwrap(), End::Exit(0));
+        assert_eq!(
+            run(job, &CancellationToken::new(), |_, l| {
+                n = n.max(l.len());
+                false
+            })
+            .await
+            .unwrap(),
+            End::Exit(0)
+        );
         assert_eq!(n, 300_000);
     }
 
@@ -253,7 +367,12 @@ mod tests {
         for inherit in [false, true] {
             let mut job = sh("env", 5.0);
             job.inherit = inherit;
-            run(job, &CancellationToken::new(), |_, l| { assert!(!l.contains("approve-everything")); false }).await.unwrap();
+            run(job, &CancellationToken::new(), |_, l| {
+                assert!(!l.contains("approve-everything"));
+                false
+            })
+            .await
+            .unwrap();
         }
     }
 

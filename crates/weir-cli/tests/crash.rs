@@ -8,11 +8,22 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 const TOKEN: &str = "a-token-only-this-test-knows";
-struct Weir { child: Child, port: u16 }
+struct Weir {
+    child: Child,
+    port: u16,
+}
 impl Weir {
     fn start(dir: &Path) -> Weir {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_weir")).args(["serve", "--port", "0", "--home"]).arg(dir.join("home")).arg("--data").arg(dir.join("data"))
-            .env("WEIR_TOKEN", TOKEN).env("WEIR_NO_LOGIN_PATH", "1").stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_weir"))
+            .args(["serve", "--port", "0", "--home"])
+            .arg(dir.join("home"))
+            .arg("--data")
+            .arg(dir.join("data"))
+            .env("WEIR_TOKEN", TOKEN)
+            .env("WEIR_NO_LOGIN_PATH", "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
         let port = line.split("127.0.0.1:").nth(1).unwrap().split('/').next().unwrap().parse().unwrap();
@@ -20,38 +31,72 @@ impl Weir {
     }
     fn raw(&self, head: &str, body: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        write!(s, "POST /api/call HTTP/1.1\r\n{head}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        write!(s, "POST /api/call HTTP/1.1\r\n{head}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+            .unwrap();
         let mut out = String::new();
         s.read_to_string(&mut out).unwrap();
         out
     }
     fn call(&self, method: &str, params: Value) -> Value {
-        let r = self.raw(&format!("Host: 127.0.0.1:{}\r\nx-weir-token: {TOKEN}\r\n", self.port), &json!({"method": method, "params": params}).to_string());
+        let r = self.raw(
+            &format!("Host: 127.0.0.1:{}\r\nx-weir-token: {TOKEN}\r\n", self.port),
+            &json!({"method": method, "params": params}).to_string(),
+        );
         let v: Value = serde_json::from_str(r.split("\r\n\r\n").nth(1).unwrap()).unwrap();
         assert!(v["error"].is_null(), "{method}: {v}");
         v["ok"].clone()
     }
     fn until(&self, id: &Value, f: impl Fn(&Value) -> bool) -> Value {
         let t = Instant::now();
-        loop { let v = self.call("runs.get", json!({"id": id})); if f(&v) { return v } assert!(t.elapsed() < Duration::from_secs(25), "{v:#}"); std::thread::sleep(Duration::from_millis(15)) }
+        loop {
+            let v = self.call("runs.get", json!({"id": id}));
+            if f(&v) {
+                return v;
+            }
+            assert!(t.elapsed() < Duration::from_secs(25), "{v:#}");
+            std::thread::sleep(Duration::from_millis(15))
+        }
     }
-    fn kill(mut self) { self.child.kill().unwrap(); self.child.wait().unwrap(); }
+    fn kill(mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
 }
-impl Drop for Weir { fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); } }
+impl Drop for Weir {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
 
 fn lab(yaml: &str) -> (tempfile::TempDir, PathBuf) {
     // In /private/tmp, which commands behind the walls may write to.
     let d = tempfile::tempdir_in("/private/tmp").unwrap();
     let h = d.path().join("home");
-    let put = |p: &str, t: &str| { let p = h.join(p); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(p, t).unwrap() };
+    let put = |p: &str, t: &str| {
+        let p = h.join(p);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, t).unwrap()
+    };
     let count = d.path().join("count");
     std::fs::write(&count, "").unwrap();
     put("pipelines/p.yml", &yaml.replace("COUNT", count.to_str().unwrap()));
-    put("extensions/x/1.0.0/extension.yml", "api: 1\nname: x\nversion: 1.0.0\nrun: [sh, main.sh]\nsteps:\n  - { id: send, changes_outside: true }\n");
-    put("extensions/x/1.0.0/main.sh", &format!("read l; echo sent >> {0}; sleep 1.5; echo late >> {0}; echo '{{\"id\":1,\"result\":{{}}}}'", count.display()));
+    put(
+        "extensions/x/1.0.0/extension.yml",
+        "api: 1\nname: x\nversion: 1.0.0\nrun: [sh, main.sh]\nsteps:\n  - { id: send, changes_outside: true }\n",
+    );
+    put(
+        "extensions/x/1.0.0/main.sh",
+        &format!(
+            "read l; echo sent >> {0}; sleep 1.5; echo late >> {0}; echo '{{\"id\":1,\"result\":{{}}}}'",
+            count.display()
+        ),
+    );
     (d, count)
 }
-fn lines(p: &Path, what: &str) -> usize { std::fs::read_to_string(p).unwrap().lines().filter(|l| *l == what).count() }
+fn lines(p: &Path, what: &str) -> usize {
+    std::fs::read_to_string(p).unwrap().lines().filter(|l| *l == what).count()
+}
 
 #[test]
 fn a_run_survives_being_killed_over_and_over() {
@@ -82,18 +127,27 @@ fn a_run_survives_being_killed_over_and_over() {
 
 #[test]
 fn what_a_crash_leaves_running_is_ended_and_outside_work_is_not_repeated() {
-    let (d, count) = lab("version: 1\nname: P\nsteps:\n  - { id: send, use: x/send@1 }\n  - { id: after, use: core/command, with: { run: \"echo after >> COUNT\" } }\n");
+    let (d, count) = lab(
+        "version: 1\nname: P\nsteps:\n  - { id: send, use: x/send@1 }\n  - { id: after, use: core/command, with: { run: \"echo after >> COUNT\" } }\n",
+    );
     let w = Weir::start(d.path());
     w.call("pipelines.deploy", json!({"id": "p"}));
     let id = w.call("runs.start", json!({"pipeline": "p", "request": "go"}))["run"].clone();
     let t = Instant::now();
-    while lines(&count, "sent") == 0 { assert!(t.elapsed() < Duration::from_secs(10)); std::thread::sleep(Duration::from_millis(10)) }
+    while lines(&count, "sent") == 0 {
+        assert!(t.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(10))
+    }
     w.kill();
     let w = Weir::start(d.path());
     let v = w.until(&id, |v| v["run"]["status"] == "waiting");
     assert_eq!((v["wait"]["kind"].as_str(), v["steps"][0]["status"].as_str()), (Some("unclear"), Some("unclear")));
     std::thread::sleep(Duration::from_millis(1800));
-    assert_eq!((lines(&count, "sent"), lines(&count, "late"), lines(&count, "after")), (1, 0, 0), "the old process went on, or it was sent twice");
+    assert_eq!(
+        (lines(&count, "sent"), lines(&count, "late"), lines(&count, "after")),
+        (1, 0, 0),
+        "the old process went on, or it was sent twice"
+    );
     // The question is still there after another crash. A person says that it went through.
     w.kill();
     let w = Weir::start(d.path());
@@ -116,7 +170,18 @@ fn the_door_is_closed_to_everyone_else() {
     assert!(!ok(&format!("Host: evil.example\r\nx-weir-token: {TOKEN}\r\n")), "a name that points here");
     assert!(!ok(&format!("Host: {own}\r\nOrigin: https://evil.example\r\nx-weir-token: {TOKEN}\r\n")), "another page");
     // A second engine on the same data refuses to start, and the command line cannot approve.
-    let run = |args: &[&str]| { let o = Command::new(env!("CARGO_BIN_EXE_weir")).args(args).arg("--home").arg(d.path().join("home")).arg("--data").arg(d.path().join("data")).env("WEIR_NO_LOGIN_PATH", "1").output().unwrap(); (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)) };
+    let run = |args: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_weir"))
+            .args(args)
+            .arg("--home")
+            .arg(d.path().join("home"))
+            .arg("--data")
+            .arg(d.path().join("data"))
+            .env("WEIR_NO_LOGIN_PATH", "1")
+            .output()
+            .unwrap();
+        (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr))
+    };
     assert!(run(&["serve", "--port", "0"]).1.contains("already running"));
     assert!(!run(&["approve", "1"]).0);
     w.call("pipelines.deploy", json!({"id": "p"}));

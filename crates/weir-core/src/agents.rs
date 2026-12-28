@@ -21,17 +21,38 @@ use crate::sandbox::leaked;
 use crate::store::now;
 use crate::ws::Snapshot;
 
-pub(crate) struct Scene<'a> { pub run: &'a Value, pub snap: &'a Snapshot, pub st: &'a State, pub step: &'a Step, pub ctx: &'a Value, pub sr: i64, pub token: &'a CancellationToken }
+pub(crate) struct Scene<'a> {
+    pub run: &'a Value,
+    pub snap: &'a Snapshot,
+    pub st: &'a State,
+    pub step: &'a Step,
+    pub ctx: &'a Value,
+    pub sr: i64,
+    pub token: &'a CancellationToken,
+}
 
 async fn join_all<'a, T>(futs: Vec<Pin<Box<dyn Future<Output = T> + Send + 'a>>>) -> Vec<T> {
     let mut futs: Vec<_> = futs.into_iter().map(|f| (Some(f), None)).collect();
     std::future::poll_fn(move |cx| {
         let mut waiting = false;
         for (f, out) in &mut futs {
-            if let Some(x) = f { match x.as_mut().poll(cx) { std::task::Poll::Ready(v) => { *out = Some(v); *f = None } std::task::Poll::Pending => waiting = true } }
+            if let Some(x) = f {
+                match x.as_mut().poll(cx) {
+                    std::task::Poll::Ready(v) => {
+                        *out = Some(v);
+                        *f = None
+                    }
+                    std::task::Poll::Pending => waiting = true,
+                }
+            }
         }
-        if waiting { std::task::Poll::Pending } else { std::task::Poll::Ready(futs.iter_mut().filter_map(|x| x.1.take()).collect()) }
-    }).await
+        if waiting {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(futs.iter_mut().filter_map(|x| x.1.take()).collect())
+        }
+    })
+    .await
 }
 
 /// Files whose job is to catch mistakes. Removing one is how a check gets weaker.
@@ -39,33 +60,80 @@ pub fn is_test(path: &str) -> bool {
     let p = path.to_lowercase();
     let name = p.rsplit('/').next().unwrap_or(&p);
     p.split('/').any(|d| matches!(d, "test" | "tests" | "__tests__" | "spec" | "specs" | "e2e"))
-        || [".test.", ".spec.", "_test.", "_spec."].iter().any(|m| name.contains(m)) || name.starts_with("test_") || name.ends_with("test.java") || name.ends_with("tests.java") || name.ends_with("test.kt")
+        || [".test.", ".spec.", "_test.", "_spec."].iter().any(|m| name.contains(m))
+        || name.starts_with("test_")
+        || name.ends_with("test.java")
+        || name.ends_with("tests.java")
+        || name.ends_with("test.kt")
 }
 /// Files that decide what the checks do.
 pub fn steers_checks(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    matches!(name, "package.json" | "Makefile" | "justfile" | "pytest.ini" | "pyproject.toml" | "tox.ini" | "setup.cfg" | "build.gradle" | "build.gradle.kts" | "pom.xml" | "Cargo.toml" | "tsconfig.json" | ".eslintrc" | ".eslintrc.json" | ".eslintrc.js")
-        || ["jest.config.", "vitest.config.", "eslint.config.", "playwright.config."].iter().any(|m| name.starts_with(m))
+    matches!(
+        name,
+        "package.json"
+            | "Makefile"
+            | "justfile"
+            | "pytest.ini"
+            | "pyproject.toml"
+            | "tox.ini"
+            | "setup.cfg"
+            | "build.gradle"
+            | "build.gradle.kts"
+            | "pom.xml"
+            | "Cargo.toml"
+            | "tsconfig.json"
+            | ".eslintrc"
+            | ".eslintrc.json"
+            | ".eslintrc.js"
+    ) || ["jest.config.", "vitest.config.", "eslint.config.", "playwright.config."].iter().any(|m| name.starts_with(m))
 }
 
 impl Core {
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn agents_step(self: &Arc<Self>, run: &Value, snap: &Snapshot, st: &State, step: &Step, ctx: &Value, sr: i64, token: &CancellationToken) -> Result<Outcome> {
+    pub(crate) async fn agents_step(
+        self: &Arc<Self>,
+        run: &Value,
+        snap: &Snapshot,
+        st: &State,
+        step: &Step,
+        ctx: &Value,
+        sr: i64,
+        token: &CancellationToken,
+    ) -> Result<Outcome> {
         let s = Scene { run, snap, st, step, ctx, sr, token };
-        if let Some(m) = self.over_budget(run["id"].as_i64().unwrap(), snap)? { return Ok(Outcome::Limit(m)) }
+        if let Some(m) = self.over_budget(run["id"].as_i64().unwrap(), snap)? {
+            return Ok(Outcome::Limit(m));
+        }
         let mut got: Vec<(String, Result<Value, Trouble>)> = vec![];
         if step.run == Some(RunMode::Sequence) || step.agents.len() == 1 {
             let mut before = vec![];
             for a in &step.agents {
                 let r = self.one_agent(&s, a, &before).await?;
-                if let Ok(v) = &r { before.push((snap.agents[&a.uses].name.clone(), v.clone())) }
+                if let Ok(v) = &r {
+                    before.push((snap.agents[&a.uses].name.clone(), v.clone()))
+                }
                 let stop = r.is_err();
                 got.push((a.uses.clone(), r));
-                if stop { break }
+                if stop {
+                    break;
+                }
             }
         } else {
-            let all = join_all(step.agents.iter().map(|a| { let s = &s; Box::pin(async move { (a.uses.clone(), self.one_agent(s, a, &[]).await) }) as Pin<Box<dyn Future<Output = _> + Send>> }).collect()).await;
-            for (u, r) in all { got.push((u, r?)) }
+            let all = join_all(
+                step.agents
+                    .iter()
+                    .map(|a| {
+                        let s = &s;
+                        Box::pin(async move { (a.uses.clone(), self.one_agent(s, a, &[]).await) })
+                            as Pin<Box<dyn Future<Output = _> + Send>>
+                    })
+                    .collect(),
+            )
+            .await;
+            for (u, r) in all {
+                got.push((u, r?))
+            }
         }
         let mut ok: Vec<(String, Value)> = vec![];
         for (u, r) in got {
@@ -84,21 +152,55 @@ impl Core {
             let said = art["files"].as_array().cloned().unwrap_or_default();
             art["files"] = git::changed(w.as_ref(), &start)?.iter().map(|c| json!({"path": c.path, "change": c.kind, "added": c.added, "removed": c.removed, "why": said.iter().find(|f| f["path"] == c.path.as_str()).map_or(String::new(), |f| text(&f["why"]))})).collect();
         }
-        let asked: Vec<Value> = ok.iter().flat_map(|(_, v)| v["questions"].as_array().cloned().unwrap_or_default()).collect();
-        let times = self.db.row("SELECT count(*) AS n FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status = 'asked'", params![run["id"].as_i64(), step.id])?.map_or(0, |r| r["n"].as_i64().unwrap_or(0));
-        if !asked.is_empty() && times < 3 { return Ok(Outcome::Ask { questions: Value::Array(asked), artifact: art }) }
+        let asked: Vec<Value> =
+            ok.iter().flat_map(|(_, v)| v["questions"].as_array().cloned().unwrap_or_default()).collect();
+        let times = self
+            .db
+            .row(
+                "SELECT count(*) AS n FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status = 'asked'",
+                params![run["id"].as_i64(), step.id],
+            )?
+            .map_or(0, |r| r["n"].as_i64().unwrap_or(0));
+        if !asked.is_empty() && times < 3 {
+            return Ok(Outcome::Ask { questions: Value::Array(asked), artifact: art });
+        }
 
-        let votes: Vec<&(String, Value)> = ok.iter().filter(|(_, v)| v["verdict"] == "pass" || v["verdict"] == "fail").collect();
+        let votes: Vec<&(String, Value)> =
+            ok.iter().filter(|(_, v)| v["verdict"] == "pass" || v["verdict"] == "fail").collect();
         let against: Vec<_> = votes.iter().filter(|(_, v)| v["verdict"] == "fail").collect();
-        let failed = match step.pass { Some(Pass::Any) => !votes.is_empty() && against.len() == votes.len(), _ => !against.is_empty() };
-        let message = failed.then(|| against.iter().map(|(n, v)| {
-            let f: Vec<String> = v["findings"].as_array().into_iter().flatten().map(|f| format!("- {}", prompt::finding(f))).collect();
-            format!("**{n}**: {}\n{}", text(&v["conclusion"]), f.join("\n"))
-        }).collect::<Vec<_>>().join("\n\n"));
-        Ok(Outcome::Done { output: json!({"verdict": if failed { "fail" } else if votes.is_empty() { "none" } else { "pass" }}), artifact: Some(art), failed: message })
+        let failed = match step.pass {
+            Some(Pass::Any) => !votes.is_empty() && against.len() == votes.len(),
+            _ => !against.is_empty(),
+        };
+        let message = failed.then(|| {
+            against
+                .iter()
+                .map(|(n, v)| {
+                    let f: Vec<String> = v["findings"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|f| format!("- {}", prompt::finding(f)))
+                        .collect();
+                    format!("**{n}**: {}\n{}", text(&v["conclusion"]), f.join("\n"))
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        });
+        Ok(Outcome::Done {
+            output: json!({"verdict": if failed { "fail" } else if votes.is_empty() { "none" } else { "pass" }}),
+            artifact: Some(art),
+            failed: message,
+        })
     }
 
-    pub(crate) fn start_sha(&self, sr: i64) -> Result<String> { Ok(self.db.row("SELECT start_sha FROM step_runs WHERE id = ?1", [sr])?.and_then(|s| s["start_sha"].as_str().map(str::to_string)).unwrap_or_default()) }
+    pub(crate) fn start_sha(&self, sr: i64) -> Result<String> {
+        Ok(self
+            .db
+            .row("SELECT start_sha FROM step_runs WHERE id = ?1", [sr])?
+            .and_then(|s| s["start_sha"].as_str().map(str::to_string))
+            .unwrap_or_default())
+    }
 
     pub(crate) fn over_budget(&self, run: i64, snap: &Snapshot) -> Result<Option<String>> {
         let Some(max) = snap.pipeline.limits.as_ref().and_then(|l| l.cost_usd) else { return Ok(None) };
@@ -109,8 +211,14 @@ impl Core {
 
     /// The agent as this step uses it, with the step's own additions.
     pub fn placed(&self, snap: &Snapshot, u: &AgentUse) -> Result<Agent> {
-        let mut a = snap.agents.get(&u.uses).with_context(|| format!("agent `{}` is missing from the deployed version", u.uses))?.clone();
-        if let Some(e) = &u.add.effort { a.effort = Some(e.clone()) }
+        let mut a = snap
+            .agents
+            .get(&u.uses)
+            .with_context(|| format!("agent `{}` is missing from the deployed version", u.uses))?
+            .clone();
+        if let Some(e) = &u.add.effort {
+            a.effort = Some(e.clone())
+        }
         a.tools.extend(u.add.tools.clone());
         a.context.extend(u.add.context.clone());
         a.harness = a.harness.stricter(&u.add.harness);
@@ -118,30 +226,55 @@ impl Core {
     }
 
     /// Everything said to the agent before the task itself, layer by layer.
-    pub async fn layers(&self, snap: &Snapshot, step: &Step, u: &AgentUse, agent: &Agent, base: Option<&str>) -> Result<Vec<Part>> {
-        let mut parts = vec![Part::new("rules", "Weir", prompt::rules(&agent.name, &snap.settings.language, step.writes_code()))];
+    pub async fn layers(
+        &self,
+        snap: &Snapshot,
+        step: &Step,
+        u: &AgentUse,
+        agent: &Agent,
+        base: Option<&str>,
+    ) -> Result<Vec<Part>> {
+        let mut parts =
+            vec![Part::new("rules", "Weir", prompt::rules(&agent.name, &snap.settings.language, step.writes_code()))];
         let repo = snap.repository.as_ref();
-        let mut add = |layer, name: &str, t: &str| if !t.trim().is_empty() { parts.push(Part::new(layer, name, t)) };
+        let mut add = |layer, name: &str, t: &str| {
+            if !t.trim().is_empty() {
+                parts.push(Part::new(layer, name, t))
+            }
+        };
         add("team", "Team rules", &snap.settings.instructions);
-        if let Some(r) = repo { add("repository", &r.name, &r.instructions) }
+        if let Some(r) = repo {
+            add("repository", &r.name, &r.instructions)
+        }
         add("pipeline", &snap.pipeline.name, &snap.pipeline.instructions);
         add("agent", &agent.name, &agent.instructions);
         add("step", step.title(), &step.instructions);
         add("step", step.title(), &u.add.instructions);
         let own = agent.context.len() - u.add.context.len();
-        let lists: [(&'static str, &[Context]); 5] = [("team", &snap.settings.context), ("repository", repo.map_or(&[], |r| &r.context)), ("pipeline", &snap.pipeline.context), ("agent", &agent.context[..own]), ("step", &agent.context[own..])];
+        let lists: [(&'static str, &[Context]); 5] = [
+            ("team", &snap.settings.context),
+            ("repository", repo.map_or(&[], |r| &r.context)),
+            ("pipeline", &snap.pipeline.context),
+            ("agent", &agent.context[..own]),
+            ("step", &agent.context[own..]),
+        ];
         for (layer, list) in lists {
             for c in list {
-                let body = match (&c.text, &c.file, &c.url) {
-                    (Some(t), ..) => t.clone(),
-                    // From the base commit: the branch being worked on cannot rewrite its own rules.
-                    (_, Some(f), _) => match snap.docs.get(f).cloned().or_else(|| repo.zip(base).and_then(|(r, b)| git::show(&crate::sandbox::expand(&r.path), b, f))) {
-                        Some(t) => t,
-                        None => bail!("context file `{f}` is in neither the settings folder nor the repository's base branch"),
-                    },
-                    (.., Some(url)) => prompt::material(url, &fetch(url).await?),
-                    _ => continue,
-                };
+                let body =
+                    match (&c.text, &c.file, &c.url) {
+                        (Some(t), ..) => t.clone(),
+                        // From the base commit: the branch being worked on cannot rewrite its own rules.
+                        (_, Some(f), _) => match snap.docs.get(f).cloned().or_else(|| {
+                            repo.zip(base).and_then(|(r, b)| git::show(&crate::sandbox::expand(&r.path), b, f))
+                        }) {
+                            Some(t) => t,
+                            None => bail!(
+                                "context file `{f}` is in neither the settings folder nor the repository's base branch"
+                            ),
+                        },
+                        (.., Some(url)) => prompt::material(url, &fetch(url).await?),
+                        _ => continue,
+                    };
                 parts.push(Part::new(layer, c.label(), prompt::cut(&body, 60_000)));
             }
         }
@@ -150,39 +283,84 @@ impl Core {
 
     fn task(&self, s: &Scene, name: &str, prior: &[(String, Value)]) -> Result<String> {
         let id = s.run["id"].as_i64().unwrap();
-        let mut out = format!("# Task: {}\n\nHand in the result of this step for the request below.\n\n# Request: {}\n\n", s.step.title(), text(&s.run["title"]));
+        let mut out = format!(
+            "# Task: {}\n\nHand in the result of this step for the request below.\n\n# Request: {}\n\n",
+            s.step.title(),
+            text(&s.run["title"])
+        );
         let request = text(&s.run["inputs"]["request"]);
         out += &if s.run["source"] == "manual" { request } else { prompt::material("request", &request) };
-        let extra: serde_json::Map<String, Value> = s.run["inputs"].as_object().into_iter().flatten().filter(|(k, v)| *k != "request" && !v.is_null() && *v != "").map(|(k, v)| (k.clone(), v.clone())).collect();
-        if !extra.is_empty() { out += &format!("\n\n{}", prompt::material("inputs", &serde_json::to_string_pretty(&extra)?)) }
-        if !s.st.choices.is_empty() { out += "\n\n# Decided by people. Follow these.\n"; for c in &s.st.choices { out += &format!("\n- {} → **{}** {}", text(&c["question"]), text(&c["label"]), text(&c["note"])) } }
+        let extra: serde_json::Map<String, Value> = s.run["inputs"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(k, v)| *k != "request" && !v.is_null() && *v != "")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        if !extra.is_empty() {
+            out += &format!("\n\n{}", prompt::material("inputs", &serde_json::to_string_pretty(&extra)?))
+        }
+        if !s.st.choices.is_empty() {
+            out += "\n\n# Decided by people. Follow these.\n";
+            for c in &s.st.choices {
+                out += &format!("\n- {} → **{}** {}", text(&c["question"]), text(&c["label"]), text(&c["note"]))
+            }
+        }
         if s.step.input.is_empty() {
             let arts = self.artifacts(id)?;
             let earlier: Vec<&Value> = arts.iter().filter(|a| a["step"] != s.step.id.as_str()).collect();
-            if !earlier.is_empty() { out += "\n\n# Results so far\n"; for a in earlier { let t = s.snap.pipeline.steps.iter().find(|x| a["step"] == x.id.as_str()).map_or("", |x| x.title()); out += &format!("\n{}\n", prompt::artifact(t, &a["data"])) } }
+            if !earlier.is_empty() {
+                out += "\n\n# Results so far\n";
+                for a in earlier {
+                    let t = s.snap.pipeline.steps.iter().find(|x| a["step"] == x.id.as_str()).map_or("", |x| x.title());
+                    out += &format!("\n{}\n", prompt::artifact(t, &a["data"]))
+                }
+            }
         } else {
             out += "\n\n# Input\n";
-            for i in &s.step.input { let v = expr::fill(i, s.ctx)?; out += &format!("\n{}\n", if v["body"].is_string() { prompt::artifact("", &v) } else { prompt::material("input", &text(&v)) }) }
+            for i in &s.step.input {
+                let v = expr::fill(i, s.ctx)?;
+                out += &format!(
+                    "\n{}\n",
+                    if v["body"].is_string() { prompt::artifact("", &v) } else { prompt::material("input", &text(&v)) }
+                )
+            }
         }
-        for (n, v) in prior { out += &format!("\n\n# Result of {n} in this step\n\n{}", prompt::artifact(n, v)) }
+        for (n, v) in prior {
+            out += &format!("\n\n# Result of {n} in this step\n\n{}", prompt::artifact(n, v))
+        }
         if let (Some(w), Some(b)) = (s.run["worktree"].as_str(), s.run["base_sha"].as_str()) {
             let c = git::changed(w.as_ref(), b)?;
             if !c.is_empty() {
                 out += &format!("\n\n# Code changed so far, against {}\n", &b[..b.len().min(10)]);
-                for f in c.iter().take(300) { out += &format!("\n- {} ({}, +{} -{})", f.path, f.kind, f.added, f.removed) }
-                out += &format!("\n\n```diff\n{}\n```", prompt::cut(&git::git(w.as_ref(), &["diff", "--no-renames", "--no-color", b])?, 120_000));
+                for f in c.iter().take(300) {
+                    out += &format!("\n- {} ({}, +{} -{})", f.path, f.kind, f.added, f.removed)
+                }
+                out += &format!(
+                    "\n\n```diff\n{}\n```",
+                    prompt::cut(&git::git(w.as_ref(), &["diff", "--no-renames", "--no-color", b])?, 120_000)
+                );
             }
         }
         let mine = self.db.row("SELECT a.result FROM agent_runs a JOIN step_runs s ON s.id = a.step_run_id WHERE a.run_id = ?1 AND a.step = ?2 AND a.agent = ?3 AND a.result IS NOT NULL ORDER BY a.id DESC LIMIT 1", params![id, s.step.id, name])?;
         if let Some(f) = s.st.feedback.get(&s.step.id).filter(|f| !f.is_empty()) {
-            if let Some(m) = mine { out += &format!("\n\n# What you handed in before\n\n{}", prompt::artifact("", &m["result"])) }
+            if let Some(m) = mine {
+                out += &format!("\n\n# What you handed in before\n\n{}", prompt::artifact("", &m["result"]))
+            }
             out += "\n\n# This has to change. Hand in the full result again.\n";
-            for x in f { out += &format!("\n{x}\n") }
+            for x in f {
+                out += &format!("\n{x}\n")
+            }
         }
         Ok(out)
     }
 
-    async fn one_agent(self: &Arc<Self>, s: &Scene<'_>, u: &AgentUse, prior: &[(String, Value)]) -> Result<Result<Value, Trouble>> {
+    async fn one_agent(
+        self: &Arc<Self>,
+        s: &Scene<'_>,
+        u: &AgentUse,
+        prior: &[(String, Value)],
+    ) -> Result<Result<Value, Trouble>> {
         let (id, agent) = (s.run["id"].as_i64().unwrap(), self.placed(s.snap, u)?);
         let _seat = tokio::select! { x = self.agents.acquire() => x?, _ = s.token.cancelled() => return Ok(Err(Trouble::Cancelled)) };
         let system = prompt::system(&self.layers(s.snap, s.step, u, &agent, s.run["base_sha"].as_str()).await?);
@@ -190,89 +368,216 @@ impl Core {
         let source = agent.name.clone();
         for cmd in &agent.harness.before {
             let cmd = &self.repo_command(s, cmd)?;
-            if cmd.trim().is_empty() { continue }
+            if cmd.trim().is_empty() {
+                continue;
+            }
             let (end, tail) = self.command(s.run, s.snap, cmd, BTreeMap::new(), 15.0, s.sr, &source, s.token).await?;
-            if end == End::Cancelled { return Ok(Err(Trouble::Cancelled)) }
-            task += &format!("\n\n# Output of `{cmd}` ({})\n\n```\n{tail}\n```", if end == End::Exit(0) { "worked" } else { "failed" });
+            if end == End::Cancelled {
+                return Ok(Err(Trouble::Cancelled));
+            }
+            task += &format!(
+                "\n\n# Output of `{cmd}` ({})\n\n```\n{tail}\n```",
+                if end == End::Exit(0) { "worked" } else { "failed" }
+            );
         }
         let ar = self.db.tx(|t| { t.execute("INSERT INTO agent_runs(step_run_id, run_id, step, agent, status, model, prompt, system, started_at) VALUES(?1, ?2, ?3, ?4, 'running', ?5, ?6, ?7, ?8)", params![s.sr, id, s.step.id, u.uses, agent.model, task, system, now()])?; Ok(t.last_insert_rowid()) })?;
         self.say(json!({"type": "run", "run": id}));
         let out = self.rounds(s, u, &agent, ar, system, task).await;
-        let (status, err) = match &out { Ok(Ok(_)) => ("done", None), Ok(Err(Trouble::Cancelled)) => ("cancelled", None), Ok(Err(t)) => ("failed", Some(t.to_string())), Err(e) => ("failed", Some(format!("{e:#}"))) };
-        self.db.exec("UPDATE agent_runs SET status = ?2, error = ?3, ended_at = ?4 WHERE id = ?1", params![ar, status, err, now()])?;
+        let (status, err) = match &out {
+            Ok(Ok(_)) => ("done", None),
+            Ok(Err(Trouble::Cancelled)) => ("cancelled", None),
+            Ok(Err(t)) => ("failed", Some(t.to_string())),
+            Err(e) => ("failed", Some(format!("{e:#}"))),
+        };
+        self.db.exec(
+            "UPDATE agent_runs SET status = ?2, error = ?3, ended_at = ?4 WHERE id = ?1",
+            params![ar, status, err, now()],
+        )?;
         out
     }
 
     /// Let the agent work, check it, hand back what is wrong, and repeat up to the limit.
-    async fn rounds(self: &Arc<Self>, s: &Scene<'_>, u: &AgentUse, agent: &Agent, ar: i64, system: String, task: String) -> Result<Result<Value, Trouble>> {
+    async fn rounds(
+        self: &Arc<Self>,
+        s: &Scene<'_>,
+        u: &AgentUse,
+        agent: &Agent,
+        ar: i64,
+        system: String,
+        task: String,
+    ) -> Result<Result<Value, Trouble>> {
         let id = s.run["id"].as_i64().unwrap();
         let most = agent.harness.max_rounds.unwrap_or(2);
         let start = s.run["worktree"].as_str().map(|w| git::head(w.as_ref())).transpose()?;
         let (mut say, mut resume, mut done_rounds) = (task.clone(), None, vec![]);
         let mut round = 0;
         loop {
-            let d = match self.ask(s, agent, &s.step.id, u, runner::schema(), s.step.writes_code(), &system, &say, resume.clone(), ar).await? {
+            let d = match self
+                .ask(s, agent, &s.step.id, u, runner::schema(), s.step.writes_code(), &system, &say, resume.clone(), ar)
+                .await?
+            {
                 Ok(d) => d,
-                Err(Trouble::SessionGone) if resume.is_some() => { resume = None; say = format!("{task}\n\n{say}"); continue }
+                Err(Trouble::SessionGone) if resume.is_some() => {
+                    resume = None;
+                    say = format!("{task}\n\n{say}");
+                    continue;
+                }
                 Err(t) => return Ok(Err(t)),
             };
             let result = tidy(d.result);
             let checks = self.verify(s, u, agent, start.as_deref(), &result).await?;
-            if s.token.is_cancelled() { return Ok(Err(Trouble::Cancelled)) }
+            if s.token.is_cancelled() {
+                return Ok(Err(Trouble::Cancelled));
+            }
             let wrong: Vec<&Value> = checks.iter().filter(|c| c["ok"] != true).collect();
             done_rounds.push(json!({"round": round + 1, "checks": checks}));
-            self.db.exec("UPDATE agent_runs SET rounds = ?2, session = ?3, result = ?4 WHERE id = ?1", params![ar, Value::Array(done_rounds.clone()).to_string(), d.session, result.to_string()])?;
+            self.db.exec(
+                "UPDATE agent_runs SET rounds = ?2, session = ?3, result = ?4 WHERE id = ?1",
+                params![ar, Value::Array(done_rounds.clone()).to_string(), d.session, result.to_string()],
+            )?;
             self.say(json!({"type": "run", "run": id}));
             if wrong.is_empty() {
-                if let (Some(w), true) = (s.run["worktree"].as_str(), s.step.writes_code()) { git::commit_all(w.as_ref(), &format!("{}\n\nWeir run {id}, step {}, {}", s.step.title(), s.step.id, u.uses))?; }
+                if let (Some(w), true) = (s.run["worktree"].as_str(), s.step.writes_code()) {
+                    git::commit_all(
+                        w.as_ref(),
+                        &format!(
+                            "{}\n\nWeir run {id}, step {}, {}",
+                            Some(text(&result["title"])).filter(|t| !t.is_empty()).unwrap_or(s.step.title().into()),
+                            s.step.id,
+                            u.uses
+                        ),
+                    )?;
+                }
                 return Ok(Ok(result));
             }
-            let list = wrong.iter().map(|c| format!("- {}\n{}", text(&c["name"]), text(&c["detail"]))).collect::<Vec<_>>().join("\n");
-            if round >= most { return Ok(Err(Trouble::Other(format!("did not get through its harness in {} tries:\n{list}", round + 1)))) }
+            let list = wrong
+                .iter()
+                .map(|c| format!("- {}\n{}", text(&c["name"]), text(&c["detail"])))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if round >= most {
+                return Ok(Err(Trouble::Other(format!(
+                    "did not get through its harness in {} tries:\n{list}",
+                    round + 1
+                ))));
+            }
             round += 1;
-            say = format!("# Not finished yet\n\nThe platform checked your work and these did not hold:\n\n{list}\n\nFix them, then hand in the full result again.");
+            say = format!(
+                "# Not finished yet\n\nThe platform checked your work and these did not hold:\n\n{list}\n\nFix them, then hand in the full result again."
+            );
             resume = d.session;
         }
     }
 
     /// One call to the model, with its notes, cost and secrets taken care of.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn ask(self: &Arc<Self>, s: &Scene<'_>, agent: &Agent, key: &str, u: &AgentUse, schema: Value, write: bool, system: &str, say: &str, resume: Option<String>, ar: i64) -> Result<Result<runner::Done, Trouble>> {
+    pub(crate) async fn ask(
+        self: &Arc<Self>,
+        s: &Scene<'_>,
+        agent: &Agent,
+        key: &str,
+        u: &AgentUse,
+        schema: Value,
+        write: bool,
+        system: &str,
+        say: &str,
+        resume: Option<String>,
+        ar: i64,
+    ) -> Result<Result<runner::Done, Trouble>> {
         let id = s.run["id"].as_i64().unwrap();
         let connection = match &agent.connection {
             None => None,
             Some(c) => {
-                let c = s.snap.settings.connections.iter().find(|x| &x.id == c).with_context(|| format!("connection `{c}` is gone"))?;
-                if let Some(m) = self.month_over(c)? { return Ok(Err(Trouble::Other(m))) }
+                let c = s
+                    .snap
+                    .settings
+                    .connections
+                    .iter()
+                    .find(|x| &x.id == c)
+                    .with_context(|| format!("connection `{c}` is gone"))?;
+                if let Some(m) = self.month_over(c)? {
+                    return Ok(Err(Trouble::Other(m)));
+                }
                 Some((c.clone(), self.secrets.get(&format!("connection/{}", c.id))))
             }
         };
-        let secrets: BTreeMap<String, String> = agent.mcp.values().flat_map(|m| m.secrets.values()).filter_map(|n| self.secrets.get(n).map(|v| (n.clone(), v))).collect();
+        let secrets: BTreeMap<String, String> = agent
+            .mcp
+            .values()
+            .flat_map(|m| m.secrets.values())
+            .filter_map(|n| self.secrets.get(n).map(|v| (n.clone(), v)))
+            .collect();
         let hide = Redact::new(secrets.values().cloned().chain(connection.iter().filter_map(|c| c.1.clone())));
         let walls = self.walls(s.run, s.snap);
         let limits = s.step.limits.as_ref().or(agent.limits.as_ref());
         let minutes = limits.and_then(|l| l.minutes).unwrap_or(60.0);
         let source = agent.name.clone();
-        let mut on = |n: Note| { let (k, t) = match &n { Note::Say(t) => ("say", t), Note::Tool(t) => ("tool", t), Note::Log(t) => ("log", t) }; self.note(id, s.sr, &format!("{source}\u{1f}{k}"), hide.text(t)) };
-        let turn = if let Some(step) = key.strip_suffix(":chat") { self.db.row("SELECT count(*) AS n FROM messages WHERE run_id = ?1 AND step = ?2 AND role = 'agent' AND status != 'pending'", params![id, step])?.map_or(0, |r| r["n"].as_i64().unwrap_or(0)) } else { self.db.row("SELECT coalesce(sum(coalesce(json_array_length(rounds), 0)), 0) AS n FROM agent_runs WHERE run_id = ?1 AND step = ?2 AND agent = ?3", params![id, key, u.uses])?.map_or(0, |r| r["n"].as_i64().unwrap_or(0)) };
+        let mut on = |n: Note| {
+            let (k, t) = match &n {
+                Note::Say(t) => ("say", t),
+                Note::Tool(t) => ("tool", t),
+                Note::Log(t) => ("log", t),
+            };
+            self.note(id, s.sr, &format!("{source}\u{1f}{k}"), hide.text(t))
+        };
+        let turn = if let Some(step) = key.strip_suffix(":chat") {
+            self.db.row("SELECT count(*) AS n FROM messages WHERE run_id = ?1 AND step = ?2 AND role = 'agent' AND status != 'pending'", params![id, step])?.map_or(0, |r| r["n"].as_i64().unwrap_or(0))
+        } else {
+            self.db.row("SELECT coalesce(sum(coalesce(json_array_length(rounds), 0)), 0) AS n FROM agent_runs WHERE run_id = ?1 AND step = ?2 AND agent = ?3", params![id, key, u.uses])?.map_or(0, |r| r["n"].as_i64().unwrap_or(0))
+        };
         let demo = self.demo.lock().unwrap().clone();
         let who = at(&u.uses).0;
         let named = format!("{key}/{who}");
         let demo_key = format!("{}#{turn}", if demo[&named].is_array() { &named } else { key });
-        let ext = match agent.runner.split_once('/') { Some((x, _)) => Some(self.ws.extension(x, s.snap.ext.get(x).map_or("dev", |v| v))?), None => None };
-        let out = runner::run(AgentJob {
-            agent, system: system.into(), prompt: say.into(), schema, write, resume, walls: &walls, connection, secrets,
-            limit: Duration::from_secs_f64((minutes * 60.0).clamp(5.0, 86_400.0)), budget: limits.and_then(|l| l.cost_usd), cancel: s.token, track: Some(self.track(s.sr)), tmp: self.data.join("tmp"), on: &mut on,
-        }, ext.as_ref(), &demo, &demo_key).await;
+        let ext = match agent.runner.split_once('/') {
+            Some((x, _)) => Some(self.ws.extension(x, s.snap.ext.get(x).map_or("dev", |v| v))?),
+            None => None,
+        };
+        let out = runner::run(
+            AgentJob {
+                agent,
+                system: system.into(),
+                prompt: say.into(),
+                schema,
+                write,
+                resume,
+                walls: &walls,
+                connection,
+                secrets,
+                limit: Duration::from_secs_f64((minutes * 60.0).clamp(5.0, 86_400.0)),
+                budget: limits.and_then(|l| l.cost_usd),
+                cancel: s.token,
+                track: Some(self.track(s.sr)),
+                tmp: self.data.join("tmp"),
+                on: &mut on,
+            },
+            ext.as_ref(),
+            &demo,
+            &demo_key,
+        )
+        .await;
         if let Ok(d) = &out {
             let (cost, tokens) = (d.cost_usd.unwrap_or(0.0), d.tokens as i64);
             self.db.tx(|t| {
-                t.execute("UPDATE runs SET cost_usd = cost_usd + ?2, tokens = tokens + ?3 WHERE id = ?1", params![id, cost, tokens])?;
-                t.execute("UPDATE step_runs SET cost_usd = cost_usd + ?2, tokens = tokens + ?3 WHERE id = ?1", params![s.sr, cost, tokens])?;
-                t.execute("UPDATE agent_runs SET cost_usd = coalesce(cost_usd, 0) + ?2, tokens = tokens + ?3 WHERE id = ?1", params![ar, cost, tokens]).map_err(Into::into)
+                t.execute(
+                    "UPDATE runs SET cost_usd = cost_usd + ?2, tokens = tokens + ?3 WHERE id = ?1",
+                    params![id, cost, tokens],
+                )?;
+                t.execute(
+                    "UPDATE step_runs SET cost_usd = cost_usd + ?2, tokens = tokens + ?3 WHERE id = ?1",
+                    params![s.sr, cost, tokens],
+                )?;
+                t.execute(
+                    "UPDATE agent_runs SET cost_usd = coalesce(cost_usd, 0) + ?2, tokens = tokens + ?3 WHERE id = ?1",
+                    params![ar, cost, tokens],
+                )
+                .map_err(Into::into)
             })?;
         }
-        Ok(out.map(|mut d| { d.result = hide.value(&d.result); d }))
+        Ok(out.map(|mut d| {
+            d.result = hide.value(&d.result);
+            d
+        }))
     }
 
     /// The monthly limit of a connection.
@@ -284,83 +589,202 @@ impl Core {
         Ok((used >= max).then(|| format!("connection {} has used ${used:.2} of its ${max:.2} for this month", c.name)))
     }
 
-    fn repo_command(&self, s: &Scene, cmd: &str) -> Result<String> { Ok(text(&expr::fill(cmd, &json!({"repository": s.ctx["repository"]}))?)) }
+    fn repo_command(&self, s: &Scene, cmd: &str) -> Result<String> {
+        Ok(text(&expr::fill(cmd, &json!({"repository": s.ctx["repository"]}))?))
+    }
 
     /// The harness: rules first, then the commands. The core runs all of it itself.
-    async fn verify(self: &Arc<Self>, s: &Scene<'_>, u: &AgentUse, agent: &Agent, start: Option<&str>, result: &Value) -> Result<Vec<Value>> {
+    async fn verify(
+        self: &Arc<Self>,
+        s: &Scene<'_>,
+        u: &AgentUse,
+        agent: &Agent,
+        start: Option<&str>,
+        result: &Value,
+    ) -> Result<Vec<Value>> {
         let h = &agent.harness;
         let ko = s.snap.settings.language != "en";
         let say = |k: &str, e: &str| if ko { k.to_string() } else { e.to_string() };
         let mut out: Vec<Value> = vec![];
-        let mut add = |name: String, wrong: Option<String>| out.push(json!({"name": name, "ok": wrong.is_none(), "detail": wrong.unwrap_or_default()}));
+        let mut add = |name: String, wrong: Option<String>| {
+            out.push(json!({"name": name, "ok": wrong.is_none(), "detail": wrong.unwrap_or_default()}))
+        };
         let tree = self.tree(s.run);
         let mut paths = vec![];
         if let Some(sha) = start {
             let changed = git::changed(&tree, sha)?;
             if !s.step.writes_code() {
                 // A reader that wrote something: drop it and go on.
-                if !changed.is_empty() { git::reset(&tree, sha)?; }
+                if !changed.is_empty() {
+                    git::reset(&tree, sha)?;
+                }
             } else {
                 let deny = git::globs(&h.deny_paths)?;
-                let allow: Vec<globset::GlobSet> = [&snap_allow(s, u), &u.add.harness.allow_paths].iter().filter(|l| !l.is_empty()).map(|l| git::globs(l)).collect::<Result<_>>()?;
-                let bad: Vec<String> = changed.iter().map(|c| c.path.clone()).filter(|p| deny.is_match(p) || allow.iter().any(|a| !a.is_match(p))).collect();
-                for p in &bad { git::restore(&tree, sha, p)?; }
-                if !h.deny_paths.is_empty() || !allow.is_empty() { add(say("허용된 경로만 바꿈", "Only allowed paths changed"), (!bad.is_empty()).then(|| format!("These files may not be changed here. The changes were undone: {}", bad.join(", ")))) }
-                let gone: Vec<&str> = changed.iter().filter(|c| c.kind == "delete" && is_test(&c.path)).map(|c| c.path.as_str()).collect();
-                add(say("테스트를 지우지 않음", "No test was removed"), (!gone.is_empty()).then(|| format!("Existing tests may not be deleted. Bring back: {}", gone.join(", "))));
+                let allow: Vec<globset::GlobSet> = [&snap_allow(s, u), &u.add.harness.allow_paths]
+                    .iter()
+                    .filter(|l| !l.is_empty())
+                    .map(|l| git::globs(l))
+                    .collect::<Result<_>>()?;
+                let bad: Vec<String> = changed
+                    .iter()
+                    .map(|c| c.path.clone())
+                    .filter(|p| deny.is_match(p) || allow.iter().any(|a| !a.is_match(p)))
+                    .collect();
+                for p in &bad {
+                    git::restore(&tree, sha, p)?;
+                }
+                if !h.deny_paths.is_empty() || !allow.is_empty() {
+                    add(
+                        say("허용된 경로만 바꿈", "Only allowed paths changed"),
+                        (!bad.is_empty()).then(|| {
+                            format!("These files may not be changed here. The changes were undone: {}", bad.join(", "))
+                        }),
+                    )
+                }
+                let gone: Vec<&str> = changed
+                    .iter()
+                    .filter(|c| c.kind == "delete" && is_test(&c.path))
+                    .map(|c| c.path.as_str())
+                    .collect();
+                add(
+                    say("테스트를 지우지 않음", "No test was removed"),
+                    (!gone.is_empty())
+                        .then(|| format!("Existing tests may not be deleted. Bring back: {}", gone.join(", "))),
+                );
                 let lines: u32 = changed.iter().map(|c| c.added + c.removed).sum();
-                if let Some(m) = h.max_files { add(say(&format!("파일 {m}개 이하"), &format!("At most {m} files")), (changed.len() > m as usize).then(|| format!("{} files changed. Make the change smaller.", changed.len()))) }
-                if let Some(m) = h.max_lines { add(say(&format!("{m}줄 이하"), &format!("At most {m} lines")), (lines > m).then(|| format!("{lines} lines changed. Make the change smaller."))) }
+                if let Some(m) = h.max_files {
+                    add(
+                        say(&format!("파일 {m}개 이하"), &format!("At most {m} files")),
+                        (changed.len() > m as usize)
+                            .then(|| format!("{} files changed. Make the change smaller.", changed.len())),
+                    )
+                }
+                if let Some(m) = h.max_lines {
+                    add(
+                        say(&format!("{m}줄 이하"), &format!("At most {m} lines")),
+                        (lines > m).then(|| format!("{lines} lines changed. Make the change smaller.")),
+                    )
+                }
                 let mut leaks = vec![];
                 for c in changed.iter().filter(|c| c.added > 0 && !bad.contains(&c.path)) {
-                    for l in git::diff(&tree, sha, &c.path)?.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++")) { if let Some(what) = leaked(l) { leaks.push(format!("{}: {what}", c.path)); break } }
+                    for l in
+                        git::diff(&tree, sha, &c.path)?.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+                    {
+                        if let Some(what) = leaked(l) {
+                            leaks.push(format!("{}: {what}", c.path));
+                            break;
+                        }
+                    }
                 }
-                add(say("키나 토큰이 섞이지 않음", "No key or token in the change"), (!leaks.is_empty()).then(|| format!("Remove these from the change: {}", leaks.join(", "))));
+                add(
+                    say("키나 토큰이 섞이지 않음", "No key or token in the change"),
+                    (!leaks.is_empty()).then(|| format!("Remove these from the change: {}", leaks.join(", "))),
+                );
                 paths = changed.into_iter().map(|c| c.path).collect();
             }
         }
         for r in &h.require {
-            let empty = match &result[r] { Value::Array(a) => a.is_empty(), Value::String(t) => t.trim().is_empty(), _ => true };
-            add(say(&format!("`{r}` 항목을 채움"), &format!("`{r}` is filled in")), empty.then(|| format!("`{r}` is empty. This agent always has to fill it in.")));
+            let empty = match &result[r] {
+                Value::Array(a) => a.is_empty(),
+                Value::String(t) => t.trim().is_empty(),
+                _ => true,
+            };
+            let (ko, en) = match r.as_str() {
+                "conclusion" => ("결론", "conclusion"),
+                "body" => ("본문", "body"),
+                "risks" => ("위험", "risks"),
+                "checks" => ("확인한 것", "checks"),
+                "files" => ("파일", "files"),
+                "decisions" => ("정할 것", "choices"),
+                x => (x, x),
+            };
+            add(
+                say(&format!("{ko} 항목을 채움"), &format!("The {en} are filled in")),
+                empty.then(|| format!("`{r}` is empty. This agent always has to fill it in.")),
+            );
         }
         if !h.checks.is_empty() && out.iter().all(|c| c["ok"] == true) {
             // Checks can read what was handed in, so a reviewer can have checks as well.
             let dir = tempfile_dir(&self.data)?;
             std::fs::write(dir.join("result.json"), result.to_string())?;
             std::fs::write(dir.join("changed.txt"), paths.join("\n"))?;
-            let env: BTreeMap<String, String> = [("WEIR_RESULT", "result.json"), ("WEIR_CHANGED", "changed.txt")].map(|(k, f)| (k.to_string(), dir.join(f).to_string_lossy().into_owned())).into();
+            let env: BTreeMap<String, String> = [("WEIR_RESULT", "result.json"), ("WEIR_CHANGED", "changed.txt")]
+                .map(|(k, f)| (k.to_string(), dir.join(f).to_string_lossy().into_owned()))
+                .into();
             for c in &h.checks {
-                if s.token.is_cancelled() { break }
+                if s.token.is_cancelled() {
+                    break;
+                }
                 let cmd = self.repo_command(s, &c.run)?;
                 // This repository has no such command, so there is nothing to check.
-                if cmd.trim().is_empty() { continue }
-                let (end, tail) = self.command(s.run, s.snap, &cmd, env.clone(), 15.0, s.sr, &agent.name, s.token).await?;
-                let wrong = match end { End::Exit(0) => None, End::Timeout => Some(format!("`{cmd}` did not finish within 15 minutes\n{tail}")), _ => Some(format!("```\n{}\n```", prompt::cut(&tail, 8000))) };
-                out.push(json!({"name": c.label(), "ok": wrong.is_none(), "detail": wrong.unwrap_or_default(), "run": cmd}));
+                if cmd.trim().is_empty() {
+                    continue;
+                }
+                let (end, tail) =
+                    self.command(s.run, s.snap, &cmd, env.clone(), 15.0, s.sr, &agent.name, s.token).await?;
+                let wrong = match end {
+                    End::Exit(0) => None,
+                    End::Timeout => Some(format!("`{cmd}` did not finish within 15 minutes\n{tail}")),
+                    _ => Some(format!("```\n{}\n```", prompt::cut(&tail, 8000))),
+                };
+                out.push(
+                    json!({"name": c.label(), "ok": wrong.is_none(), "detail": wrong.unwrap_or_default(), "run": cmd}),
+                );
             }
             let _ = std::fs::remove_dir_all(&dir);
-            if let (Some(sha), false) = (start, s.step.writes_code()) { git::reset(&tree, sha)?; }
+            if let (Some(sha), false) = (start, s.step.writes_code()) {
+                git::reset(&tree, sha)?;
+            }
         }
         Ok(out)
     }
 }
 
-fn snap_allow(s: &Scene, u: &AgentUse) -> Vec<String> { s.snap.agents.get(&u.uses).map(|a| a.harness.allow_paths.clone()).unwrap_or_default() }
+fn snap_allow(s: &Scene, u: &AgentUse) -> Vec<String> {
+    s.snap.agents.get(&u.uses).map(|a| a.harness.allow_paths.clone()).unwrap_or_default()
+}
 
 /// Outside the hidden app folder, because the sandboxed check has to read it.
-fn tempfile_dir(_: &std::path::Path) -> Result<std::path::PathBuf> { let d = std::env::temp_dir().join(format!("weir-{}", uuid::Uuid::now_v7())); std::fs::create_dir(&d)?; Ok(d) }
+fn tempfile_dir(_: &std::path::Path) -> Result<std::path::PathBuf> {
+    let d = std::env::temp_dir().join(format!("weir-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir(&d)?;
+    Ok(d)
+}
 
 /// Make sure every part of a result is there, whatever the runner gave.
 pub fn tidy(mut v: Value) -> Value {
-    if !v.is_object() { v = json!({}) }
-    for k in ["title", "conclusion", "body"] { if !v[k].is_string() { v[k] = "".into() } }
-    for k in ["decisions", "risks", "checks", "files", "questions", "findings"] { if !v[k].is_array() { v[k] = json!([]) } }
-    if !["pass", "fail"].contains(&v["verdict"].as_str().unwrap_or("")) { v["verdict"] = "none".into() }
+    if !v.is_object() {
+        v = json!({})
+    }
+    for k in ["title", "conclusion", "body"] {
+        if !v[k].is_string() {
+            v[k] = "".into()
+        }
+    }
+    for k in ["decisions", "risks", "checks", "files", "questions", "findings"] {
+        if !v[k].is_array() {
+            v[k] = json!([])
+        }
+    }
+    if !["pass", "fail"].contains(&v["verdict"].as_str().unwrap_or("")) {
+        v["verdict"] = "none".into()
+    }
     v
 }
 
 fn combine(step: &Step, all: &[(String, Value)]) -> Value {
-    let each = |k: &str| -> Vec<Value> { all.iter().flat_map(|(n, v)| v[k].as_array().cloned().unwrap_or_default().into_iter().map(move |mut x| { if x.is_object() { x["by"] = n.clone().into() } x })).collect() };
+    let each = |k: &str| -> Vec<Value> {
+        all.iter()
+            .flat_map(|(n, v)| {
+                v[k].as_array().cloned().unwrap_or_default().into_iter().map(move |mut x| {
+                    if x.is_object() {
+                        x["by"] = n.clone().into()
+                    }
+                    x
+                })
+            })
+            .collect()
+    };
     json!({
         "title": step.title(), "conclusion": all.iter().map(|(n, v)| format!("{n}: {}", text(&v["conclusion"]))).collect::<Vec<_>>().join(" "),
         "body": all.iter().map(|(n, v)| format!("## {n}\n\n{}", text(&v["body"]))).collect::<Vec<_>>().join("\n\n"),
@@ -371,10 +795,40 @@ fn combine(step: &Step, all: &[(String, Value)]) -> Value {
 }
 
 async fn fetch(url: &str) -> Result<String> {
-    if !url.starts_with("https://") { bail!("context addresses have to start with https://") }
+    if !url.starts_with("https://") {
+        bail!("context addresses have to start with https://")
+    }
     let mut out = String::new();
-    let argv = ["/usr/bin/curl", "-q", "-sSL", "--proto", "=https", "--max-time", "20", "--max-filesize", "2000000", "--fail", "--", url].map(String::from).into();
-    let end = crate::proc::run(crate::proc::Job { argv, dir: std::env::temp_dir(), limit: Duration::from_secs(25), ..Default::default() }, &CancellationToken::new(), |s, l| { if s == crate::proc::Stream::Out { out.push_str(l); out.push('\n') } false }).await?;
-    if end != End::Exit(0) { bail!("could not read {url}") }
+    let argv = [
+        "/usr/bin/curl",
+        "-q",
+        "-sSL",
+        "--proto",
+        "=https",
+        "--max-time",
+        "20",
+        "--max-filesize",
+        "2000000",
+        "--fail",
+        "--",
+        url,
+    ]
+    .map(String::from)
+    .into();
+    let end = crate::proc::run(
+        crate::proc::Job { argv, dir: std::env::temp_dir(), limit: Duration::from_secs(25), ..Default::default() },
+        &CancellationToken::new(),
+        |s, l| {
+            if s == crate::proc::Stream::Out {
+                out.push_str(l);
+                out.push('\n')
+            }
+            false
+        },
+    )
+    .await?;
+    if end != End::Exit(0) {
+        bail!("could not read {url}")
+    }
     Ok(out)
 }

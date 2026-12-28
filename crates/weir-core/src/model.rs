@@ -10,7 +10,9 @@ use serde_json::{Map, Value};
 
 pub type Obj = Map<String, Value>;
 
-fn is_default<T: Default + PartialEq>(v: &T) -> bool { *v == T::default() }
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -56,7 +58,11 @@ pub struct Trigger {
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum StartFrom { #[default] Now, Existing }
+pub enum StartFrom {
+    #[default]
+    Now,
+    Existing,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -126,27 +132,45 @@ pub struct Step {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum RunMode { Parallel, Sequence }
+pub enum RunMode {
+    Parallel,
+    Sequence,
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Pass { All, Any }
+pub enum Pass {
+    All,
+    Any,
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Writes { None, Code }
+pub enum Writes {
+    None,
+    Code,
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Mode { Enforce, Observe }
+pub enum Mode {
+    Enforce,
+    Observe,
+}
 
 /// How many people must approve: `1`, `0`, or `risk` to decide from the change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Seats { Count(u8), Risk }
+pub enum Seats {
+    Count(u8),
+    Risk,
+}
 
 impl Serialize for Seats {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        match self { Seats::Count(n) => s.serialize_u8(*n), Seats::Risk => s.serialize_str("risk") }
+        match self {
+            Seats::Count(n) => s.serialize_u8(*n),
+            Seats::Risk => s.serialize_str("risk"),
+        }
     }
 }
 impl<'de> Deserialize<'de> for Seats {
@@ -154,13 +178,23 @@ impl<'de> Deserialize<'de> for Seats {
         struct V;
         impl de::Visitor<'_> for V {
             type Value = Seats;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("0, 1 or `risk`") }
-            fn visit_u64<E: de::Error>(self, n: u64) -> Result<Seats, E> {
-                if n <= 1 { Ok(Seats::Count(n as u8)) } else { Err(E::custom("one app has one approver, so seats is 0, 1 or `risk`")) }
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("0, 1 or `risk`")
             }
-            fn visit_i64<E: de::Error>(self, n: i64) -> Result<Seats, E> { self.visit_u64(u64::try_from(n).unwrap_or(99)) }
+            fn visit_u64<E: de::Error>(self, n: u64) -> Result<Seats, E> {
+                if n <= 1 {
+                    Ok(Seats::Count(n as u8))
+                } else {
+                    Err(E::custom("one app has one approver, so seats is 0, 1 or `risk`"))
+                }
+            }
+            fn visit_i64<E: de::Error>(self, n: i64) -> Result<Seats, E> {
+                self.visit_u64(u64::try_from(n).unwrap_or(99))
+            }
             fn visit_str<E: de::Error>(self, s: &str) -> Result<Seats, E> {
-                if s == "risk" { return Ok(Seats::Risk) }
+                if s == "risk" {
+                    return Ok(Seats::Risk);
+                }
                 s.parse().map_err(|_| E::custom("seats is 0, 1 or `risk`")).and_then(|n| self.visit_u64(n))
             }
         }
@@ -178,11 +212,17 @@ pub struct OnFail {
     #[serde(default)]
     pub then: Then,
 }
-fn two() -> u32 { 2 }
+fn two() -> u32 {
+    2
+}
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Then { #[default] Ask, Stop }
+pub enum Then {
+    #[default]
+    Ask,
+    Stop,
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -205,12 +245,21 @@ impl<'de> Deserialize<'de> for AgentUse {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct Full { #[serde(rename = "use")] uses: String, #[serde(default)] add: AgentAdd }
+        struct Full {
+            #[serde(rename = "use")]
+            uses: String,
+            #[serde(default)]
+            add: AgentAdd,
+        }
         struct V;
         impl<'de> de::Visitor<'de> for V {
             type Value = AgentUse;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("`agent@version` or `{ use, add }`") }
-            fn visit_str<E>(self, s: &str) -> Result<AgentUse, E> { Ok(AgentUse { uses: s.into(), add: AgentAdd::default() }) }
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("`agent@version` or `{ use, add }`")
+            }
+            fn visit_str<E>(self, s: &str) -> Result<AgentUse, E> {
+                Ok(AgentUse { uses: s.into(), add: AgentAdd::default() })
+            }
             fn visit_map<A: de::MapAccess<'de>>(self, m: A) -> Result<AgentUse, A::Error> {
                 let f = Full::deserialize(de::value::MapAccessDeserializer::new(m))?;
                 Ok(AgentUse { uses: f.uses, add: f.add })
@@ -270,17 +319,29 @@ pub struct Harness {
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
-pub struct Check { #[serde(skip_serializing_if = "is_default")] pub name: String, pub run: String }
+pub struct Check {
+    #[serde(skip_serializing_if = "is_default")]
+    pub name: String,
+    pub run: String,
+}
 impl<'de> Deserialize<'de> for Check {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct Full { #[serde(default)] name: String, run: String }
+        struct Full {
+            #[serde(default)]
+            name: String,
+            run: String,
+        }
         struct V;
         impl<'de> de::Visitor<'de> for V {
             type Value = Check;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("a command or `{ name, run }`") }
-            fn visit_str<E>(self, s: &str) -> Result<Check, E> { Ok(Check { name: String::new(), run: s.into() }) }
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a command or `{ name, run }`")
+            }
+            fn visit_str<E>(self, s: &str) -> Result<Check, E> {
+                Ok(Check { name: String::new(), run: s.into() })
+            }
             fn visit_map<A: de::MapAccess<'de>>(self, m: A) -> Result<Check, A::Error> {
                 let f = Full::deserialize(de::value::MapAccessDeserializer::new(m))?;
                 Ok(Check { name: f.name, run: f.run })
@@ -289,19 +350,41 @@ impl<'de> Deserialize<'de> for Check {
         d.deserialize_any(V)
     }
 }
-impl Check { pub fn label(&self) -> &str { if self.name.is_empty() { &self.run } else { &self.name } } }
+impl Check {
+    pub fn label(&self) -> &str {
+        if self.name.is_empty() { &self.run } else { &self.name }
+    }
+}
 
 impl Harness {
     /// Both sets of limits at once. Lists add up and numbers take the smaller one.
     /// `allow_paths` cannot be merged into one list: a path has to satisfy both.
     pub fn stricter(&self, o: &Harness) -> Harness {
-        let join = |a: &[String], b: &[String]| { let mut v = a.to_vec(); for x in b { if !v.contains(x) { v.push(x.clone()) } } v };
-        let least = |a: Option<u32>, b: Option<u32>| match (a, b) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) };
+        let join = |a: &[String], b: &[String]| {
+            let mut v = a.to_vec();
+            for x in b {
+                if !v.contains(x) {
+                    v.push(x.clone())
+                }
+            }
+            v
+        };
+        let least = |a: Option<u32>, b: Option<u32>| match (a, b) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         let mut checks = self.checks.clone();
-        for c in &o.checks { if !checks.contains(c) { checks.push(c.clone()) } }
+        for c in &o.checks {
+            if !checks.contains(c) {
+                checks.push(c.clone())
+            }
+        }
         Harness {
-            before: join(&self.before, &o.before), checks,
-            max_rounds: least(self.max_rounds, o.max_rounds), max_files: least(self.max_files, o.max_files), max_lines: least(self.max_lines, o.max_lines),
+            before: join(&self.before, &o.before),
+            checks,
+            max_rounds: least(self.max_rounds, o.max_rounds),
+            max_files: least(self.max_files, o.max_files),
+            max_lines: least(self.max_lines, o.max_lines),
             allow_paths: if self.allow_paths.is_empty() { o.allow_paths.clone() } else { self.allow_paths.clone() },
             deny_paths: join(&self.deny_paths, &o.deny_paths),
             network: if o.network == Some(false) { Some(false) } else { self.network },
@@ -326,12 +409,22 @@ impl<'de> Deserialize<'de> for Context {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
-        struct Full { #[serde(default)] name: String, text: Option<String>, file: Option<String>, url: Option<String> }
+        struct Full {
+            #[serde(default)]
+            name: String,
+            text: Option<String>,
+            file: Option<String>,
+            url: Option<String>,
+        }
         struct V;
         impl<'de> de::Visitor<'de> for V {
             type Value = Context;
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("a file path or `{ name, text | file | url }`") }
-            fn visit_str<E>(self, s: &str) -> Result<Context, E> { Ok(Context { file: Some(s.into()), ..Default::default() }) }
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a file path or `{ name, text | file | url }`")
+            }
+            fn visit_str<E>(self, s: &str) -> Result<Context, E> {
+                Ok(Context { file: Some(s.into()), ..Default::default() })
+            }
             fn visit_map<A: de::MapAccess<'de>>(self, m: A) -> Result<Context, A::Error> {
                 let f = Full::deserialize(de::value::MapAccessDeserializer::new(m))?;
                 if [f.text.is_some(), f.file.is_some(), f.url.is_some()].iter().filter(|x| **x).count() != 1 {
@@ -345,7 +438,9 @@ impl<'de> Deserialize<'de> for Context {
 }
 impl Context {
     pub fn label(&self) -> String {
-        if !self.name.is_empty() { return self.name.clone() }
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
         self.file.clone().or_else(|| self.url.clone()).unwrap_or_else(|| "text".into())
     }
 }
@@ -354,11 +449,17 @@ fn one_or_many<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error>
     struct V;
     impl<'de> de::Visitor<'de> for V {
         type Value = Vec<String>;
-        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("text or a list of text") }
-        fn visit_str<E>(self, s: &str) -> Result<Vec<String>, E> { Ok(vec![s.into()]) }
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("text or a list of text")
+        }
+        fn visit_str<E>(self, s: &str) -> Result<Vec<String>, E> {
+            Ok(vec![s.into()])
+        }
         fn visit_seq<A: de::SeqAccess<'de>>(self, mut s: A) -> Result<Vec<String>, A::Error> {
             let mut v = vec![];
-            while let Some(x) = s.next_element()? { v.push(x) }
+            while let Some(x) = s.next_element()? {
+                v.push(x)
+            }
             Ok(v)
         }
     }
@@ -435,7 +536,9 @@ pub struct Repository {
     #[serde(default, skip_serializing_if = "is_default")]
     pub writable: Vec<String>,
 }
-fn main_branch() -> String { "main".into() }
+fn main_branch() -> String {
+    "main".into()
+}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -482,18 +585,45 @@ pub struct Connection {
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
-pub enum Provider { #[default] Claude, Openai }
+pub enum Provider {
+    #[default]
+    Claude,
+    Openai,
+}
 
 /// `extension.yml`.
+/// Text in an extension's manifest: one text, or one for each language (`{ en: …, ko: … }`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Words {
+    One(String),
+    Each(BTreeMap<String, String>),
+}
+impl Default for Words {
+    fn default() -> Self {
+        Words::One(String::new())
+    }
+}
+impl Words {
+    pub fn to(&self, language: &str) -> &str {
+        match self {
+            Words::One(s) => s,
+            Words::Each(m) => {
+                m.get(language).or_else(|| m.get("en")).or_else(|| m.values().next()).map_or("", String::as_str)
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Manifest {
     pub api: u32,
     pub name: String,
     pub version: String,
     #[serde(default)]
-    pub title: String,
+    pub title: Words,
     #[serde(default)]
-    pub description: String,
+    pub description: Words,
     pub run: Vec<String>,
     #[serde(default)]
     pub triggers: Vec<Entry>,
@@ -522,9 +652,9 @@ pub struct Permissions {
 pub struct Entry {
     pub id: String,
     #[serde(default)]
-    pub title: String,
+    pub title: Words,
     #[serde(default)]
-    pub description: String,
+    pub description: Words,
     /// Triggers: `poll` or `webhook`.
     #[serde(default)]
     pub mode: String,
@@ -545,9 +675,9 @@ pub struct Field {
     #[serde(default, rename = "type")]
     pub kind: String,
     #[serde(default)]
-    pub title: String,
+    pub title: Words,
     #[serde(default)]
-    pub help: String,
+    pub help: Words,
     #[serde(default)]
     pub required: bool,
     #[serde(default)]
@@ -558,12 +688,23 @@ pub struct Field {
 
 /// `name@7` or `ext/id@1` split into the name and the version.
 pub fn at(s: &str) -> (&str, Option<u32>) {
-    match s.rsplit_once('@') { Some((n, v)) => (n, v.parse().ok()), None => (s, None) }
+    match s.rsplit_once('@') {
+        Some((n, v)) => (n, v.parse().ok()),
+        None => (s, None),
+    }
 }
 
 impl Step {
-    pub fn is_agent(&self) -> bool { self.uses == "core/agent" }
-    pub fn is_approval(&self) -> bool { self.uses == "core/approval" }
-    pub fn writes_code(&self) -> bool { self.writes == Some(Writes::Code) }
-    pub fn title(&self) -> &str { if self.name.is_empty() { &self.id } else { &self.name } }
+    pub fn is_agent(&self) -> bool {
+        self.uses == "core/agent"
+    }
+    pub fn is_approval(&self) -> bool {
+        self.uses == "core/approval"
+    }
+    pub fn writes_code(&self) -> bool {
+        self.writes == Some(Writes::Code)
+    }
+    pub fn title(&self) -> &str {
+        if self.name.is_empty() { &self.id } else { &self.name }
+    }
 }

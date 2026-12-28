@@ -1,0 +1,520 @@
+import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type Crew, type Kind, type Lane, type Layout, layout, type Node } from "../lib/map";
+import type { Step, Trigger } from "../lib/types";
+import { t } from "../lib/words";
+import { Icon, type IconName } from "./icons";
+import { Button, ProviderMark } from "./parts";
+
+export const KIND_ICON: Record<Kind, IconName> = {
+  agent: "bot",
+  code: "code",
+  gate: "hand",
+  ask: "msg",
+  wait: "clock",
+};
+export const KIND_COLOR: Record<Kind, string> = {
+  agent: "#5b4be0",
+  code: "#107569",
+  gate: "#dc6803",
+  ask: "#026aa2",
+  wait: "#475467",
+};
+export const laneWord = (l: Lane) =>
+  ({ human: t("사람", "People"), agent: t("에이전트", "Agents"), auto: t("자동", "Automatic") })[l];
+export const triggerWord = (use: string) =>
+  (
+    ({ "core/manual": t("직접 시작", "Started by hand"), "core/schedule": t("예약", "Schedule") }) as Record<
+      string,
+      string
+    >
+  )[use] ??
+  use.split("/")[1]?.split("@")[0] ??
+  use;
+
+export function noteOf(s: Step): string {
+  switch (s.use) {
+    case "core/approval":
+      return s.seats === "risk"
+        ? t("위험한 변경만 승인", "Only risky changes")
+        : s.seats === 0
+          ? t("승인 없이 지나감", "Passes on its own")
+          : t("산출물을 보고 승인", "Looks at it and approves");
+    case "core/command":
+      return String(s.with?.run ?? "").replace(/\$\{\{\s*repository\.commands\.(\w+)\s*\}\}/, (_, k) =>
+        t(`레포지토리의 ${k} 명령`, `The repository's ${k} command`),
+      );
+    case "core/http":
+      return `${s.with?.method ?? "GET"} ${s.with?.url ?? ""}`;
+    case "core/ask":
+      return String(s.with?.question ?? "");
+    case "core/wait":
+      return String(s.with?.for ?? "");
+    case "core/agent":
+      return (s.agents?.length ?? 0) > 1
+        ? s.run === "sequence"
+          ? t("차례로", "One by one")
+          : t("동시에", "At once")
+        : "";
+    default:
+      return s.use.split("@")[0];
+  }
+}
+export const makeLayout = (steps: Step[], triggers: Trigger[], crew: (use: string) => Crew, fold?: number): Layout =>
+  layout(
+    steps,
+    triggers,
+    crew,
+    {
+      note: noteOf,
+      start: (x) => triggerWord(x.use),
+      back: (s) =>
+        t(`실패하면 되돌아감, ${s.on_fail?.max ?? 2}번까지`, `Back on failure, up to ${s.on_fail?.max ?? 2}×`),
+      review: () => t("의견을 반영하면 다시 검사", "Checked again after a change"),
+      away: (to) => t(`${to.name || to.id} 스텝으로 되돌아감`, `Goes back to ${to.name || to.id}`),
+    },
+    fold,
+  );
+
+export interface MapProps {
+  steps: Step[];
+  triggers: Trigger[];
+  crew: (use: string) => Crew;
+  selected?: string;
+  onSelect?: (id: string) => void;
+  status?: Record<string, string>;
+  onAdd?: (after: string | null, at: { x: number; y: number }) => void;
+  adding?: string | null;
+  tools?: ReactNode;
+  children?: (place: (x: number, y: number) => { left: number; top: number }) => ReactNode;
+  still?: boolean;
+}
+
+/** The same picture in the editor, in a run and in a template. */
+export function PipelineMap({
+  steps,
+  triggers,
+  crew,
+  selected,
+  onSelect,
+  status,
+  onAdd,
+  adding,
+  tools,
+  children,
+  still,
+}: MapProps) {
+  const box = useRef<HTMLDivElement>(null),
+    [size, setSize] = useState({ w: 0, h: 0 });
+  // Of all the ways to fold it, take the one that can be drawn largest in this window.
+  const l = useMemo(() => {
+    if (still) steps = steps.map((s) => ({ ...s, group: undefined }));
+    let best = makeLayout(steps, triggers, crew, still ? 12 : undefined);
+    if (!size.w) return best;
+    const scale = (x: Layout) => Math.min(1, (size.w - 20) / x.width, (size.h - (still ? 10 : 60)) / x.height);
+    for (const fold of still ? [7, 5, 4] : [5, 4, 3]) {
+      const x = makeLayout(steps, triggers, crew, fold);
+      if (scale(x) > scale(best) * 1.04) best = x;
+    }
+    return best;
+  }, [steps, triggers, crew, size, still]);
+  const world = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ x: 12, y: 8, k: 1 });
+  const v = useRef(view);
+  v.current = view;
+  const touched = useRef(false);
+  const fit = useCallback(() => {
+    const b = box.current;
+    if (!b || !b.clientWidth) return;
+    const room = b.clientHeight - (still ? 10 : 60),
+      k = Math.min(1, Math.max(still ? 0.25 : 0.6, Math.min((b.clientWidth - 20) / l.width, room / l.height)));
+    setView({ k, x: Math.max(6, (b.clientWidth - l.width * k) / 2), y: Math.max(5, (room - l.height * k) / 2.4) });
+  }, [l.width, l.height, still]);
+  useLayoutEffect(() => {
+    if (!touched.current) fit();
+  }, [fit]);
+  useEffect(() => {
+    const b = box.current!;
+    const o = new ResizeObserver(() => {
+      if (!touched.current)
+        setSize((s) =>
+          Math.abs(s.w - b.clientWidth) + Math.abs(s.h - b.clientHeight) > 8
+            ? { w: b.clientWidth, h: b.clientHeight }
+            : s,
+        );
+    });
+    o.observe(b);
+    return () => o.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    if (box.current) setSize({ w: box.current.clientWidth, h: box.current.clientHeight });
+  }, []);
+  const zoom = (by: number, cx?: number, cy?: number) => {
+    touched.current = true;
+    const b = box.current!,
+      { x, y, k } = v.current,
+      n = Math.min(1.6, Math.max(0.3, k * by)),
+      px = cx ?? b.clientWidth / 2,
+      py = cy ?? b.clientHeight / 2;
+    setView({ k: n, x: px - ((px - x) / k) * n, y: py - ((py - y) / k) * n });
+  };
+  useEffect(() => {
+    const b = box.current!;
+    if (still) return;
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      touched.current = true;
+      if (e.ctrlKey || e.metaKey) {
+        const r = b.getBoundingClientRect();
+        zoom(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+      } else setView((s) => ({ ...s, x: s.x - e.deltaX, y: s.y - e.deltaY }));
+    };
+    b.addEventListener("wheel", wheel, { passive: false });
+    return () => b.removeEventListener("wheel", wheel);
+  }, [still]);
+  const drag = (e: React.PointerEvent) => {
+    if (still || e.button !== 0 || (e.target as HTMLElement).closest("button, .pop, .map-tools")) return;
+    const b = box.current!,
+      from = { x: e.clientX - v.current.x, y: e.clientY - v.current.y };
+    b.setPointerCapture(e.pointerId);
+    b.classList.add("drag-on");
+    touched.current = true;
+    const move = (m: PointerEvent) => setView((s) => ({ ...s, x: m.clientX - from.x, y: m.clientY - from.y }));
+    const up = () => {
+      b.classList.remove("drag-on");
+      b.removeEventListener("pointermove", move);
+    };
+    b.addEventListener("pointermove", move);
+    b.addEventListener("pointerup", up, { once: true });
+    b.addEventListener("pointercancel", up, { once: true });
+  };
+  const lanes = useMemo(() => {
+    const n = { human: 0, agent: 0, auto: 0 };
+    l.nodes.forEach((x) => n[x.lane]++);
+    return n;
+  }, [l]);
+  return (
+    <div ref={box} className="map" onPointerDown={drag}>
+      <div
+        ref={world}
+        className="world"
+        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})`, width: l.width, height: l.height }}
+      >
+        <Scene l={l} selected={selected} onSelect={onSelect} status={status} />
+        {onAdd &&
+          l.nodes.map((n) => {
+            const e = l.edges.find((x) => !x.back && x.from === n.id);
+            const x = e ? e.px : n.x + n.w + 16,
+              y = e ? e.py : n.y + 22;
+            return (
+              <button
+                type="button"
+                key={n.id}
+                className="plus"
+                style={{ left: x, top: y }}
+                aria-expanded={adding === n.id}
+                aria-label={t(`${n.name} 다음에 넣기`, `Add after ${n.name}`)}
+                onClick={() => onAdd(n.id, { x, y })}
+              >
+                <Icon name="plus" size={11} width={3} />
+              </button>
+            );
+          })}
+        {onAdd && !l.nodes.length && (
+          <button
+            type="button"
+            className="plus"
+            style={{ left: 270, top: 57 }}
+            aria-label={t("첫 스텝 넣기", "Add the first step")}
+            onClick={() => onAdd(null, { x: 270, y: 57 })}
+          >
+            <Icon name="plus" size={11} width={3} />
+          </button>
+        )}
+      </div>
+      {children?.((x, y) => ({
+        left: Math.max(8, Math.min(x * view.k + view.x + 14, (box.current?.clientWidth ?? 900) - 280)),
+        top: Math.max(8, Math.min(y * view.k + view.y + 14, (box.current?.clientHeight ?? 700) - 392)),
+      }))}
+      {!still && (
+        <div className="map-tools left">
+          <Button small kind="ghost" icon="minus" name={t("작게", "Smaller")} onClick={() => zoom(1 / 1.15)} />
+          <span style={{ minWidth: 40, textAlign: "center" }}>{Math.round(view.k * 100)}%</span>
+          <Button small kind="ghost" icon="plus" name={t("크게", "Larger")} onClick={() => zoom(1.15)} />
+          <Button
+            small
+            kind="ghost"
+            icon="fit"
+            name={t("화면에 맞추기", "Fit")}
+            onClick={() => {
+              touched.current = false;
+              const b = box.current!;
+              setSize({ w: b.clientWidth, h: b.clientHeight });
+              fit();
+            }}
+          />
+        </div>
+      )}
+      {!still && (
+        <div className="map-tools right">
+          {tools ??
+            (["human", "agent", "auto"] as Lane[]).map(
+              (k) =>
+                lanes[k] > 0 && (
+                  <span className="key" key={k}>
+                    <i style={{ background: `var(--${k === "auto" ? "auto" : k})` }} />
+                    {laneWord(k)} <b>{lanes[k]}</b>
+                  </span>
+                ),
+            )}
+          {!tools && <span />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const Scene = memo(function Scene({
+  l,
+  selected,
+  onSelect,
+  status,
+}: {
+  l: Layout;
+  selected?: string;
+  onSelect?: (id: string) => void;
+  status?: Record<string, string>;
+}) {
+  const wire = (e: Layout["edges"][number]) => {
+    if (e.back) return "wire back";
+    if (!status) return "wire";
+    const from = e.from ? status[e.from] : "done",
+      to = status[e.to];
+    if (to === "running" || to === "sleeping") return "wire now";
+    return (from === "done" || from === "skipped") && to && to !== "later" ? "wire past" : "wire";
+  };
+  return (
+    <>
+      {l.bands.flatMap((b) =>
+        b.lanes.map((x) => (
+          <div
+            key={`${b.y}${x.lane}`}
+            className={`lane ${x.lane}`}
+            style={{ top: x.y, height: x.h, width: l.width - 24 }}
+          >
+            <span>{laneWord(x.lane)}</span>
+          </div>
+        )),
+      )}
+      {l.bands.map(
+        (b) =>
+          b.name && (
+            <h3 key={b.y} className="band" style={{ top: b.y }}>
+              {b.name}
+            </h3>
+          ),
+      )}
+      <svg
+        aria-hidden
+        width={l.width}
+        height={l.height}
+        style={{ position: "absolute", left: 0, top: 0, overflow: "visible" }}
+      >
+        <defs>
+          <Arrow id="a" c="var(--wire)" />
+          <Arrow id="b" c="var(--human)" />
+          <Arrow id="g" c="var(--go)" />
+        </defs>
+        {l.edges.map((e, i) => {
+          const c = wire(e);
+          return <path key={i} d={e.d} className={c} markerEnd={`url(#${e.back ? "b" : c === "wire" ? "a" : "g"})`} />;
+        })}
+      </svg>
+      {l.starts.map((s) => (
+        <div key={s.id} className="start" style={{ left: s.x, top: s.y, width: s.w, height: s.h }}>
+          <i>
+            <Icon name="play" size={12} width={2.25} />
+          </i>
+          <span className="cut">{s.name}</span>
+        </div>
+      ))}
+      {l.nodes.map((n) => (
+        <NodeBox
+          key={n.id}
+          n={n}
+          on={selected === n.id}
+          status={status ? (status[n.id] ?? "later") : ""}
+          onSelect={onSelect}
+        />
+      ))}
+      {l.edges.map(
+        (e, i) =>
+          e.label && (
+            <span key={i} className="wire-name" style={{ left: e.lx, top: e.ly }}>
+              {e.label}
+            </span>
+          ),
+      )}
+    </>
+  );
+});
+const Arrow = ({ id, c }: { id: string; c: string }) => (
+  <marker
+    id={id}
+    viewBox="0 0 10 10"
+    refX="8.5"
+    refY="5"
+    markerWidth="7"
+    markerHeight="7"
+    markerUnits="userSpaceOnUse"
+    orient="auto-start-reverse"
+  >
+    <path d="M0 0.5L9 5L0 9.5z" fill={c} />
+  </marker>
+);
+
+const statusIcon: Record<string, ReactNode> = {
+  done: <Icon name="check" size={14} width={2.5} />,
+  running: <span className="spin" />,
+  sleeping: <Icon name="clock" size={14} />,
+  waiting: <Icon name="hand" size={14} width={2} />,
+  failed: <Icon name="alert" size={14} width={2} />,
+  unclear: <Icon name="alert" size={14} width={2} />,
+};
+const NodeBox = memo(function NodeBox({
+  n,
+  on,
+  status,
+  onSelect,
+}: {
+  n: Node;
+  on: boolean;
+  status: string;
+  onSelect?: (id: string) => void;
+}) {
+  const word =
+    {
+      done: t("끝남", "done"),
+      running: t("일하는 중", "working"),
+      waiting: t("사람을 기다림", "waiting for a person"),
+      failed: t("실패", "failed"),
+      skipped: t("건너뜀", "skipped"),
+    }[status] ?? "";
+  return (
+    <button
+      type="button"
+      className={`node ${n.kind} ${on ? "on" : ""} ${status ? `st-${status === "unclear" ? "failed" : status}` : ""}`}
+      style={{ left: n.x, top: n.y, width: n.w, minHeight: n.h }}
+      aria-pressed={on}
+      aria-label={`${n.name}, ${laneWord(n.lane)}${word ? `, ${word}` : ""}`}
+      onClick={() => onSelect?.(n.id)}
+    >
+      <header>
+        <i>
+          <Icon name={KIND_ICON[n.kind]} size={14} width={2} />
+        </i>
+        <b className="cut">{n.name}</b>
+        {statusIcon[status] ??
+          (n.lock && (
+            <span style={{ color: "var(--ink3)" }} title={t("팀 표준이 정한 스텝", "Required by the team standard")}>
+              <Icon name="lock" size={13} width={2} />
+            </span>
+          ))}
+      </header>
+      {n.crew.map((c, i) => (
+        <span key={i} className="who">
+          <ProviderMark provider={c.provider} />
+          <span>
+            <b className="cut">{c.name}</b>
+            <small className="cut">{c.model}</small>
+          </span>
+        </span>
+      ))}
+      {n.kind === "agent" && !n.crew.length && (
+        <span className="tip">{t("에이전트를 넣어 주세요", "Add an agent")}</span>
+      )}
+      {n.note && status !== "skipped" && (
+        <span className="tip cut" title={n.note}>
+          {n.note}
+        </span>
+      )}
+      {n.away && status !== "skipped" && (
+        <span className="tip away cut" title={n.away}>
+          <Icon name="undo" size={12} width={2} />
+          {n.away}
+        </span>
+      )}
+      {status === "skipped" && <span className="tip">{t("건너뜀", "Skipped")}</span>}
+    </button>
+  );
+});
+
+/** The map as a picture of its own, for documents and pull requests. */
+export function toSvg(l: Layout, title: string): string {
+  const x = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  const c = {
+    ground: "#0e1014",
+    line: "#2a2f38",
+    ink: "#eceef2",
+    dim: "#99a1af",
+    human: "#f5a524",
+    agent: "#8b7cff",
+    auto: "#2fbfa9",
+    ask: "#4db5f0",
+    wait: "#99a1af",
+    wire: "#5b6474",
+  };
+  const of = (k: Kind) => (k === "gate" ? c.human : k === "agent" ? c.agent : k === "code" ? c.auto : c[k]),
+    bg = (k: Kind) => ({ gate: "#2b200c", agent: "#1a1838", code: "#0e2624", ask: "#14263a", wait: "#1c2027" })[k];
+  const fit = (s: string, n: number) => {
+    let w = 0,
+      i = 0;
+    for (; i < s.length; i++) {
+      w += s.charCodeAt(i) > 0x2e80 ? 2 : 1.1;
+      if (w > n) return s.slice(0, i) + "…";
+    }
+    return s;
+  };
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${l.width} ${l.height + 16}" width="${l.width}" height="${l.height + 16}" role="img" aria-label="${x(title)}" font-family="-apple-system, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif"><defs>${[
+    ["a", c.wire],
+    ["b", c.human],
+  ]
+    .map(
+      ([i, f]) =>
+        `<marker id="${i}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 .5L9 5L0 9.5z" fill="${f}"/></marker>`,
+    )
+    .join("")}</defs><rect width="100%" height="100%" rx="16" fill="${c.ground}"/>${l.bands
+    .map(
+      (b) =>
+        (b.name
+          ? `<text x="14" y="${b.y + 14}" font-size="13" font-weight="600" fill="${c.ink}">${x(b.name)}</text>`
+          : "") +
+        b.lanes
+          .map(
+            (n) =>
+              `<rect x="12" y="${n.y}" width="${l.width - 24}" height="${n.h}" rx="12" fill="${n.lane === "human" ? "#f5a5240d" : "#ffffff05"}" stroke="${n.lane === "human" ? "#f5a52447" : c.line}" stroke-dasharray="4 4"/><text x="24" y="${n.y + 21}" font-size="12" font-weight="600" fill="${c[n.lane]}">${x(laneWord(n.lane))}</text>`,
+          )
+          .join(""),
+    )
+    .join("")}${l.edges
+    .map(
+      (e) =>
+        `<path d="${e.d}" fill="none" stroke="${e.back ? c.human : c.wire}" stroke-width="${e.back ? 1.5 : 1.75}"${e.back ? ' stroke-dasharray="4 4"' : ""} marker-end="url(#${e.back ? "b" : "a"})"/>`,
+    )
+    .join("")}${l.starts
+    .map(
+      (s) =>
+        `<rect x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" rx="17" fill="#1a2a4d" stroke="#5b8cff"/><circle cx="${s.x + 17}" cy="${s.y + 17}" r="11" fill="#2e69f5"/><path d="M${s.x + 14} ${s.y + 12}l8 5l-8 5z" fill="#fff"/><text x="${s.x + 36}" y="${s.y + 21.5}" font-size="12.5" fill="${c.ink}">${x(fit(s.name, 17))}</text>`,
+    )
+    .join("")}${l.nodes
+    .map(
+      (n) =>
+        `<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="13" fill="${bg(n.kind)}" stroke="${of(n.kind)}" stroke-width="1.25"/><rect x="${n.x + 10}" y="${n.y + 10}" width="24" height="24" rx="7" fill="${KIND_COLOR[n.kind]}"/><text x="${n.x + 42}" y="${n.y + 27}" font-size="13.5" font-weight="600" fill="${c.ink}">${x(fit(n.name, 19))}</text>${n.crew.map((m, i) => `<rect x="${n.x + 10}" y="${n.y + 41 + i * 40}" width="${n.w - 20}" height="34" rx="8" fill="#00000038"/><rect x="${n.x + 18}" y="${n.y + 49 + i * 40}" width="18" height="18" rx="5" fill="${m.provider === "claude" ? "#b5563a" : m.provider === "openai" ? "#0e8a6b" : "#5b6474"}"/><text x="${n.x + 27}" y="${n.y + 62 + i * 40}" font-size="10.5" font-weight="700" fill="#fff" text-anchor="middle">${m.provider === "claude" ? "C" : m.provider === "openai" ? "O" : "·"}</text><text x="${n.x + 43}" y="${n.y + 55 + i * 40}" font-size="12.5" fill="${c.ink}">${x(fit(m.name, 19))}</text><text x="${n.x + 43}" y="${n.y + 69 + i * 40}" font-size="11" fill="${c.dim}">${x(fit(m.model, 22))}</text>`).join("")}${n.note ? `<text x="${n.x + 11}" y="${n.y + n.h - (n.away ? 34 : 12)}" font-size="12" fill="#aeb5c2">${x(fit(n.note, 27))}</text>` : ""}${n.away ? `<text x="${n.x + 11}" y="${n.y + n.h - 12}" font-size="12" fill="#f3c06a">${x(fit(n.away, 27))}</text>` : ""}`,
+    )
+    .join("")}${l.edges
+    .filter((e) => e.label)
+    .map((e) => {
+      const w = [...e.label!].reduce((a, ch) => a + (ch.charCodeAt(0) > 0x2e80 ? 11 : 6.2), 14);
+      return `<rect x="${e.lx! - w / 2}" y="${e.ly! - 8.5}" width="${w}" height="17" rx="6" fill="${c.ground}"/><text x="${e.lx}" y="${e.ly! + 4}" font-size="11.5" fill="#f3c06a" text-anchor="middle">${x(e.label!)}</text>`;
+    })
+    .join("")}</svg>`;
+}

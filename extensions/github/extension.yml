@@ -2,18 +2,18 @@ api: 1
 name: github
 version: 1.0.0
 title: GitHub
-description: Pull requests, checks and issues through the gh command line tool.
+description: { en: "Pull requests, checks and issues through the gh command line tool.", ko: "gh 명령으로 PR, 검사, 이슈를 다룹니다." }
 run: [node, main.mjs]
 
 triggers:
   - id: issue
-    title: GitHub issue
-    description: When an open issue gets a label
+    title: { en: "GitHub issue", ko: "GitHub 이슈" }
+    description: { en: "When an open issue gets a label", ko: "열린 이슈에 라벨이 붙으면" }
     mode: poll
     every: 5m
     config:
-      repo:  { type: string, title: Repository, help: owner/name, required: true }
-      label: { type: string, title: Label, default: weir }
+      repo:  { type: string, title: { en: "Repository", ko: "레포지토리" }, help: owner/name, required: true }
+      label: { type: string, title: { en: "Label", ko: "라벨" }, default: weir }
     output:
       number: { type: number }
       title:  { type: string }
@@ -22,26 +22,26 @@ triggers:
 
 steps:
   - id: pr
-    title: Open a pull request
-    description: Pushes the branch and opens a draft, or updates the one that is there
+    title: { en: "Open a pull request", ko: "PR 만들기" }
+    description: { en: "Pushes the branch and opens a draft, or updates the one that is there", ko: "브랜치를 올리고 초안 PR을 엽니다. 이미 있으면 고칩니다" }
     changes_outside: true
     config:
-      title: { type: string, title: Title, help: The title of the run when empty }
-      draft: { type: boolean, title: Open as a draft, default: true }
+      title: { type: string, title: { en: "Title", ko: "제목" }, help: { en: "The title of the run when empty", ko: "비우면 업무 제목" } }
+      draft: { type: boolean, title: { en: "Open as a draft", ko: "초안으로 열기" }, default: true }
     output:
       number: { type: number }
       url:    { type: string }
   - id: checks
-    title: Wait for the checks
-    description: Goes on when every check of the pull request has passed
+    title: { en: "Wait for the checks", ko: "PR 검사 기다리기" }
+    description: { en: "Goes on when every check of the pull request has passed", ko: "PR의 모든 검사가 통과하면 이어 갑니다" }
     config:
-      none_ok: { type: boolean, title: Go on when the repository has no checks, default: true }
+      none_ok: { type: boolean, title: { en: "Go on when the repository has no checks", ko: "검사가 없는 레포지토리면 그냥 이어 감" }, default: true }
   - id: merge
-    title: Merge the pull request
-    description: Merges exactly the commit that was approved
+    title: { en: "Merge the pull request", ko: "PR 병합" }
+    description: { en: "Merges exactly the commit that was approved", ko: "승인한 그 커밋만 병합합니다" }
     changes_outside: true
     config:
-      method: { type: string, title: How, enum: [squash, merge, rebase], default: squash }
+      method: { type: string, title: { en: "How", ko: "방식" }, enum: [squash, merge, rebase], default: squash }
 
 permissions:
   network: [github.com, api.github.com]

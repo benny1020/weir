@@ -19,13 +19,26 @@ use crate::store::{after, now, stamp};
 use crate::ws::Snapshot;
 
 /// The same trigger with the same settings keeps its place. Other settings start fresh.
-pub fn key(t: &Trigger) -> String { let h = Sha256::digest(json!([t.uses, t.with]).to_string()); format!("{}#{}", at(&t.uses).0, h[..6].iter().map(|b| format!("{b:02x}")).collect::<String>()) }
+pub fn key(t: &Trigger) -> String {
+    let h = Sha256::digest(json!([t.uses, t.with]).to_string());
+    format!("{}#{}", at(&t.uses).0, h[..6].iter().map(|b| format!("{b:02x}")).collect::<String>())
+}
 
-pub struct NewRun<'a> { pub snap: &'a Snapshot, pub number: i64, pub source: &'a str, pub title: String, pub inputs: Value, pub event: Value, pub test: bool }
+pub struct NewRun<'a> {
+    pub snap: &'a Snapshot,
+    pub number: i64,
+    pub source: &'a str,
+    pub title: String,
+    pub inputs: Value,
+    pub event: Value,
+    pub test: bool,
+}
 
 pub fn queue(t: &Transaction, n: &NewRun) -> Result<i64> {
     let title = n.title.lines().next().unwrap_or("").trim().chars().take(120).collect::<String>();
-    if title.is_empty() { bail!("give the work a title or a request") }
+    if title.is_empty() {
+        bail!("give the work a title or a request")
+    }
     let st = State { event: n.event.clone(), ..Default::default() };
     t.execute("INSERT INTO runs(pipeline, number, title, status, source, inputs, state, snapshot, repository, test, created_at) VALUES(?1, ?2, ?3, 'queued', ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![n.snap.id, n.number, title, n.source, n.inputs.to_string(), serde_json::to_string(&st)?, serde_json::to_string(n.snap)?, n.snap.repository_id, n.test, now()])?;
@@ -41,11 +54,20 @@ impl Core {
     pub(crate) async fn triggers(self: &Arc<Self>) -> Result<()> {
         for (snap, number) in self.deployed()? {
             for t in &snap.pipeline.triggers {
-                if t.uses == "core/manual" || t.uses == "core/webhook" { continue }
+                if t.uses == "core/manual" || t.uses == "core/webhook" {
+                    continue;
+                }
                 let k = key(t);
-                let row = self.db.row("SELECT * FROM triggers WHERE pipeline = ?1 AND trigger = ?2", params![snap.id, k])?;
-                if row.as_ref().and_then(|r| r["next_at"].as_str()).is_some_and(|n| n > now().as_str()) { continue }
-                let r = if t.uses == "core/schedule" { self.scheduled(&snap, number, t, &k, row.as_ref()) } else { self.poll(&snap, number, t, &k, row.as_ref()).await };
+                let row =
+                    self.db.row("SELECT * FROM triggers WHERE pipeline = ?1 AND trigger = ?2", params![snap.id, k])?;
+                if row.as_ref().and_then(|r| r["next_at"].as_str()).is_some_and(|n| n > now().as_str()) {
+                    continue;
+                }
+                let r = if t.uses == "core/schedule" {
+                    self.scheduled(&snap, number, t, &k, row.as_ref())
+                } else {
+                    self.poll(&snap, number, t, &k, row.as_ref()).await
+                };
                 if let Err(e) = r {
                     // Keep trying, but not every second.
                     self.db.exec("INSERT INTO triggers(pipeline, trigger, error, next_at, last_at) VALUES(?1, ?2, ?3, ?4, ?5) ON CONFLICT(pipeline, trigger) DO UPDATE SET error = ?3, next_at = ?4, last_at = ?5", params![snap.id, k, format!("{e:#}"), after(chrono::Duration::minutes(2)), now()])?;
@@ -58,7 +80,11 @@ impl Core {
 
     fn scheduled(&self, snap: &Snapshot, number: i64, t: &Trigger, k: &str, row: Option<&Value>) -> Result<()> {
         let cron: croner::Cron = text(&t.with["cron"]).parse().map_err(|e| anyhow::anyhow!("{e}"))?;
-        let next = stamp(cron.find_next_occurrence(&chrono::Local::now(), false).map_err(|e| anyhow::anyhow!("{e}"))?.with_timezone(&chrono::Utc));
+        let next = stamp(
+            cron.find_next_occurrence(&chrono::Local::now(), false)
+                .map_err(|e| anyhow::anyhow!("{e}"))?
+                .with_timezone(&chrono::Utc),
+        );
         // However many times it was missed while the app was closed, it runs once.
         let due = row.and_then(|r| r["next_at"].as_str());
         self.db.tx(|tx| {
@@ -67,41 +93,110 @@ impl Core {
         })
     }
 
-    async fn poll(self: &Arc<Self>, snap: &Snapshot, number: i64, t: &Trigger, k: &str, row: Option<&Value>) -> Result<()> {
+    async fn poll(
+        self: &Arc<Self>,
+        snap: &Snapshot,
+        number: i64,
+        t: &Trigger,
+        k: &str,
+        row: Option<&Value>,
+    ) -> Result<()> {
         let (name, id) = split(&t.uses).context("bad trigger")?;
         let x = self.ws.extension(name, snap.ext.get(name).context("extension")?)?;
         let (_, e) = x.entry(id).with_context(|| format!("`{name}` has no trigger `{id}`"))?;
-        if e.mode == "webhook" { return Ok(()) }
+        if e.mode == "webhook" {
+            return Ok(());
+        }
         let cfg = with_defaults(&t.with, &e.config);
-        let every = cfg.get("every").and_then(Value::as_str).and_then(duration).or_else(|| duration(&e.every)).unwrap_or(chrono::Duration::minutes(5)).max(chrono::Duration::seconds(10));
+        let every = cfg
+            .get("every")
+            .and_then(Value::as_str)
+            .and_then(duration)
+            .or_else(|| duration(&e.every))
+            .unwrap_or(chrono::Duration::minutes(5))
+            .max(chrono::Duration::seconds(10));
         let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
         let hide = Redact::new(secrets.values().cloned());
         let none = CancellationToken::new();
         let params = json!({"config": cfg, "cursor": row.map_or(Value::Null, |r| r["cursor"].clone()), "dry_run": false, "context": {"run_id": null, "step_id": null, "attempt": 1, "idempotency_key": k}});
-        let r = call(&x, Call { method: format!("poll:{id}"), params, secrets, limit: Duration::from_secs(120), cancel: &none, track: Some(self.track(0)), on: &mut |_| {} }).await.map_err(|e| anyhow::anyhow!(hide.text(&e.message)))?;
+        let r = call(
+            &x,
+            Call {
+                method: format!("poll:{id}"),
+                params,
+                secrets,
+                limit: Duration::from_secs(120),
+                cancel: &none,
+                track: Some(self.track(0)),
+                on: &mut |_| {},
+            },
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!(hide.text(&e.message)))?;
         // The first look only learns what is already there, or a switched-on trigger would start a run for all of it.
         let first = row.is_none_or(|r| r["primed"] != 1) && t.start_from == StartFrom::Now;
         self.db.tx(|tx| {
             self.enter(tx, snap, number, t, k, &r.emits, first)?;
             tx.execute("INSERT INTO triggers(pipeline, trigger, cursor, next_at, last_at, primed) VALUES(?1, ?2, ?3, ?4, ?5, 1) ON CONFLICT(pipeline, trigger) DO UPDATE SET cursor = ?3, next_at = ?4, last_at = ?5, primed = 1, error = NULL", params![snap.id, k, r.result["cursor"].to_string(), after(every), now()]).map(drop).map_err(Into::into)
         })?;
-        if !r.emits.is_empty() && !first { self.say(json!({"type": "inbox"})) }
+        if !r.emits.is_empty() && !first {
+            self.say(json!({"type": "inbox"}))
+        }
         Ok(())
     }
 
     /// Record events and queue their runs in one go. An event that was seen before does nothing.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn enter(&self, tx: &Transaction, snap: &Snapshot, number: i64, t: &Trigger, k: &str, events: &[Emit], only_note: bool) -> Result<Vec<i64>> {
+    pub(crate) fn enter(
+        &self,
+        tx: &Transaction,
+        snap: &Snapshot,
+        number: i64,
+        t: &Trigger,
+        k: &str,
+        events: &[Emit],
+        only_note: bool,
+    ) -> Result<Vec<i64>> {
         let mut runs = vec![];
         for e in events {
-            if tx.execute("INSERT OR IGNORE INTO events(pipeline, trigger, event, data, created_at) VALUES(?1, ?2, ?3, ?4, ?5)", params![snap.id, k, e.id, e.data.to_string(), now()])? == 0 || only_note { continue }
+            if tx.execute(
+                "INSERT OR IGNORE INTO events(pipeline, trigger, event, data, created_at) VALUES(?1, ?2, ?3, ?4, ?5)",
+                params![snap.id, k, e.id, e.data.to_string(), now()],
+            )? == 0
+                || only_note
+            {
+                continue;
+            }
             let ev = tx.last_insert_rowid();
             let ctx = json!({"event": e.data});
             let mut inputs = serde_json::Map::new();
-            for (n, v) in &t.inputs { inputs.insert(n.clone(), expr::fill(v, &ctx)?); }
-            if !inputs.contains_key("request") { inputs.insert("request".into(), if t.uses == "core/schedule" { snap.pipeline.name.clone().into() } else { serde_json::to_string_pretty(&e.data)?.into() }); }
-            let title = inputs.get("title").map(text).filter(|t| !t.is_empty()).unwrap_or_else(|| text(&inputs["request"]));
-            let id = queue(tx, &NewRun { snap, number, source: at(&t.uses).0, title, inputs: Value::Object(inputs), event: e.data.clone(), test: false })?;
+            for (n, v) in &t.inputs {
+                inputs.insert(n.clone(), expr::fill(v, &ctx)?);
+            }
+            if !inputs.contains_key("request") {
+                inputs.insert(
+                    "request".into(),
+                    if t.uses == "core/schedule" {
+                        snap.pipeline.name.clone().into()
+                    } else {
+                        serde_json::to_string_pretty(&e.data)?.into()
+                    },
+                );
+            }
+            let title =
+                inputs.get("title").map(text).filter(|t| !t.is_empty()).unwrap_or_else(|| text(&inputs["request"]));
+            let id = queue(
+                tx,
+                &NewRun {
+                    snap,
+                    number,
+                    source: at(&t.uses).0,
+                    title,
+                    inputs: Value::Object(inputs),
+                    event: e.data.clone(),
+                    test: false,
+                },
+            )?;
             tx.execute("UPDATE events SET run_id = ?2 WHERE id = ?1", params![ev, id])?;
             runs.push(id);
         }
@@ -112,7 +207,11 @@ impl Core {
     pub async fn deliver(self: &Arc<Self>, n: &Value) -> Result<()> {
         let id = n["run"].as_i64().context("run")?;
         let (run, snap, _) = self.run(id)?;
-        for w in snap.pipeline.notify.iter().filter(|w| w.uses != "core/desktop" && (w.on.is_empty() || w.on.iter().any(|o| n["kind"] == o.as_str()))) {
+        for w in
+            snap.pipeline.notify.iter().filter(|w| {
+                w.uses != "core/desktop" && (w.on.is_empty() || w.on.iter().any(|o| n["kind"] == o.as_str()))
+            })
+        {
             let Some((name, entry)) = split(&w.uses) else { continue };
             let sent = async {
                 let x = self.ws.extension(name, snap.ext.get(name).context("extension")?)?;
@@ -125,7 +224,9 @@ impl Core {
                 let params = json!({"config": config, "dry_run": run["test"] == 1, "event": {"kind": n["kind"], "what": n["what"], "title": run["title"], "pipeline": snap.pipeline.name, "run_id": id, "error": run["error"]}, "context": {"run_id": id, "step_id": null, "attempt": 1, "idempotency_key": format!("weir-{id}-{}-{}", text(&n["kind"]), n["wait"])}});
                 call(&x, Call { method: format!("notify:{entry}"), params, secrets, limit: Duration::from_secs(30), cancel: &none, track: None, on: &mut |_| {} }).await.map_err(|e| anyhow::anyhow!(e.message))
             }.await;
-            if let Err(e) = sent { self.say(json!({"type": "problem", "text": format!("{}: {e:#}", w.uses)})) }
+            if let Err(e) = sent {
+                self.say(json!({"type": "problem", "text": format!("{}: {e:#}", w.uses)}))
+            }
         }
         Ok(())
     }

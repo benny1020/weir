@@ -10,20 +10,51 @@ const MJS: &str = include_str!("../../../templates/scaffold/weir.mjs");
 const PY: &str = include_str!("../../../templates/scaffold/weir.py");
 
 pub fn create(dir: &Path, name: &str, kind: &str, lang: &str) -> Result<PathBuf> {
-    if !valid_id(name) { bail!("`{name}` is not a usable name: use a-z, 0-9, - and _") }
+    if !valid_id(name) {
+        bail!("`{name}` is not a usable name: use a-z, 0-9, - and _")
+    }
     let to = dir.join(name);
-    if to.exists() { bail!("{} already exists", to.display()) }
-    let run = match lang { "js" => "[node, main.mjs]", "python" => "[python3, main.py]", "shell" => "[sh, main.sh]", _ => bail!("the language is js, python or shell") };
+    if to.exists() {
+        bail!("{} already exists", to.display())
+    }
+    let run = match lang {
+        "js" => "[node, main.mjs]",
+        "python" => "[python3, main.py]",
+        "shell" => "[sh, main.sh]",
+        _ => bail!("the language is js, python or shell"),
+    };
     let (entry, method, fixture) = match kind {
-        "trigger" => ("triggers:\n  - id: item\n    title: New item\n    description: When something new appears\n    mode: poll\n    every: 5m\n    config:                # Weir builds the settings form from this\n      list: { type: string, title: Which list, default: inbox }\n    output:\n      title: { type: string }\n      text:  { type: text }\n", "poll:item", r#"{ "params": { "config": { "list": "inbox" } }, "emits": 1 }"#),
-        "step" => ("steps:\n  - id: greet\n    title: Say hello\n    description: Takes a name and returns a greeting\n    # changes_outside: true   # add this when the step sends, writes or deletes something elsewhere\n    config:                # Weir builds the settings form from this\n      name: { type: string, title: Name, required: true }\n    output:\n      text: { type: string }\n", "run:greet", r#"{ "params": { "config": { "name": "Weir" } }, "expect": { "output": { "text": "Hello, Weir" } } }"#),
-        "notifier" => ("notifiers:\n  - id: send\n    title: Send a message\n    description: Says when someone has to decide, or when a run failed or finished\n    config:\n      to: { type: string, title: To whom, default: team }\n", "notify:send", r#"{ "params": { "event": { "kind": "waiting", "title": "Example" } }, "expect": {} }"#),
-        "runner" => ("runners:                   # experimental: this part of the contract may still change\n  - id: echo\n    title: Echo\n    description: Runs an agent another way\n", "agent:echo", r#"{ "params": { "prompt": "Say hi" } }"#),
+        "trigger" => (
+            "triggers:\n  - id: item\n    title: New item\n    description: When something new appears\n    mode: poll\n    every: 5m\n    config:                # Weir builds the settings form from this\n      list: { type: string, title: Which list, default: inbox }\n    output:\n      title: { type: string }\n      text:  { type: text }\n",
+            "poll:item",
+            r#"{ "params": { "config": { "list": "inbox" } }, "emits": 1 }"#,
+        ),
+        "step" => (
+            "steps:\n  - id: greet\n    title: Say hello\n    description: Takes a name and returns a greeting\n    # changes_outside: true   # add this when the step sends, writes or deletes something elsewhere\n    config:                # Weir builds the settings form from this\n      name: { type: string, title: Name, required: true }\n    output:\n      text: { type: string }\n",
+            "run:greet",
+            r#"{ "params": { "config": { "name": "Weir" } }, "expect": { "output": { "text": "Hello, Weir" } } }"#,
+        ),
+        "notifier" => (
+            "notifiers:\n  - id: send\n    title: Send a message\n    description: Says when someone has to decide, or when a run failed or finished\n    config:\n      to: { type: string, title: To whom, default: team }\n",
+            "notify:send",
+            r#"{ "params": { "event": { "kind": "waiting", "title": "Example" } }, "expect": {} }"#,
+        ),
+        "runner" => (
+            "runners:                   # experimental: this part of the contract may still change\n  - id: echo\n    title: Echo\n    description: Runs an agent another way\n",
+            "agent:echo",
+            r#"{ "params": { "prompt": "Say hi" } }"#,
+        ),
         _ => bail!("the kind is trigger, step, notifier or runner"),
     };
     let id = method.split(':').nth(1).unwrap();
-    let manifest = format!("api: 1\nname: {name}\nversion: 0.1.0\ntitle: {name}\ndescription: What this extension is for, in one line\nrun: {run}\n\n{entry}\npermissions:\n  network: []              # hosts it talks to, shown to whoever installs it\n  secrets: []              # names of saved secrets it needs, such as API_TOKEN\n");
-    let mut files = vec![("extension.yml".to_string(), manifest), (format!("fixtures/{id}.example.json"), format!("{fixture}\n")), ("README.md".into(), readme(name, id, lang))];
+    let manifest = format!(
+        "api: 1\nname: {name}\nversion: 0.1.0\ntitle: {name}\ndescription: What this extension is for, in one line\nrun: {run}\n\n{entry}\npermissions:\n  network: []              # hosts it talks to, shown to whoever installs it\n  secrets: []              # names of saved secrets it needs, such as API_TOKEN\n"
+    );
+    let mut files = vec![
+        ("extension.yml".to_string(), manifest),
+        (format!("fixtures/{id}.example.json"), format!("{fixture}\n")),
+        ("README.md".into(), readme(name, id, lang)),
+    ];
     match lang {
         "js" => {
             files.push(("weir.mjs".into(), MJS.into()));
@@ -49,13 +80,23 @@ pub fn create(dir: &Path, name: &str, kind: &str, lang: &str) -> Result<PathBuf>
             _ => "echo '{\"id\":1,\"result\":{}}'",
         }))),
     }
-    for (n, t) in files { let p = to.join(n); std::fs::create_dir_all(p.parent().unwrap())?; std::fs::write(p, t)?; }
+    for (n, t) in files {
+        let p = to.join(n);
+        std::fs::create_dir_all(p.parent().unwrap())?;
+        std::fs::write(p, t)?;
+    }
     Ok(to)
 }
 
 fn readme(name: &str, id: &str, lang: &str) -> String {
-    let main = match lang { "js" => "main.mjs", "python" => "main.py", _ => "main.sh" };
-    format!("# {name}\n\n1. Change `extension.yml`: what it is called, which settings it needs.\n2. Write what it does in `{main}`.\n3. Put example input in `fixtures/{id}.<name>.json` and what should come out in `expect` (or the number of events in `emits`).\n4. Check it: `weir ext check .`\n5. Use it in a test run while it is still in this folder, then raise `version` and install it: `weir ext install .`\n")
+    let main = match lang {
+        "js" => "main.mjs",
+        "python" => "main.py",
+        _ => "main.sh",
+    };
+    format!(
+        "# {name}\n\n1. Change `extension.yml`: what it is called, which settings it needs.\n2. Write what it does in `{main}`.\n3. Put example input in `fixtures/{id}.<name>.json` and what should come out in `expect` (or the number of events in `emits`).\n4. Check it: `weir ext check .`\n5. Use it in a test run while it is still in this folder, then raise `version` and install it: `weir ext install .`\n"
+    )
 }
 
 #[cfg(test)]
@@ -68,7 +109,9 @@ mod tests {
         let mut n = 0;
         for lang in ["js", "python", "shell"] {
             for kind in ["trigger", "step", "notifier", "runner"] {
-                if lang == "shell" && kind == "runner" { continue }
+                if lang == "shell" && kind == "runner" {
+                    continue;
+                }
                 let p = create(d.path(), &format!("{kind}-{lang}"), kind, lang).unwrap();
                 let f = crate::ext::self_check(&p).await;
                 assert!(f.len() >= 3 && f.iter().all(|f| f.ok), "{kind} {lang}: {f:#?}");

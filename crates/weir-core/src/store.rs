@@ -42,15 +42,21 @@ pub struct Store(Mutex<Connection>);
 
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
-        if let Some(p) = path.parent() { std::fs::create_dir_all(p)?; }
+        if let Some(p) = path.parent() {
+            std::fs::create_dir_all(p)?;
+        }
         let mut c = Connection::open(path).with_context(|| format!("could not open {}", path.display()))?;
         c.busy_timeout(std::time::Duration::from_secs(10))?;
         c.pragma_update(None, "journal_mode", "WAL")?;
         c.pragma_update(None, "synchronous", "FULL")?;
         c.pragma_update(None, "foreign_keys", true)?;
         let have: usize = c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? as usize;
-        if have > SCHEMA.len() { bail!("this data was written by a newer version of Weir. Update the app to open it") }
-        if have > 0 && have < SCHEMA.len() { c.execute("VACUUM INTO ?1", [path.with_extension(format!("v{have}.bak")).to_string_lossy()])?; }
+        if have > SCHEMA.len() {
+            bail!("this data was written by a newer version of Weir. Update the app to open it")
+        }
+        if have > 0 && have < SCHEMA.len() {
+            c.execute("VACUUM INTO ?1", [path.with_extension(format!("v{have}.bak")).to_string_lossy()])?;
+        }
         for (i, sql) in SCHEMA.iter().enumerate().skip(have) {
             let tx = c.transaction()?;
             tx.execute_batch(sql)?;
@@ -60,7 +66,9 @@ impl Store {
         Ok(Store(Mutex::new(c)))
     }
 
-    fn lock(&self) -> MutexGuard<'_, Connection> { self.0.lock().unwrap_or_else(|e| e.into_inner()) }
+    fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     /// All of `f` or none of it.
     pub fn tx<T>(&self, f: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
@@ -70,13 +78,22 @@ impl Store {
         tx.commit()?;
         Ok(out)
     }
-    pub fn rows(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Value>> { rows(&self.lock(), sql, p) }
-    pub fn row(&self, sql: &str, p: impl rusqlite::Params) -> Result<Option<Value>> { Ok(self.rows(sql, p)?.into_iter().next()) }
-    pub fn exec(&self, sql: &str, p: impl rusqlite::Params) -> Result<usize> { Ok(self.lock().execute(sql, p)?) }
+    pub fn rows(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Value>> {
+        rows(&self.lock(), sql, p)
+    }
+    pub fn row(&self, sql: &str, p: impl rusqlite::Params) -> Result<Option<Value>> {
+        Ok(self.rows(sql, p)?.into_iter().next())
+    }
+    pub fn exec(&self, sql: &str, p: impl rusqlite::Params) -> Result<usize> {
+        Ok(self.lock().execute(sql, p)?)
+    }
 }
 
 /// Columns that hold JSON come back as JSON.
-const JSON: [&str; 13] = ["snapshot", "inputs", "state", "output", "result", "rounds", "data", "payload", "decision", "proposal", "cursor", "detail", "extra"];
+const JSON: [&str; 13] = [
+    "snapshot", "inputs", "state", "output", "result", "rounds", "data", "payload", "decision", "proposal", "cursor",
+    "detail", "extra",
+];
 
 pub fn rows(c: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Value>> {
     let mut st = c.prepare_cached(sql)?;
@@ -84,22 +101,40 @@ pub fn rows(c: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Vec<V
     let read = |r: &Row| -> rusqlite::Result<Value> {
         let mut m = Map::new();
         for (i, n) in names.iter().enumerate() {
-            m.insert(n.clone(), match r.get_ref(i)? {
-                ValueRef::Null | ValueRef::Blob(_) => Value::Null,
-                ValueRef::Integer(x) => x.into(),
-                ValueRef::Real(x) => x.into(),
-                ValueRef::Text(t) => { let s = String::from_utf8_lossy(t); if JSON.contains(&n.as_str()) { serde_json::from_str(&s).unwrap_or(Value::Null) } else { Value::String(s.into_owned()) } }
-            });
+            m.insert(
+                n.clone(),
+                match r.get_ref(i)? {
+                    ValueRef::Null | ValueRef::Blob(_) => Value::Null,
+                    ValueRef::Integer(x) => x.into(),
+                    ValueRef::Real(x) => x.into(),
+                    ValueRef::Text(t) => {
+                        let s = String::from_utf8_lossy(t);
+                        if JSON.contains(&n.as_str()) {
+                            serde_json::from_str(&s).unwrap_or(Value::Null)
+                        } else {
+                            Value::String(s.into_owned())
+                        }
+                    }
+                },
+            );
         }
         Ok(Value::Object(m))
     };
     Ok(st.query_map(p, read)?.collect::<rusqlite::Result<_>>()?)
 }
-pub fn row(c: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Option<Value>> { Ok(rows(c, sql, p)?.into_iter().next()) }
+pub fn row(c: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Option<Value>> {
+    Ok(rows(c, sql, p)?.into_iter().next())
+}
 
-pub fn now() -> String { stamp(chrono::Utc::now()) }
-pub fn stamp(t: chrono::DateTime<chrono::Utc>) -> String { t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true) }
-pub fn after(d: chrono::Duration) -> String { stamp(chrono::Utc::now() + d) }
+pub fn now() -> String {
+    stamp(chrono::Utc::now())
+}
+pub fn stamp(t: chrono::DateTime<chrono::Utc>) -> String {
+    t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+pub fn after(d: chrono::Duration) -> String {
+    stamp(chrono::Utc::now() + d)
+}
 
 #[cfg(test)]
 mod tests {
@@ -110,7 +145,13 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let s = Store::open(&d.path().join("x/weir.db")).unwrap();
         let add = "INSERT INTO audit(at, who, what, detail) VALUES('t', 'me', 'approve', '{\"a\":1}')";
-        assert!(s.tx(|t| { t.execute(add, [])?; bail!("stop") as Result<()> }).is_err());
+        assert!(
+            s.tx(|t| {
+                t.execute(add, [])?;
+                bail!("stop") as Result<()>
+            })
+            .is_err()
+        );
         assert_eq!(s.rows("SELECT * FROM audit", []).unwrap().len(), 0);
         s.exec(add, []).unwrap();
         assert_eq!(s.row("SELECT detail FROM audit", []).unwrap().unwrap()["detail"]["a"], 1);

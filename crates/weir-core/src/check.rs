@@ -21,15 +21,23 @@ impl Issue {
     fn at(text: &str, step: &str, message: impl Into<String>) -> Self {
         Issue { error: true, line: line_of(text, step), step: Some(step.into()), message: message.into() }
     }
-    fn plain(message: impl Into<String>) -> Self { Issue { error: true, line: None, step: None, message: message.into() } }
-    fn warn(mut self) -> Self { self.error = false; self }
+    fn plain(message: impl Into<String>) -> Self {
+        Issue { error: true, line: None, step: None, message: message.into() }
+    }
+    fn warn(mut self) -> Self {
+        self.error = false;
+        self
+    }
 }
 
 fn line_of(text: &str, id: &str) -> Option<u64> {
-    text.lines().position(|l| {
-        let l = l.trim_start().trim_start_matches("- ").trim_start_matches("{ ");
-        l.strip_prefix("id:").is_some_and(|r| r.split(['#', ',', '}']).next().unwrap_or("").trim().trim_matches(['"', '\'']) == id)
-    }).map(|i| i as u64 + 1)
+    text.lines()
+        .position(|l| {
+            let l = l.trim_start().trim_start_matches("- ").trim_start_matches("{ ");
+            l.strip_prefix("id:")
+                .is_some_and(|r| r.split(['#', ',', '}']).next().unwrap_or("").trim().trim_matches(['"', '\'']) == id)
+        })
+        .map(|i| i as u64 + 1)
 }
 
 pub fn parse<T: DeserializeOwned>(text: &str) -> Result<T, Issue> {
@@ -40,7 +48,9 @@ pub fn parse<T: DeserializeOwned>(text: &str) -> Result<T, Issue> {
 }
 
 pub fn valid_id(s: &str) -> bool {
-    !s.is_empty() && s.len() <= 64 && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+    !s.is_empty()
+        && s.len() <= 64
+        && s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'))
 }
 
@@ -48,24 +58,48 @@ pub fn valid_id(s: &str) -> bool {
 pub fn join(mut child: Pipeline, base: Pipeline, text: &str) -> (Pipeline, Vec<Issue>) {
     let mut issues = vec![];
     let mut steps = base.steps.clone();
-    for s in &mut steps { s.after = None }
+    for s in &mut steps {
+        s.after = None
+    }
     let mut last: Option<String> = None;
     for mut own in std::mem::take(&mut child.steps) {
         if let Some(b) = steps.iter_mut().find(|b| b.id == own.id) {
-            let mut bad = |what: &str| issues.push(Issue::at(text, &own.id, format!("`{}` is locked by the team standard: {what}", own.id)));
-            if own.after.is_some() { bad("it cannot be moved") }
+            let mut bad = |what: &str| {
+                issues.push(Issue::at(text, &own.id, format!("`{}` is locked by the team standard: {what}", own.id)))
+            };
+            if own.after.is_some() {
+                bad("it cannot be moved")
+            }
             if b.lock {
-                if !own.uses.is_empty() && own.uses != b.uses { bad("its kind cannot change") }
-                if own.when.is_some() && own.when != b.when { bad("`when` cannot be added or changed") }
-                if own.mode == Some(Mode::Observe) && b.mode != Some(Mode::Observe) { bad("it cannot be switched to observe") }
-                if own.pass == Some(Pass::Any) && b.pass != Some(Pass::Any) { bad("every reviewer has to pass") }
-                if own.on_fail.is_some() && own.on_fail != b.on_fail { bad("`on_fail` cannot change") }
-                if own.seats.is_some() && own.seats != b.seats && own.seats != Some(Seats::Count(1)) { bad("it cannot need fewer approvals") }
-                if !own.show.is_empty() && b.show.iter().any(|x| !own.show.contains(x)) { bad("everything it shows has to stay") }
-                if own.with.iter().any(|(k, v)| b.with.get(k).is_some_and(|x| x != v)) { bad("its settings cannot change") }
+                if !own.uses.is_empty() && own.uses != b.uses {
+                    bad("its kind cannot change")
+                }
+                if own.when.is_some() && own.when != b.when {
+                    bad("`when` cannot be added or changed")
+                }
+                if own.mode == Some(Mode::Observe) && b.mode != Some(Mode::Observe) {
+                    bad("it cannot be switched to observe")
+                }
+                if own.pass == Some(Pass::Any) && b.pass != Some(Pass::Any) {
+                    bad("every reviewer has to pass")
+                }
+                if own.on_fail.is_some() && own.on_fail != b.on_fail {
+                    bad("`on_fail` cannot change")
+                }
+                if own.seats.is_some() && own.seats != b.seats && own.seats != Some(Seats::Count(1)) {
+                    bad("it cannot need fewer approvals")
+                }
+                if !own.show.is_empty() && b.show.iter().any(|x| !own.show.contains(x)) {
+                    bad("everything it shows has to stay")
+                }
+                if own.with.iter().any(|(k, v)| b.with.get(k).is_some_and(|x| x != v)) {
+                    bad("its settings cannot change")
+                }
                 if !own.agents.is_empty() {
                     let ids = |a: &[AgentUse]| a.iter().map(|x| at(&x.uses).0.to_string()).collect::<HashSet<_>>();
-                    if !ids(&b.agents).is_subset(&ids(&own.agents)) { bad("agents can be added but not removed") }
+                    if !ids(&b.agents).is_subset(&ids(&own.agents)) {
+                        bad("agents can be added but not removed")
+                    }
                 }
             }
             over(b, own);
@@ -75,22 +109,36 @@ pub fn join(mut child: Pipeline, base: Pipeline, text: &str) -> (Pipeline, Vec<I
             let at = match &place {
                 Some(a) => match steps.iter().position(|s| &s.id == a) {
                     Some(i) => i + 1,
-                    None => { issues.push(Issue::at(text, &own.id, format!("`after: {a}` names a step that does not exist"))); steps.len() }
+                    None => {
+                        issues.push(Issue::at(text, &own.id, format!("`after: {a}` names a step that does not exist")));
+                        steps.len()
+                    }
                 },
-                None => { issues.push(Issue::at(text, &own.id, "say where this step goes with `after: <step id>`")); steps.len() }
+                None => {
+                    issues.push(Issue::at(text, &own.id, "say where this step goes with `after: <step id>`"));
+                    steps.len()
+                }
             };
             last = Some(own.id.clone());
-            if own.lock { own.lock = false }
+            if own.lock {
+                own.lock = false
+            }
             steps.insert(at, own);
         }
     }
     child.steps = steps;
-    if child.instructions.is_empty() { child.instructions = base.instructions } else if !base.instructions.is_empty() {
+    if child.instructions.is_empty() {
+        child.instructions = base.instructions
+    } else if !base.instructions.is_empty() {
         child.instructions = format!("{}\n\n{}", base.instructions, child.instructions);
     }
     child.context.splice(0..0, base.context);
-    if child.triggers.is_empty() { child.triggers = base.triggers }
-    if child.notify.is_empty() { child.notify = base.notify }
+    if child.triggers.is_empty() {
+        child.triggers = base.triggers
+    }
+    if child.notify.is_empty() {
+        child.notify = base.notify
+    }
     child.limits = child.limits.or(base.limits);
     (child, issues)
 }
@@ -98,14 +146,30 @@ pub fn join(mut child: Pipeline, base: Pipeline, text: &str) -> (Pipeline, Vec<I
 fn over(b: &mut Step, o: Step) {
     macro_rules! set { ($($f:ident),*) => { $( if o.$f.is_some() { b.$f = o.$f } )* } }
     set!(run, pass, writes, save_as, when, on_fail, mode, limits, chat_with, seats, due);
-    if !o.name.is_empty() { b.name = o.name }
-    if !o.uses.is_empty() { b.uses = o.uses }
-    if !o.group.is_empty() { b.group = o.group }
-    if !o.agents.is_empty() { b.agents = o.agents }
-    if !o.input.is_empty() { b.input = o.input }
-    if !o.show.is_empty() { b.show = o.show }
+    if !o.name.is_empty() {
+        b.name = o.name
+    }
+    if !o.uses.is_empty() {
+        b.uses = o.uses
+    }
+    if !o.group.is_empty() {
+        b.group = o.group
+    }
+    if !o.agents.is_empty() {
+        b.agents = o.agents
+    }
+    if !o.input.is_empty() {
+        b.input = o.input
+    }
+    if !o.show.is_empty() {
+        b.show = o.show
+    }
     if !o.instructions.is_empty() {
-        b.instructions = if b.instructions.is_empty() { o.instructions } else { format!("{}\n\n{}", b.instructions, o.instructions) };
+        b.instructions = if b.instructions.is_empty() {
+            o.instructions
+        } else {
+            format!("{}\n\n{}", b.instructions, o.instructions)
+        };
     }
     b.with.extend(o.with);
 }
@@ -120,30 +184,52 @@ pub struct Known {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Kind { Trigger, Step, Runner, Notifier }
+pub enum Kind {
+    Trigger,
+    Step,
+    Runner,
+    Notifier,
+}
 
 pub const CORE_STEPS: [&str; 6] = ["core/agent", "core/command", "core/http", "core/approval", "core/ask", "core/wait"];
-pub const CORE_TRIGGERS: [&str; 3] = ["core/manual", "core/schedule", "core/webhook"];
+pub const CORE_TRIGGERS: [&str; 2] = ["core/manual", "core/schedule"];
 
 pub fn check(p: &Pipeline, text: &str, known: &Known) -> Vec<Issue> {
     let mut out = vec![];
-    if p.version != 1 { out.push(Issue::plain("`version` has to be 1")) }
-    if p.name.trim().is_empty() { out.push(Issue::plain("give the pipeline a `name`")) }
-    if p.steps.is_empty() { out.push(Issue::plain("add at least one step").warn()) }
+    if p.version != 1 {
+        out.push(Issue::plain("`version` has to be 1"))
+    }
+    if p.name.trim().is_empty() {
+        out.push(Issue::plain("give the pipeline a `name`"))
+    }
+    if p.steps.is_empty() {
+        out.push(Issue::plain("add at least one step").warn())
+    }
     let order: Vec<&str> = p.steps.iter().map(|s| s.id.as_str()).collect();
     let mut seen = HashSet::new();
     for (i, s) in p.steps.iter().enumerate() {
         let mut bad = |m: String| out.push(Issue::at(text, &s.id, m));
-        if !valid_id(&s.id) { bad(format!("`{}` is not a usable id: use a-z, 0-9, - and _", s.id)) }
-        if !seen.insert(&s.id) { bad(format!("two steps are called `{}`", s.id)) }
+        if !valid_id(&s.id) {
+            bad(format!("`{}` is not a usable id: use a-z, 0-9, - and _", s.id))
+        }
+        if !seen.insert(&s.id) {
+            bad(format!("two steps are called `{}`", s.id))
+        }
         let before = |id: &str| order[..i].contains(&id);
-        if s.uses.is_empty() { bad("say what this step does with `use:`".into()) }
-        else if s.uses.starts_with("core/") {
-            if !CORE_STEPS.contains(&s.uses.as_str()) { bad(format!("`{}` does not exist. Built-in steps: {}", s.uses, CORE_STEPS.join(", "))) }
-        } else { entry(&s.uses, Kind::Step, &s.with, known, &mut bad) }
+        if s.uses.is_empty() {
+            bad("say what this step does with `use:`".into())
+        } else if s.uses.starts_with("core/") {
+            if !CORE_STEPS.contains(&s.uses.as_str()) {
+                bad(format!("`{}` does not exist. Built-in steps: {}", s.uses, CORE_STEPS.join(", ")))
+            }
+        } else {
+            entry(&s.uses, Kind::Step, &s.with, known, &mut bad)
+        }
 
         if s.is_agent() {
-            if s.agents.is_empty() { bad("put at least one agent in this step".into()) }
+            if s.agents.is_empty() {
+                bad("put at least one agent in this step".into())
+            }
             for a in &s.agents {
                 harness(&a.add.harness, &mut bad);
                 let (id, v) = at(&a.uses);
@@ -159,7 +245,9 @@ pub fn check(p: &Pipeline, text: &str, known: &Known) -> Vec<Issue> {
             if s.writes_code() && s.agents.len() > 1 && s.run != Some(RunMode::Sequence) {
                 bad("two agents cannot change the same code at once. Use `run: sequence`".into())
             }
-        } else if !s.agents.is_empty() { bad("only `core/agent` steps have agents".into()) }
+        } else if !s.agents.is_empty() {
+            bad("only `core/agent` steps have agents".into())
+        }
 
         let need = |k: &str| s.with.get(k).and_then(Value::as_str).is_some_and(|v| !v.trim().is_empty());
         match s.uses.as_str() {
@@ -167,60 +255,117 @@ pub fn check(p: &Pipeline, text: &str, known: &Known) -> Vec<Issue> {
             "core/http" if !need("url") => bad("`with.url` is the address to call".into()),
             "core/ask" if !need("question") => bad("`with.question` is what to ask".into()),
             "core/wait" if !need("for") => bad("`with.for` is how long to wait, such as `30m`".into()),
-            "core/wait" if duration(s.with["for"].as_str().unwrap_or("")).is_none() => bad("`with.for` looks like `45s`, `30m`, `2h` or `1d`".into()),
+            "core/wait" if duration(s.with["for"].as_str().unwrap_or("")).is_none() => {
+                bad("`with.for` looks like `45s`, `30m`, `2h` or `1d`".into())
+            }
             "core/command" => {
                 let cmd = s.with["run"].as_str().unwrap_or("");
                 for p in expr::paths(cmd).unwrap_or_default() {
-                    if p[0] != "repository" { bad(format!("`{}` cannot go into a command line. Pass it through `with.env` and read it as a variable", p.join("."))) }
+                    if p[0] != "repository" {
+                        bad(format!(
+                            "`{}` cannot go into a command line. Pass it through `with.env` and read it as a variable",
+                            p.join(".")
+                        ))
+                    }
                 }
             }
             _ => {}
         }
         if s.is_approval() {
-            for x in &s.show { if !before(x) { bad(format!("`show` names `{x}`, which is not an earlier step")) } }
+            for x in &s.show {
+                if !before(x) {
+                    bad(format!("`show` names `{x}`, which is not an earlier step"))
+                }
+            }
             match &s.chat_with {
-                Some(c) if !p.steps[..i].iter().any(|b| &b.id == c && b.is_agent()) => bad(format!("`chat_with: {c}` has to be an earlier agent step")),
+                Some(c) if !p.steps[..i].iter().any(|b| &b.id == c && b.is_agent()) => {
+                    bad(format!("`chat_with: {c}` has to be an earlier agent step"))
+                }
                 _ => {}
             }
         }
-        if let Some(d) = &s.due { if duration(d).is_none() { bad("`due` looks like `4h` or `1d`".into()) } }
+        if let Some(d) = &s.due {
+            if duration(d).is_none() {
+                bad("`due` looks like `4h` or `1d`".into())
+            }
+        }
         if let Some(f) = &s.on_fail {
-            if let Some(b) = &f.back_to { if !before(b) && b != &s.id { bad(format!("`back_to: {b}` has to be this step or an earlier one")) } }
-            if f.max > 10 { bad("`max` can be 10 at most".into()) }
+            if let Some(b) = &f.back_to {
+                if !before(b) && b != &s.id {
+                    bad(format!("`back_to: {b}` has to be this step or an earlier one"))
+                }
+            }
+            if f.max > 10 {
+                bad("`max` can be 10 at most".into())
+            }
         }
         let mut texts: Vec<&str> = s.input.iter().map(String::as_str).collect();
-        texts.extend(s.when.as_deref()); texts.extend(s.save_as.as_deref());
+        texts.extend(s.when.as_deref());
+        texts.extend(s.save_as.as_deref());
         let with = Value::Object(s.with.clone());
         strings(&with, &mut texts);
         for t in texts {
             match expr::paths(t) {
                 Err(e) => bad(e.to_string()),
-                Ok(ps) => for q in ps { if let Some(m) = path_problem(&q, &before) { bad(m) } },
+                Ok(ps) => {
+                    for q in ps {
+                        if let Some(m) = path_problem(&q, &before) {
+                            bad(m)
+                        }
+                    }
+                }
             }
         }
     }
     for t in &p.triggers {
-        let mut bad = |m: String| out.push(Issue { error: true, line: text.lines().position(|l| l.contains(&t.uses)).map(|i| i as u64 + 1), step: None, message: m });
+        let mut bad = |m: String| {
+            out.push(Issue {
+                error: true,
+                line: text.lines().position(|l| l.contains(&t.uses)).map(|i| i as u64 + 1),
+                step: None,
+                message: m,
+            })
+        };
         if t.uses.starts_with("core/") {
-            if !CORE_TRIGGERS.contains(&t.uses.as_str()) { bad(format!("`{}` does not exist. Built-in triggers: {}", t.uses, CORE_TRIGGERS.join(", "))) }
+            if !CORE_TRIGGERS.contains(&t.uses.as_str()) {
+                bad(format!("`{}` does not exist. Built-in triggers: {}", t.uses, CORE_TRIGGERS.join(", ")))
+            }
             if t.uses == "core/schedule" {
                 match t.with.get("cron").and_then(Value::as_str) {
                     None => bad("`with.cron` is the schedule, such as `0 9 * * 1-5`".into()),
-                    Some(c) => if let Err(e) = c.parse::<croner::Cron>() { bad(format!("`{c}` is not a schedule: {e}")) },
+                    Some(c) => {
+                        if let Err(e) = c.parse::<croner::Cron>() {
+                            bad(format!("`{c}` is not a schedule: {e}"))
+                        }
+                    }
                 }
             }
-        } else { entry(&t.uses, Kind::Trigger, &t.with, known, &mut bad) }
+        } else {
+            entry(&t.uses, Kind::Trigger, &t.with, known, &mut bad)
+        }
         for (k, v) in &t.inputs {
             match expr::paths(v) {
                 Err(e) => bad(e.to_string()),
-                Ok(ps) => for q in ps { if q[0] != "event" { bad(format!("input `{k}` can only read `event`")) } },
+                Ok(ps) => {
+                    for q in ps {
+                        if q[0] != "event" {
+                            bad(format!("input `{k}` can only read `event`"))
+                        }
+                    }
+                }
             }
         }
     }
     for n in &p.notify {
         let mut bad = |m: String| out.push(Issue::plain(m));
-        if n.uses != "core/desktop" { entry(&n.uses, Kind::Notifier, &n.with, known, &mut bad) }
-        for o in &n.on { if !["waiting", "failed", "done"].contains(&o.as_str()) { bad(format!("`on: {o}` is not waiting, failed or done")) } }
+        if n.uses != "core/desktop" {
+            entry(&n.uses, Kind::Notifier, &n.with, known, &mut bad)
+        }
+        for o in &n.on {
+            if !["waiting", "failed", "done"].contains(&o.as_str()) {
+                bad(format!("`on: {o}` is not waiting, failed or done"))
+            }
+        }
     }
     out
 }
@@ -248,8 +393,12 @@ fn path_problem(p: &[String], before: &dyn Fn(&str) -> bool) -> Option<String> {
 
 fn entry(uses: &str, kind: Kind, with: &Obj, known: &Known, bad: &mut dyn FnMut(String)) {
     let (name, v) = at(uses);
-    let Some((k, major, e, dev)) = known.entries.get(name) else { return bad(format!("extension `{name}` is not installed")) };
-    if *k != kind { return bad(format!("`{name}` is a {k:?}, not a {kind:?}").to_lowercase()) }
+    let Some((k, major, e, dev)) = known.entries.get(name) else {
+        return bad(format!("extension `{name}` is not installed"));
+    };
+    if *k != kind {
+        return bad(format!("`{name}` is a {k:?}, not a {kind:?}").to_lowercase());
+    }
     match v {
         None => bad(format!("pin the version: `{name}@{major}`")),
         Some(v) if v != *major && !dev => bad(format!("`{name}` is installed as version {major}, not {v}")),
@@ -257,17 +406,38 @@ fn entry(uses: &str, kind: Kind, with: &Obj, known: &Known, bad: &mut dyn FnMut(
     }
     for (key, f) in &e.config {
         if f.required && f.default.is_null() && with.get(key).is_none_or(|x| x.is_null() || x == "") {
-            bad(format!("`with.{key}` is needed{}", if f.title.is_empty() { String::new() } else { format!(" ({})", f.title) }));
+            bad(format!(
+                "`with.{key}` is needed{}",
+                match f.title.to("en") {
+                    "" => String::new(),
+                    t => format!(" ({t})"),
+                }
+            ));
         }
     }
     for (key, x) in with {
         match e.config.get(key) {
             None => bad(format!("`{name}` has no setting called `{key}`")),
-            Some(f) if x.as_str().is_some_and(|s| s.contains("${{")) || x.is_null() => { let _ = f; }
+            Some(f) if x.as_str().is_some_and(|s| s.contains("${{")) || x.is_null() => {
+                let _ = f;
+            }
             Some(f) => {
-                let ok = match f.kind.as_str() { "number" => x.is_number(), "boolean" => x.is_boolean(), "list" => x.is_array(), "object" => x.is_object(), _ => x.is_string() || x.is_number() };
-                if !ok { bad(format!("`with.{key}` should be {}", f.kind)) }
-                if !f.choices.is_empty() && !f.choices.contains(x) { bad(format!("`with.{key}` has to be one of {}", f.choices.iter().map(expr::text).collect::<Vec<_>>().join(", "))) }
+                let ok = match f.kind.as_str() {
+                    "number" => x.is_number(),
+                    "boolean" => x.is_boolean(),
+                    "list" => x.is_array(),
+                    "object" => x.is_object(),
+                    _ => x.is_string() || x.is_number(),
+                };
+                if !ok {
+                    bad(format!("`with.{key}` should be {}", f.kind))
+                }
+                if !f.choices.is_empty() && !f.choices.contains(x) {
+                    bad(format!(
+                        "`with.{key}` has to be one of {}",
+                        f.choices.iter().map(expr::text).collect::<Vec<_>>().join(", ")
+                    ))
+                }
             }
         }
     }
@@ -281,25 +451,42 @@ pub const RESULT_PARTS: [&str; 7] = ["conclusion", "body", "decisions", "risks",
 pub fn check_agent(a: &Agent, connections: &[Connection], known: &Known) -> Vec<Issue> {
     let mut out = vec![];
     let mut bad = |m: String| out.push(Issue::plain(m));
-    if a.name.trim().is_empty() { bad("give the agent a `name`".into()) }
-    if !RUNNERS.contains(&a.runner.as_str()) && known.entries.get(at(&a.runner).0).is_none_or(|e| e.0 != Kind::Runner) { bad(format!("`runner` is one of {} or an installed runner extension", RUNNERS.join(", "))) }
+    if a.name.trim().is_empty() {
+        bad("give the agent a `name`".into())
+    }
+    if !RUNNERS.contains(&a.runner.as_str()) && known.entries.get(at(&a.runner).0).is_none_or(|e| e.0 != Kind::Runner) {
+        bad(format!("`runner` is one of {} or an installed runner extension", RUNNERS.join(", ")))
+    }
     let m = a.model.to_lowercase();
     match a.runner.as_str() {
         "claude-code" if m.starts_with("gpt") => bad(format!("Claude Code cannot run `{}`", a.model)),
         "codex" if m.starts_with("claude") => bad(format!("Codex cannot run `{}`", a.model)),
         _ => {}
     }
-    if let Some(e) = &a.effort { if !EFFORTS.contains(&e.as_str()) { bad(format!("`effort` is one of {}", EFFORTS.join(", "))) } }
+    if let Some(e) = &a.effort {
+        if !EFFORTS.contains(&e.as_str()) {
+            bad(format!("`effort` is one of {}", EFFORTS.join(", ")))
+        }
+    }
     if let Some(c) = &a.connection {
         match connections.iter().find(|x| &x.id == c) {
             None => bad(format!("there is no connection called `{c}`")),
-            Some(x) if (x.provider == Provider::Claude && a.runner == "codex") || (x.provider == Provider::Openai && a.runner == "claude-code") => bad(format!("connection `{c}` is for the other provider")),
+            Some(x)
+                if (x.provider == Provider::Claude && a.runner == "codex")
+                    || (x.provider == Provider::Openai && a.runner == "claude-code") =>
+            {
+                bad(format!("connection `{c}` is for the other provider"))
+            }
             _ => {}
         }
     }
     for (name, m) in &a.mcp {
-        if !valid_id(name) { bad(format!("MCP name `{name}` uses a-z, 0-9, - and _")) }
-        if m.command.is_some() == m.url.is_some() { bad(format!("MCP `{name}` needs either `command` or `url`")) }
+        if !valid_id(name) {
+            bad(format!("MCP name `{name}` uses a-z, 0-9, - and _"))
+        }
+        if m.command.is_some() == m.url.is_some() {
+            bad(format!("MCP `{name}` needs either `command` or `url`"))
+        }
     }
     harness(&a.harness, &mut bad);
     if a.harness.network == Some(true) && a.runner == "claude-code" {
@@ -309,48 +496,103 @@ pub fn check_agent(a: &Agent, connections: &[Connection], known: &Known) -> Vec<
 }
 
 fn harness(h: &Harness, bad: &mut dyn FnMut(String)) {
-    for c in &h.checks { if c.run.trim().is_empty() { bad("a harness check needs a command in `run`".into()) } }
-    for c in h.checks.iter().map(|c| &c.run).chain(&h.before) {
-        match expr::paths(c) { Err(e) => bad(e.to_string()), Ok(ps) => for p in ps { if p[0] != "repository" { bad(format!("harness commands can only read `repository`, not `{}`", p.join("."))) } } }
+    for c in &h.checks {
+        if c.run.trim().is_empty() {
+            bad("a harness check needs a command in `run`".into())
+        }
     }
-    if h.max_rounds.is_some_and(|r| r > 10) { bad("harness `max_rounds` can be 10 at most".into()) }
-    for g in h.allow_paths.iter().chain(&h.deny_paths) { if globset::Glob::new(g).is_err() { bad(format!("`{g}` is not a valid path pattern")) } }
-    for r in &h.require { if !RESULT_PARTS.contains(&r.as_str()) { bad(format!("harness `require: {r}` is not one of {}", RESULT_PARTS.join(", "))) } }
+    for c in h.checks.iter().map(|c| &c.run).chain(&h.before) {
+        match expr::paths(c) {
+            Err(e) => bad(e.to_string()),
+            Ok(ps) => {
+                for p in ps {
+                    if p[0] != "repository" {
+                        bad(format!("harness commands can only read `repository`, not `{}`", p.join(".")))
+                    }
+                }
+            }
+        }
+    }
+    if h.max_rounds.is_some_and(|r| r > 10) {
+        bad("harness `max_rounds` can be 10 at most".into())
+    }
+    for g in h.allow_paths.iter().chain(&h.deny_paths) {
+        if globset::Glob::new(g).is_err() {
+            bad(format!("`{g}` is not a valid path pattern"))
+        }
+    }
+    for r in &h.require {
+        if !RESULT_PARTS.contains(&r.as_str()) {
+            bad(format!("harness `require: {r}` is not one of {}", RESULT_PARTS.join(", ")))
+        }
+    }
 }
 
 pub fn duration(s: &str) -> Option<chrono::Duration> {
     let s = s.trim();
     let n: i64 = s.get(..s.len().checked_sub(1)?)?.trim().parse().ok().filter(|n| (1..=100_000).contains(n))?;
-    Some(match s.chars().last()? { 's' => chrono::Duration::seconds(n), 'm' => chrono::Duration::minutes(n), 'h' => chrono::Duration::hours(n), 'd' => chrono::Duration::days(n), _ => return None })
+    Some(match s.chars().last()? {
+        's' => chrono::Duration::seconds(n),
+        'm' => chrono::Duration::minutes(n),
+        'h' => chrono::Duration::hours(n),
+        'd' => chrono::Duration::days(n),
+        _ => return None,
+    })
 }
 
 /// Settings with the defaults from the extension filled in.
 pub fn with_defaults(with: &Obj, config: &BTreeMap<String, Field>) -> Obj {
     let mut out = with.clone();
-    for (k, f) in config { if !f.default.is_null() && out.get(k).is_none_or(Value::is_null) { out.insert(k.clone(), f.default.clone()); } }
+    for (k, f) in config {
+        if !f.default.is_null() && out.get(k).is_none_or(Value::is_null) {
+            out.insert(k.clone(), f.default.clone());
+        }
+    }
     out
 }
 
 pub fn check_manifest(m: &Manifest) -> Vec<String> {
     let mut out = vec![];
-    if m.api != 1 { out.push(format!("`api: {}` is not supported by this version of Weir. It speaks api 1", m.api)) }
-    if !valid_id(&m.name) { out.push("`name` uses a-z, 0-9, - and _".into()) }
+    if m.api != 1 {
+        out.push(format!("`api: {}` is not supported by this version of Weir. It speaks api 1", m.api))
+    }
+    if !valid_id(&m.name) {
+        out.push("`name` uses a-z, 0-9, - and _".into())
+    }
     let v: Vec<_> = m.version.split('.').collect();
-    if v.len() != 3 || v.iter().any(|x| x.parse::<u32>().is_err()) { out.push("`version` looks like 1.2.0".into()) }
-    if m.run.is_empty() { out.push("`run` is the command that starts the extension".into()) }
+    if v.len() != 3 || v.iter().any(|x| x.parse::<u32>().is_err()) {
+        out.push("`version` looks like 1.2.0".into())
+    }
+    if m.run.is_empty() {
+        out.push("`run` is the command that starts the extension".into())
+    }
     let mut ids = HashSet::new();
-    for (kind, list) in [("trigger", &m.triggers), ("step", &m.steps), ("runner", &m.runners), ("notifier", &m.notifiers)] {
+    for (kind, list) in
+        [("trigger", &m.triggers), ("step", &m.steps), ("runner", &m.runners), ("notifier", &m.notifiers)]
+    {
         for e in list {
-            if !valid_id(&e.id) { out.push(format!("{kind} id `{}` uses a-z, 0-9, - and _", e.id)) }
-            if !ids.insert(&e.id) { out.push(format!("two entries are called `{}`", e.id)) }
-            if kind == "trigger" && !["poll", "webhook"].contains(&e.mode.as_str()) { out.push(format!("trigger `{}` needs `mode: poll` or `mode: webhook`", e.id)) }
-            if !e.every.is_empty() && duration(&e.every).is_none() { out.push(format!("`every: {}` looks like `5m`", e.every)) }
+            if !valid_id(&e.id) {
+                out.push(format!("{kind} id `{}` uses a-z, 0-9, - and _", e.id))
+            }
+            if !ids.insert(&e.id) {
+                out.push(format!("two entries are called `{}`", e.id))
+            }
+            if kind == "trigger" && e.mode != "poll" {
+                out.push(format!("trigger `{}` needs `mode: poll`. This version of Weir asks for news and cannot be called from outside", e.id))
+            }
+            if !e.every.is_empty() && duration(&e.every).is_none() {
+                out.push(format!("`every: {}` looks like `5m`", e.every))
+            }
             for (k, f) in e.config.iter().chain(&e.output) {
-                if !["string", "text", "number", "boolean", "list", "secret", "object"].contains(&f.kind.as_str()) { out.push(format!("`{}.{k}` has the unknown type `{}`", e.id, f.kind)) }
+                if !["string", "text", "number", "boolean", "list", "secret", "object"].contains(&f.kind.as_str()) {
+                    out.push(format!("`{}.{k}` has the unknown type `{}`", e.id, f.kind))
+                }
             }
         }
     }
-    if ids.is_empty() { out.push("add a trigger, step, runner or notifier".into()) }
+    if ids.is_empty() {
+        out.push("add a trigger, step, runner or notifier".into())
+    }
     out
 }
 
@@ -360,7 +602,9 @@ mod tests {
 
     fn known() -> Known {
         let mut k = Known::default();
-        for a in ["architect", "reviewer", "security", "developer"] { k.agents.insert(a.into(), vec![1, 2]); }
+        for a in ["architect", "reviewer", "security", "developer"] {
+            k.agents.insert(a.into(), vec![1, 2]);
+        }
         k
     }
     const BASE: &str = "version: 1\nname: base\nsteps:\n  - id: design\n    use: core/agent\n    agents: [architect@2]\n  - id: review\n    use: core/agent\n    agents: [reviewer@1, security@1]\n    pass: all\n    lock: true\n  - id: plan\n    use: core/approval\n    show: [design, review]\n    chat_with: design\n    seats: 1\n    lock: true\n  - id: dev\n    use: core/agent\n    writes: code\n    agents: [developer@1]\n";
@@ -381,8 +625,12 @@ mod tests {
     #[test]
     fn a_locked_step_cannot_be_weakened() {
         for (weak, why) in [
-            ("agents: [reviewer@1]", "removed"), ("pass: any", "every reviewer"), ("mode: observe", "observe"),
-            ("when: ${{ change.small }}", "when"), ("after: dev", "moved"), ("use: core/command", "kind"),
+            ("agents: [reviewer@1]", "removed"),
+            ("pass: any", "every reviewer"),
+            ("mode: observe", "observe"),
+            ("when: ${{ change.small }}", "when"),
+            ("after: dev", "moved"),
+            ("use: core/command", "kind"),
         ] {
             let text = format!("version: 1\nname: mine\nextends: base@1\nsteps:\n  - id: review\n    {weak}\n");
             let (_, issues) = join(parse(&text).unwrap(), parse(BASE).unwrap(), &text);
@@ -397,7 +645,10 @@ mod tests {
         let text = "version: 1\nname: mine\nextends: base@1\nsteps:\n  - id: review\n    agents: [reviewer@2, security@2, architect@1]\n  - id: lint\n    after: dev\n    use: core/command\n    with: { run: make lint }\n  - id: unit\n    use: core/command\n    with: { run: make test }\n";
         let (p, issues) = join(parse(text).unwrap(), parse(BASE).unwrap(), text);
         assert_eq!(issues, vec![]);
-        assert_eq!(p.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["design", "review", "plan", "dev", "lint", "unit"]);
+        assert_eq!(
+            p.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["design", "review", "plan", "dev", "lint", "unit"]
+        );
         assert_eq!(p.steps[1].agents.len(), 3);
         assert_eq!(check(&p, text, &known()), vec![]);
     }
@@ -405,9 +656,13 @@ mod tests {
     #[test]
     fn mistakes_are_named() {
         for (from, to, want) in [
-            ("architect@2", "architect", "pin a version"), ("architect@2", "architect@9", "no version 9"), ("architect@2", "nobody@1", "no agent called"),
-            ("chat_with: design", "chat_with: dev", "earlier agent step"), ("show: [design, review]", "show: [dev]", "not an earlier step"),
-            ("id: dev", "id: plan", "two steps"), ("use: core/approval", "use: core/aproval", "does not exist"),
+            ("architect@2", "architect", "pin a version"),
+            ("architect@2", "architect@9", "no version 9"),
+            ("architect@2", "nobody@1", "no agent called"),
+            ("chat_with: design", "chat_with: dev", "earlier agent step"),
+            ("show: [design, review]", "show: [dev]", "not an earlier step"),
+            ("id: dev", "id: plan", "two steps"),
+            ("use: core/approval", "use: core/aproval", "does not exist"),
         ] {
             let t = BASE.replacen(from, to, 1);
             let p: Pipeline = parse(&t).unwrap();

@@ -1,0 +1,342 @@
+import { useState } from "react";
+import { call, go, pickFolder, refresh, toast, useAction, useCore } from "../lib/core";
+import type { Json, RunRow } from "../lib/types";
+import { ago, statusKind, statusWord, t } from "../lib/words";
+import { Icon } from "../ui/icons";
+import { Button, Labelled, Lines, Loading, Problem } from "../ui/parts";
+
+export function RepositoryPage({ id }: { id?: string }) {
+  const { data, error } = useCore<Json>(id ? "repositories.get" : null, { id }),
+    [found, setFound] = useState<Json>(null),
+    [path, setPath] = useState(""),
+    [busy, run] = useAction();
+  const inspect = (p: string) =>
+    run(async () => {
+      setPath(p);
+      setFound(await call("repositories.inspect", { path: p }));
+    });
+  if (id)
+    return error ? (
+      <div className="sheet">
+        <Problem text={error} />
+      </div>
+    ) : data ? (
+      <Edit key={data.text} id={id} start={data.repository} />
+    ) : (
+      <div className="sheet">
+        <Loading />
+      </div>
+    );
+  if (found)
+    return <Edit id={found.id} start={found.repository} fresh github={found.github} onBack={() => setFound(null)} />;
+  return (
+    <div className="sheet">
+      <div className="empty" style={{ maxWidth: 520 }}>
+        <span className="tile" style={{ background: "var(--blue)", width: 44, height: 44 }}>
+          <Icon name="folder" size={22} />
+        </span>
+        <h2>{t("레포지토리 추가", "Add a repository")}</h2>
+        <p>
+          {t(
+            "이 컴퓨터에 받아 둔 Git 폴더를 고르세요. 테스트와 린트 명령, 기준 브랜치는 찾아서 채웁니다. 여러분의 작업 폴더는 건드리지 않고, 실행마다 따로 복사본을 만들어 일합니다.",
+            "Choose a Git folder on this computer. The test and lint commands and the base branch are filled in for you. Your own checkout is never touched: every run works in a copy of its own.",
+          )}
+        </p>
+        <div className="row" style={{ width: "100%" }}>
+          <input
+            type="text"
+            className="mono"
+            aria-label={t("폴더", "Folder")}
+            value={path}
+            placeholder="~/work/order-service"
+            onChange={(e) => setPath(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && path) void inspect(path);
+            }}
+          />
+          <Button
+            icon="folder"
+            onClick={async () => {
+              const d = await pickFolder();
+              if (d) void inspect(d);
+            }}
+          >
+            {t("찾기", "Browse")}
+          </Button>
+          <Button kind="pri" busy={busy} disabled={!path} onClick={() => inspect(path)}>
+            {t("다음", "Next")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Edit({
+  id,
+  start,
+  fresh,
+  github,
+  onBack,
+}: {
+  id: string;
+  start: Json;
+  fresh?: boolean;
+  github?: string | null;
+  onBack?: () => void;
+}) {
+  const [r, setR] = useState<Json>(start),
+    [name, setName] = useState(id),
+    [busy, run] = useAction(),
+    set = (k: string, v: Json) => setR({ ...r, [k]: v });
+  const { data: runs } = useCore<RunRow[]>(fresh ? null : "runs.list", { repository: id, limit: 6 }),
+    { data: pipes } = useCore<Json[]>("pipelines.list"),
+    mine = pipes?.filter((p) => p.repository === id) ?? [];
+  const cmd = r.commands ?? {},
+    setc = (k: string, v: string) => {
+      const c = { ...cmd };
+      if (v.trim()) c[k] = v;
+      else delete c[k];
+      set("commands", c);
+    },
+    changed = fresh || JSON.stringify(r) !== JSON.stringify(start);
+  const save = () =>
+    run(async () => {
+      await call("repositories.save", { id: name, repository: r });
+      refresh();
+      if (!fresh) {
+        toast(
+          t("저장했습니다. 파이프라인을 다시 배포하면 적용됩니다.", "Saved. Deploy its pipelines again to use this."),
+        );
+        return;
+      }
+      const taken: string[] = (await call("pipelines.list")).map((p: Json) => p.id),
+        pid = `${name}-development`;
+      if (!taken.includes(pid)) await call("pipelines.create", { id: pid, template: "development", repository: name });
+      refresh();
+      toast(
+        t(
+          "레포지토리를 더하고, 팀 표준으로 개발 파이프라인을 만들었습니다. 보고 배포하세요.",
+          "Added, with a development pipeline on the team standard. Look at it, then deploy.",
+        ),
+      );
+      go("pipelines", pid);
+    });
+  return (
+    <div className="sheet">
+      <div data-tauri-drag-region className="bar">
+        <div className="grow">
+          <h1>{r.name}</h1>
+          <div className="sub mono cut">{r.path}</div>
+        </div>
+        {!fresh && mine[0] && (
+          <Button icon="plus" onClick={() => go("start", mine[0].id)}>
+            {t("새 업무", "New work")}
+          </Button>
+        )}
+        {onBack && (
+          <Button kind="ghost" onClick={onBack}>
+            {t("다른 폴더", "Another folder")}
+          </Button>
+        )}
+        <Button kind="pri" busy={busy} disabled={!changed} onClick={save}>
+          {fresh ? t("더하기", "Add") : changed ? t("저장", "Save") : t("저장됨", "Saved")}
+        </Button>
+      </div>
+      <div className="split">
+        <div className="scroll grow" style={{ padding: "22px 24px 40px" }}>
+          <div style={{ maxWidth: 660, display: "flex", flexDirection: "column", gap: 28 }}>
+            <section className="sect">
+              <h3>{t("기본", "Basics")}</h3>
+              <div className="row wrap" style={{ gap: 12 }}>
+                <div style={{ flex: "1 1 180px" }}>
+                  <Labelled label={t("이름", "Name")}>
+                    <input type="text" value={r.name} onChange={(e) => set("name", e.target.value)} />
+                  </Labelled>
+                </div>
+                {fresh && (
+                  <div style={{ flex: "1 1 180px" }}>
+                    <Labelled label={t("파일 이름", "File name")}>
+                      <input
+                        type="text"
+                        className="mono"
+                        value={name}
+                        onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "-"))}
+                      />
+                    </Labelled>
+                  </div>
+                )}
+                <div style={{ flex: "1 1 140px" }}>
+                  <Labelled label={t("기준 브랜치", "Base branch")}>
+                    <input
+                      type="text"
+                      className="mono"
+                      value={r.base ?? "main"}
+                      onChange={(e) => set("base", e.target.value)}
+                    />
+                  </Labelled>
+                </div>
+              </div>
+              {fresh && (
+                <p className="sub">
+                  {github
+                    ? t(`GitHub ${github}에 PR을 만듭니다.`, `Pull requests go to ${github} on GitHub.`)
+                    : t(
+                        "GitHub 원격 저장소가 없어 PR 스텝은 건너뜁니다.",
+                        "There is no GitHub remote, so the pull request steps are skipped.",
+                      )}
+                </p>
+              )}
+            </section>
+            <section className="sect">
+              <h3>{t("명령", "Commands")}</h3>
+              {(
+                [
+                  ["test", t("테스트", "Tests")],
+                  ["lint", t("린트", "Lint")],
+                  ["build", t("빌드", "Build")],
+                  ["install", t("설치", "Install")],
+                ] as const
+              ).map(([k, n]) => (
+                <div key={k} className="row">
+                  <span className="sub" style={{ width: 62 }}>
+                    {n}
+                  </span>
+                  <input
+                    type="text"
+                    className="mono"
+                    aria-label={n}
+                    value={cmd[k] ?? ""}
+                    placeholder={
+                      k === "test"
+                        ? t("비워 두면 배포할 수 없습니다", "Needed to deploy")
+                        : t("없으면 건너뜁니다", "Skipped when empty")
+                    }
+                    onChange={(e) => setc(k, e.target.value)}
+                  />
+                </div>
+              ))}
+              <p className="sub">
+                {t(
+                  "에이전트의 하네스와 테스트 스텝이 이 명령을 샌드박스 안에서 돌립니다. 새 복사본에서 돌기 때문에 의존성 설치가 필요하면 테스트 명령에 함께 적으세요. 예: npm ci && npm test",
+                  "Harnesses and test steps run these in a sandbox. They start from a fresh checkout, so include installing dependencies if needed: npm ci && npm test",
+                )}
+              </p>
+            </section>
+            <section className="sect">
+              <h3>{t("보호 경로", "Protected paths")}</h3>
+              <Lines
+                mono
+                rows={4}
+                value={r.protected ?? []}
+                placeholder={"src/payment/**\nmigrations/**"}
+                aria-label={t("보호 경로", "Protected paths")}
+                onSave={(v) => set("protected", v)}
+              />
+              <p className="sub">
+                {t(
+                  "여기가 바뀌면 작은 변경이라도 모든 스텝을 거치고, 승인할 때 꼭 봐야 합니다. CI 설정과 에이전트 설정 파일은 늘 보호됩니다.",
+                  "A change here always takes every step and has to be looked at before approval. CI and agent settings are always protected.",
+                )}
+              </p>
+            </section>
+            <section className="sect">
+              <h3>{t("이 레포지토리의 규칙", "Rules of this repository")}</h3>
+              <textarea
+                rows={6}
+                aria-label={t("규칙", "Rules")}
+                value={r.instructions ?? ""}
+                placeholder={t(
+                  "예: 컨트롤러에는 업무 규칙을 두지 않습니다",
+                  "For example: no business rules in controllers",
+                )}
+                onChange={(e) => set("instructions", e.target.value)}
+              />
+              <Labelled
+                label={t("늘 읽을 문서", "Documents to always read")}
+                help={t(
+                  "레포지토리 안의 경로. 기준 브랜치에서 읽으므로 작업 중에 바꿔도 영향이 없습니다.",
+                  "Paths in the repository, read from the base branch, so a change in progress cannot rewrite them.",
+                )}
+              >
+                <Lines
+                  mono
+                  value={(r.context ?? [])
+                    .map((c: Json) => (typeof c === "string" ? c : (c.file ?? "")))
+                    .filter(Boolean)}
+                  placeholder="docs/architecture.md"
+                  onSave={(v) =>
+                    set(
+                      "context",
+                      v.map((f) => ({ file: f })),
+                    )
+                  }
+                />
+              </Labelled>
+            </section>
+            <section className="sect">
+              <h3>{t("샌드박스에서 더 쓸 수 있는 폴더", "More folders the sandbox may write to")}</h3>
+              <Lines
+                mono
+                value={r.writable ?? []}
+                placeholder="~/.testcontainers"
+                aria-label={t("폴더", "Folders")}
+                onSave={(v) => set("writable", v)}
+              />
+              <p className="sub">
+                {t(
+                  "npm, Gradle, Maven, Cargo 같은 패키지 캐시는 이미 허용되어 있습니다.",
+                  "Package caches such as npm, Gradle, Maven and Cargo are allowed already.",
+                )}
+              </p>
+            </section>
+          </div>
+        </div>
+        {!fresh && (
+          <aside
+            className="scroll"
+            style={{
+              width: 290,
+              flex: "none",
+              borderLeft: "1px solid var(--line)",
+              padding: 20,
+              display: "flex",
+              flexDirection: "column",
+              gap: 22,
+            }}
+          >
+            <section className="sect">
+              <h3>{t("파이프라인", "Pipelines")}</h3>
+              {mine.map((p) => (
+                <button type="button" key={p.id} className="row" onClick={() => go("pipelines", p.id)}>
+                  <span className="grow cut">{p.name}</span>
+                  <span className={`chip ${p.number ? "" : "wait"}`}>
+                    {p.number ? `v${p.number}` : t("초안", "Draft")}
+                  </span>
+                </button>
+              ))}
+              <Button small icon="plus" onClick={() => go("pipelines")}>
+                {t("더하기", "Add")}
+              </Button>
+            </section>
+            <section className="sect">
+              <h3>{t("최근 실행", "Recent runs")}</h3>
+              {runs?.map((x) => (
+                <button type="button" key={x.id} className="row" onClick={() => go("runs", x.id)}>
+                  <span className="grow">
+                    <span className="cut" style={{ display: "block" }}>
+                      {x.title}
+                    </span>
+                    <span className="sub">{ago(x.created_at)}</span>
+                  </span>
+                  <span className={`chip ${statusKind(x.status)}`}>{statusWord(x.status)}</span>
+                </button>
+              ))}
+              {!runs?.length && <p className="sub">{t("아직 없습니다.", "None yet.")}</p>}
+            </section>
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

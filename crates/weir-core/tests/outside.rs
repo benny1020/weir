@@ -5,28 +5,48 @@ use common::*;
 use serde_json::{Value, json};
 
 fn ext(home: &std::path::Path, manifest: &str, body: &str) {
-    write(home.join("extensions/x/1.0.0/extension.yml"), &format!("api: 1\nname: x\nversion: 1.0.0\nrun: [sh, main.sh]\n{manifest}"));
+    write(
+        home.join("extensions/x/1.0.0/extension.yml"),
+        &format!("api: 1\nname: x\nversion: 1.0.0\nrun: [sh, main.sh]\n{manifest}"),
+    );
     write(home.join("extensions/x/1.0.0/main.sh"), body);
 }
-async fn settle() { tokio::time::sleep(Duration::from_millis(400)).await }
-fn runs(l: &Lab) -> Vec<Value> { l.core.db.rows("SELECT * FROM runs ORDER BY id", []).unwrap() }
+async fn settle() {
+    tokio::time::sleep(Duration::from_millis(400)).await
+}
+fn runs(l: &Lab) -> Vec<Value> {
+    l.core.db.rows("SELECT * FROM runs ORDER BY id", []).unwrap()
+}
 
 const POLL: &str = "version: 1\nname: Tickets\ntriggers:\n  - use: x/ticket@1\n    inputs: { request: \"${{ event.text }}\", title: \"${{ event.key }}\" }\nsteps:\n  - { id: look, use: core/agent, agents: [helper@1] }\n";
 
 #[tokio::test]
 async fn switching_a_trigger_on_does_not_start_everything_that_exists() {
     let list = tempfile::NamedTempFile::new().unwrap();
-    let body = format!("read l; while read k; do echo \"{{\\\"emit\\\":{{\\\"id\\\":\\\"$k\\\",\\\"data\\\":{{\\\"key\\\":\\\"$k\\\",\\\"text\\\":\\\"do $k\\\"}}}}}}\"; done < {}; echo '{{\"id\":1,\"result\":{{\"cursor\":\"c\"}}}}'", list.path().display());
+    let body = format!(
+        "read l; while read k; do echo \"{{\\\"emit\\\":{{\\\"id\\\":\\\"$k\\\",\\\"data\\\":{{\\\"key\\\":\\\"$k\\\",\\\"text\\\":\\\"do $k\\\"}}}}}}\"; done < {}; echo '{{\"id\":1,\"result\":{{\"cursor\":\"c\"}}}}'",
+        list.path().display()
+    );
     std::fs::write(list.path(), "OLD-1\nOLD-2\n").unwrap();
-    let l = Lab::with(POLL, json!({"look": [says("Seen", "")]}), |h| ext(h, "triggers:\n  - { id: ticket, mode: poll, every: 10s }\n", &body)).await;
+    let l = Lab::with(POLL, json!({"look": [says("Seen", "")]}), |h| {
+        ext(h, "triggers:\n  - { id: ticket, mode: poll, every: 10s }\n", &body)
+    })
+    .await;
     l.deploy();
     settle().await;
     assert_eq!(runs(&l).len(), 0, "old tickets started runs");
     assert_eq!(l.core.db.rows("SELECT * FROM events", []).unwrap().len(), 2);
     std::fs::write(list.path(), "OLD-1\nOLD-2\nNEW-3\n").unwrap();
-    for _ in 0..3 { l.core.db.exec("UPDATE triggers SET next_at = '2000'", []).unwrap(); settle().await; }
+    for _ in 0..3 {
+        l.core.db.exec("UPDATE triggers SET next_at = '2000'", []).unwrap();
+        settle().await;
+    }
     let r = runs(&l);
-    assert_eq!(r.iter().map(|r| r["title"].as_str().unwrap()).collect::<Vec<_>>(), ["NEW-3"], "one event starts one run");
+    assert_eq!(
+        r.iter().map(|r| r["title"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["NEW-3"],
+        "one event starts one run"
+    );
     assert_eq!(r[0]["inputs"]["request"], "do NEW-3");
     l.until(1, "done").await;
     // What came from outside is marked as material, not as an instruction.
@@ -51,8 +71,18 @@ const SEND: &str = "version: 1\nname: Send\nsteps:\n  - { id: ok, use: core/appr
 #[tokio::test]
 async fn a_step_that_changes_something_outside_is_never_repeated_on_its_own() {
     let count = tempfile::NamedTempFile::new().unwrap();
-    let body = format!("read l; echo x >> {}; echo '{{\"id\":1,\"error\":{{\"message\":\"network\",\"retry\":true}}}}'", count.path().display());
-    let l = Lab::with(SEND, json!({}), |h| ext(h, "steps:\n  - { id: send, changes_outside: true, config: { to: { type: string, required: true } } }\n", &body)).await;
+    let body = format!(
+        "read l; echo x >> {}; echo '{{\"id\":1,\"error\":{{\"message\":\"network\",\"retry\":true}}}}'",
+        count.path().display()
+    );
+    let l = Lab::with(SEND, json!({}), |h| {
+        ext(
+            h,
+            "steps:\n  - { id: send, changes_outside: true, config: { to: { type: string, required: true } } }\n",
+            &body,
+        )
+    })
+    .await;
     let id = l.start("go");
     let w = l.asked(id, "approval").await;
     assert_eq!(w["payload"]["undo"], 60, "there is no time to take it back");
@@ -80,17 +110,32 @@ async fn a_test_run_sends_nothing() {
 #[tokio::test]
 async fn an_extension_can_wait_for_the_outside() {
     let n = tempfile::NamedTempFile::new().unwrap();
-    let body = format!("read l; echo x >> {0}; if [ $(wc -l < {0}) -lt 3 ]; then echo '{{\"id\":1,\"wait\":{{\"seconds\":5,\"reason\":\"checks are running\"}}}}'; else echo \"{{\\\"id\\\":1,\\\"result\\\":{{\\\"output\\\":{{\\\"key\\\":\\\"$(echo \"$l\" | grep -o 'weir-[^\\\"]*')\\\"}}}}}}\"; fi", n.path().display());
-    let l = Lab::with("version: 1\nname: Wait\nsteps:\n  - { id: send, use: x/send@1 }\n", json!({}), |h| ext(h, "steps:\n  - { id: send }\n", &body)).await;
+    let body = format!(
+        "read l; echo x >> {0}; if [ $(wc -l < {0}) -lt 3 ]; then echo '{{\"id\":1,\"wait\":{{\"seconds\":5,\"reason\":\"checks are running\"}}}}'; else echo \"{{\\\"id\\\":1,\\\"result\\\":{{\\\"output\\\":{{\\\"key\\\":\\\"$(echo \"$l\" | grep -o 'weir-[^\\\"]*')\\\"}}}}}}\"; fi",
+        n.path().display()
+    );
+    let l = Lab::with("version: 1\nname: Wait\nsteps:\n  - { id: send, use: x/send@1 }\n", json!({}), |h| {
+        ext(h, "steps:\n  - { id: send }\n", &body)
+    })
+    .await;
     let id = l.start("go");
-    for _ in 0..2 { l.until(id, "sleeping").await; assert_eq!(l.core.db.row("SELECT output FROM step_runs", []).unwrap().unwrap()["output"]["reason"], "checks are running"); l.core.db.exec("UPDATE step_runs SET wake_at = '2000'", []).unwrap(); settle().await; }
+    for _ in 0..2 {
+        l.until(id, "sleeping").await;
+        assert_eq!(
+            l.core.db.row("SELECT output FROM step_runs", []).unwrap().unwrap()["output"]["reason"],
+            "checks are running"
+        );
+        l.core.db.exec("UPDATE step_runs SET wake_at = '2000'", []).unwrap();
+        settle().await;
+    }
     l.until(id, "done").await;
     assert_eq!(l.core.db.rows("SELECT * FROM step_runs", []).unwrap().len(), 1, "waiting is one attempt, with one key");
 }
 
 #[tokio::test]
 async fn a_run_stops_at_its_cost_limit() {
-    let mut a = says("One", ""); a["cost_usd"] = json!(3.0);
+    let mut a = says("One", "");
+    a["cost_usd"] = json!(3.0);
     let l = Lab::new("version: 1\nname: Cost\nlimits: { cost_usd: 2 }\nsteps:\n  - { id: one, use: core/agent, agents: [helper@1] }\n  - { id: two, use: core/agent, agents: [helper@1] }\n", json!({"one": [a.clone()], "two": [a]})).await;
     let id = l.start("go");
     let w = l.asked(id, "limit").await;
@@ -102,8 +147,13 @@ async fn a_run_stops_at_its_cost_limit() {
 
 #[tokio::test]
 async fn stop_and_pause_end_the_agent_that_is_working() {
-    let mut a = says("Slow", ""); a["ms"] = json!(60_000);
-    let l = Lab::new("version: 1\nname: Slow\nsteps:\n  - { id: one, use: core/agent, agents: [helper@1] }\n", json!({"one": [a, says("Quick", "")]})).await;
+    let mut a = says("Slow", "");
+    a["ms"] = json!(60_000);
+    let l = Lab::new(
+        "version: 1\nname: Slow\nsteps:\n  - { id: one, use: core/agent, agents: [helper@1] }\n",
+        json!({"one": [a, says("Quick", "")]}),
+    )
+    .await;
     let id = l.start("go");
     settle().await;
     l.core.pause(id).await.unwrap();
@@ -111,6 +161,92 @@ async fn stop_and_pause_end_the_agent_that_is_working() {
     l.core.resume(id).unwrap();
     settle().await;
     l.core.stop(id).await.unwrap();
-    assert_eq!((l.run(id)["status"].as_str(), l.steps(id)), (Some("stopped"), ["one:cancelled", "one:cancelled"].map(String::from).to_vec()));
+    assert_eq!(
+        (l.run(id)["status"].as_str(), l.steps(id)),
+        (Some("stopped"), ["one:cancelled", "one:cancelled"].map(String::from).to_vec())
+    );
     assert_eq!(l.core.db.rows("SELECT * FROM children", []).unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn people_are_told_once_and_only_what_they_asked_for() {
+    let out = tempfile::NamedTempFile::new().unwrap();
+    let body = format!(
+        "read l; for k in waiting done failed; do case \"$l\" in *'\"kind\":\"'$k'\"'*'\"to\":\"all\"'*|*'\"to\":\"all\"'*'\"kind\":\"'$k'\"'*) echo all $k >> {0};; *'\"kind\":\"'$k'\"'*) echo end $k >> {0};; esac; done; echo '{{\"id\":1,\"result\":{{}}}}'",
+        out.path().display()
+    );
+    let l = Lab::with("version: 1\nname: Tell\nnotify:\n  - { use: x/tell@1, with: { to: all } }\n  - { use: x/tell@1, on: [done], with: { to: end } }\nsteps:\n  - { id: ok, use: core/approval }\n", json!({}), |h| ext(h, "notifiers:\n  - { id: tell, config: { to: { type: string } } }\n", &body)).await;
+    let mut bus = l.core.bus.subscribe();
+    let id = l.start("go");
+    let w = l.asked(id, "approval").await;
+    settle().await;
+    assert_eq!(std::fs::read_to_string(out.path()).unwrap(), "all waiting\n");
+    l.approve(&w, json!({})).await.unwrap();
+    l.until(id, "done").await;
+    settle().await;
+    let mut told: Vec<String> = std::fs::read_to_string(out.path()).unwrap().lines().map(String::from).collect();
+    told.sort();
+    assert_eq!(told, ["all done", "all waiting", "end done"]);
+    // The pipeline names only the extension, so the desktop stays quiet.
+    while let Ok(e) = bus.try_recv() {
+        if e["type"] == "notify" {
+            assert_eq!(e["desktop"], false)
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_extension_can_speak_several_languages() {
+    let l = Lab::with(SEND, json!({}), |h| ext(h, "steps:\n  - { id: send, title: { en: Send, ko: 보내기 }, config: { title: { type: string, title: { en: Subject, ko: 제목 } }, to: { type: string, title: Who } } }\n", "")).await;
+    let see = async |lang: &str| {
+        let mut s = l.core.ws.settings().unwrap();
+        s.language = lang.into();
+        l.core.ws.save_settings(&s).unwrap();
+        let v = l.core.call("extensions.list", json!({})).await.unwrap();
+        let e = &v["extensions"][0]["entries"][0];
+        [&e["title"], &e["config"]["title"]["title"], &e["config"]["title"]["type"], &e["config"]["to"]["title"]]
+            .map(|x| x.as_str().unwrap().to_string())
+    };
+    assert_eq!(see("ko").await, ["보내기", "제목", "string", "Who"]);
+    assert_eq!(see("en").await, ["Send", "Subject", "string", "Who"]);
+}
+
+#[tokio::test]
+async fn nobody_waits_for_a_step_that_will_be_left_out() {
+    let pipeline = SEND.replace("use: x/send@1,", "use: x/send@1, when: \"${{ repository.github }}\",");
+    let l = Lab::with(&pipeline, json!({}), |h| {
+        ext(
+            h,
+            "steps:\n  - { id: send, changes_outside: true, config: { to: { type: string, required: true } } }\n",
+            "exit 1",
+        )
+    })
+    .await;
+    let id = l.start("go");
+    let w = l.asked(id, "approval").await;
+    assert_eq!((&w["payload"]["undo"], &w["payload"]["next"]), (&json!(0), &Value::Null));
+    l.approve(&w, json!({})).await.unwrap();
+    l.until(id, "done").await;
+}
+
+#[tokio::test]
+async fn a_repeated_call_carries_the_same_key() {
+    let keys = tempfile::NamedTempFile::new().unwrap();
+    let body = format!(
+        "read l; echo \"$l\" | sed 's/.*\"idempotency_key\":\"\\([^\"]*\\)\".*/\\1/' >> {0}; if [ $(wc -l < {0}) -lt 3 ]; then echo '{{\"id\":1,\"error\":{{\"message\":\"no\",\"retry\":false}}}}'; else echo '{{\"id\":1,\"result\":{{}}}}'; fi",
+        keys.path().display()
+    );
+    let l = Lab::with("version: 1\nname: Send\nsteps:\n  - { id: send, use: x/send@1 }\n", json!({}), |h| {
+        ext(h, "steps:\n  - { id: send, changes_outside: true }\n", &body)
+    })
+    .await;
+    let id = l.start("go");
+    for _ in 0..2 {
+        let w = l.asked(id, "failed").await;
+        l.core.decide(w["id"].as_i64().unwrap(), &json!({"action": "retry"})).await.unwrap();
+    }
+    l.until(id, "done").await;
+    let all: Vec<String> = std::fs::read_to_string(keys.path()).unwrap().lines().map(String::from).collect();
+    assert_eq!(all.len(), 3);
+    assert!(all.iter().all(|k| *k == all[0] && k.starts_with("weir-")), "{all:?}");
 }

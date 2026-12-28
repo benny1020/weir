@@ -3,20 +3,42 @@ use common::*;
 use serde_json::{Value, json};
 use weir_core::git;
 
-fn pipe(add: &str) -> String { format!("version: 1\nname: H\nrepository: shop\nsteps:\n  - id: dev\n    use: core/agent\n    writes: code\n    agents: [{{ use: developer@2{add} }}]\n") }
+fn pipe(add: &str) -> String {
+    format!(
+        "version: 1\nname: H\nrepository: shop\nsteps:\n  - id: dev\n    use: core/agent\n    writes: code\n    agents: [{{ use: developer@2{add} }}]\n"
+    )
+}
 async fn lab(harness: &str, add: &str, demo: Value) -> Lab {
     let agent = format!("name: developer\nrunner: demo\nharness:\n{harness}");
     Lab::with(&pipe(add), demo, |h| write(h.join("agents/developer/2.yml"), &agent)).await
 }
 fn rounds(l: &Lab) -> Vec<Vec<(String, bool)>> {
-    l.core.db.row("SELECT rounds FROM agent_runs ORDER BY id DESC", []).unwrap().unwrap()["rounds"].as_array().unwrap().iter()
-        .map(|r| r["checks"].as_array().unwrap().iter().map(|c| (c["name"].as_str().unwrap().to_string(), c["ok"] == true)).collect()).collect()
+    l.core.db.row("SELECT rounds FROM agent_runs ORDER BY id DESC", []).unwrap().unwrap()["rounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            r["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| (c["name"].as_str().unwrap().to_string(), c["ok"] == true))
+                .collect()
+        })
+        .collect()
 }
-fn files(l: &Lab, id: i64) -> String { git::git(&l.repo(), &["ls-tree", "-r", "--name-only", &format!("weir/{id}-go")]).unwrap() }
+fn files(l: &Lab, id: i64) -> String {
+    git::git(&l.repo(), &["ls-tree", "-r", "--name-only", &format!("weir/{id}-go")]).unwrap()
+}
 
 #[tokio::test]
 async fn an_agent_is_not_done_until_its_checks_pass() {
-    let l = lab("  checks: [{ name: unit, run: sh check.sh }]\n", "", json!({"dev": [writes(json!({"src/order.txt": "why\n"})), writes(json!({"src/order.txt": "reason\n"}))]})).await;
+    let l = lab(
+        "  checks: [{ name: unit, run: sh check.sh }]\n",
+        "",
+        json!({"dev": [writes(json!({"src/order.txt": "why\n"})), writes(json!({"src/order.txt": "reason\n"}))]}),
+    )
+    .await;
     let id = l.start("go");
     l.until(id, "done").await;
     let r = rounds(&l);
@@ -26,7 +48,12 @@ async fn an_agent_is_not_done_until_its_checks_pass() {
 
 #[tokio::test]
 async fn it_gives_up_after_its_rounds_and_leaves_nothing_behind() {
-    let l = lab("  checks: [sh check.sh]\n  max_rounds: 1\n", "", json!({"dev": [writes(json!({"src/order.txt": "why\n"}))]})).await;
+    let l = lab(
+        "  checks: [sh check.sh]\n  max_rounds: 1\n",
+        "",
+        json!({"dev": [writes(json!({"src/order.txt": "why\n"}))]}),
+    )
+    .await;
     let id = l.start("go");
     let w = l.asked(id, "failed").await;
     assert!(w["payload"]["message"].as_str().unwrap().contains("in 2 tries"));
@@ -37,7 +64,12 @@ async fn it_gives_up_after_its_rounds_and_leaves_nothing_behind() {
 #[tokio::test]
 async fn changes_outside_the_allowed_paths_are_undone() {
     let bad = json!({"src/order.txt": "x\n", ".github/workflows/ci.yml": "evil\n", "docs/a.md": "x\n", "src/secret/k": "x\n"});
-    let l = lab("  allow_paths: [src/**]\n  deny_paths: [src/secret/**]\n", "", json!({"dev": [writes(bad), writes(json!({}))]})).await;
+    let l = lab(
+        "  allow_paths: [src/**]\n  deny_paths: [src/secret/**]\n",
+        "",
+        json!({"dev": [writes(bad), writes(json!({}))]}),
+    )
+    .await;
     let id = l.start("go");
     l.until(id, "done").await;
     assert_eq!(rounds(&l)[0][0].1, false);
@@ -46,7 +78,12 @@ async fn changes_outside_the_allowed_paths_are_undone() {
 
 #[tokio::test]
 async fn a_step_can_only_make_it_stricter() {
-    let l = lab("  allow_paths: [src/**, docs/**]\n", ", add: { harness: { allow_paths: [src/**, other/**] } }", json!({"dev": [writes(json!({"src/a": "x\n", "docs/a": "x\n", "other/a": "x\n"})), writes(json!({}))]})).await;
+    let l = lab(
+        "  allow_paths: [src/**, docs/**]\n",
+        ", add: { harness: { allow_paths: [src/**, other/**] } }",
+        json!({"dev": [writes(json!({"src/a": "x\n", "docs/a": "x\n", "other/a": "x\n"})), writes(json!({}))]}),
+    )
+    .await;
     let id = l.start("go");
     l.until(id, "done").await;
     assert_eq!(files(&l, id), "check.sh\nsrc/a\nsrc/order.txt\ntest/order.test.txt");
@@ -56,9 +93,16 @@ async fn a_step_can_only_make_it_stricter() {
 async fn tests_cannot_be_deleted_and_keys_cannot_be_added() {
     let key = format!("t = \"ghp_{}\"\n", "a1B2".repeat(9));
     let l = lab("  max_rounds: 1\n", "", json!({"dev": [writes(json!({"test/order.test.txt": null})), writes(json!({"test/order.test.txt": "expects a reason\n", "src/a": key}))]})).await;
-    let w = { let id = l.start("go"); l.asked(id, "failed").await };
+    let w = {
+        let id = l.start("go");
+        l.asked(id, "failed").await
+    };
     let r = rounds(&l);
-    assert!(r[0].contains(&("테스트를 지우지 않음".into(), false)) && r[1].contains(&("키나 토큰이 섞이지 않음".into(), false)), "{r:?}");
+    assert!(
+        r[0].contains(&("테스트를 지우지 않음".into(), false))
+            && r[1].contains(&("키나 토큰이 섞이지 않음".into(), false)),
+        "{r:?}"
+    );
     assert!(!w.to_string().contains("ghp_a1"), "the key itself was repeated");
 }
 
@@ -66,7 +110,12 @@ async fn tests_cannot_be_deleted_and_keys_cannot_be_added() {
 async fn size_and_required_parts_are_counted_by_the_core() {
     let mut fine = writes(json!({"src/b": null, "src/order.txt": "x\n"}));
     fine["result"]["risks"] = json!([{"text": "none known", "level": "low"}]);
-    let l = lab("  max_files: 1\n  max_lines: 5\n  require: [risks]\n", "", json!({"dev": [writes(json!({"src/order.txt": "1\n2\n3\n4\n5\n6\n", "src/b": "x\n"})), fine]})).await;
+    let l = lab(
+        "  max_files: 1\n  max_lines: 5\n  require: [risks]\n",
+        "",
+        json!({"dev": [writes(json!({"src/order.txt": "1\n2\n3\n4\n5\n6\n", "src/b": "x\n"})), fine]}),
+    )
+    .await;
     let id = l.start("go");
     l.until(id, "done").await;
     assert_eq!(rounds(&l)[0].iter().filter(|c| !c.1).count(), 3);

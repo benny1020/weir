@@ -48,8 +48,12 @@ async fn a_request_goes_all_the_way() {
 
     // The first change fails its test, goes back once and then passes.
     let w = l.asked(id, "approval").await;
-    assert_eq!(l.steps(id), ["design:done", "review:done", "plan:done", "dev:done~", "test:failed~", "dev:done", "test:done"]);
-    let prompt = l.core.db.row("SELECT prompt FROM agent_runs WHERE step = 'dev' ORDER BY id DESC", []).unwrap().unwrap();
+    assert_eq!(
+        l.steps(id),
+        ["design:done", "review:done", "plan:done", "dev:done~", "test:failed~", "dev:done", "test:done"]
+    );
+    let prompt =
+        l.core.db.row("SELECT prompt FROM agent_runs WHERE step = 'dev' ORDER BY id DESC", []).unwrap().unwrap();
     let prompt = prompt["prompt"].as_str().unwrap();
     assert!(prompt.contains("History table") && prompt.contains("ended with code 1"), "{prompt}");
     let r = l.run(id);
@@ -58,7 +62,10 @@ async fn a_request_goes_all_the_way() {
     l.approve(&w, json!({})).await.unwrap();
     l.until(id, "done").await;
 
-    assert_eq!(git::git(&l.repo(), &["show", "weir/1-ask-why-an-order-is-cancelled:src/order.txt"]).unwrap(), "cancel(reason)");
+    assert_eq!(
+        git::git(&l.repo(), &["show", "weir/1-ask-why-an-order-is-cancelled:src/order.txt"]).unwrap(),
+        "cancel(reason)"
+    );
     assert_eq!(git::head(&l.repo()).unwrap(), head, "the user's own branch moved");
     assert_eq!(git::git(&l.repo(), &["status", "--porcelain"]).unwrap(), "");
     assert!(!tree.exists());
@@ -77,7 +84,13 @@ async fn a_document_is_changed_by_talking_and_checked_again() {
     let id = l.start("Ask why");
     let old = l.asked(id, "approval").await;
     l.core.chat(old["id"].as_i64().unwrap(), "No statistics please", Some("Show it in statistics.")).unwrap();
-    let m = loop { let m = l.core.messages(id).unwrap().pop().unwrap(); if m["status"] == "ready" { break m } tokio::time::sleep(std::time::Duration::from_millis(10)).await };
+    let m = loop {
+        let m = l.core.messages(id).unwrap().pop().unwrap();
+        if m["status"] == "ready" {
+            break m;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await
+    };
     // Talking alone changes nothing.
     assert_eq!(l.core.artifacts(id).unwrap()[0]["version"], 1);
     l.core.apply(m["id"].as_i64().unwrap()).await.unwrap();
@@ -86,11 +99,20 @@ async fn a_document_is_changed_by_talking_and_checked_again() {
     assert_ne!(w["id"], old["id"]);
     assert_eq!(l.steps(id), ["design:done", "review:done~", "review:done"]);
     let a = &l.core.artifacts(id).unwrap()[0];
-    assert_eq!((a["version"].as_i64(), a["data"]["body"].as_str()), (Some(2), Some("Store the reason. Statistics come later.")));
+    assert_eq!(
+        (a["version"].as_i64(), a["data"]["body"].as_str()),
+        (Some(2), Some("Store the reason. Statistics come later."))
+    );
     assert!(l.core.apply(m["id"].as_i64().unwrap()).await.is_err(), "applied twice");
 
     l.core.chat(w["id"].as_i64().unwrap(), "Why at all?", None).unwrap();
-    let m = loop { let m = l.core.messages(id).unwrap().pop().unwrap(); if m["status"] == "ready" { break m } tokio::time::sleep(std::time::Duration::from_millis(10)).await };
+    let m = loop {
+        let m = l.core.messages(id).unwrap().pop().unwrap();
+        if m["status"] == "ready" {
+            break m;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await
+    };
     assert!(m["proposal"].is_null() && l.core.apply(m["id"].as_i64().unwrap()).await.is_err());
 }
 
@@ -129,7 +151,13 @@ async fn running_again_from_a_step_undoes_what_came_after() {
     let w = l.asked(id, "approval").await;
     l.approve(&w, json!({"design/0": "a"})).await.unwrap();
     let w = l.asked(id, "approval").await;
-    l.core.decide(w["id"].as_i64().unwrap(), &json!({"action": "restart", "step": "design", "note": "Start from the API"})).await.unwrap();
+    l.core
+        .decide(
+            w["id"].as_i64().unwrap(),
+            &json!({"action": "restart", "step": "design", "note": "Start from the API"}),
+        )
+        .await
+        .unwrap();
     let w = l.asked(id, "approval").await;
     assert_eq!(w["step"], "plan");
     let tree = std::path::PathBuf::from(l.run(id)["worktree"].as_str().unwrap());
@@ -162,11 +190,17 @@ steps:
   - { id: dev, use: core/agent, writes: code, agents: [developer@1] }
   - { id: final, use: core/approval, show: [dev], seats: risk }
 "#;
-fn plan_of(files: &[&str]) -> Value { json!({"result": {"title": "Impact", "conclusion": "Small.", "body": "", "files": files.iter().map(|f| json!({"path": f, "change": "modify", "why": ""})).collect::<Vec<_>>()}}) }
+fn plan_of(files: &[&str]) -> Value {
+    json!({"result": {"title": "Impact", "conclusion": "Small.", "body": "", "files": files.iter().map(|f| json!({"path": f, "change": "modify", "why": ""})).collect::<Vec<_>>()}})
+}
 
 #[tokio::test]
 async fn a_small_change_takes_the_short_way() {
-    let l = Lab::new(SHORT, json!({"impact": [plan_of(&["src/order.txt"])], "dev": [writes(json!({"src/order.txt": "x\n"}))]})).await;
+    let l = Lab::new(
+        SHORT,
+        json!({"impact": [plan_of(&["src/order.txt"])], "dev": [writes(json!({"src/order.txt": "x\n"}))]}),
+    )
+    .await;
     let id = l.start("Typo");
     l.until(id, "done").await;
     assert_eq!(l.steps(id), ["impact:done", "review:skipped", "plan:skipped", "dev:done", "final:done"]);
@@ -178,9 +212,22 @@ async fn a_change_that_grows_has_to_catch_up() {
     let l = Lab::new(SHORT, json!({"impact": [plan_of(&["src/order.txt"])], "review": [votes("pass", "ok")], "dev": [writes(json!({"src/order.txt": "x\n", "src/pay/card.txt": "y\n"}))]})).await;
     let id = l.start("Typo");
     let w = l.asked(id, "approval").await;
-    assert_eq!((w["step"].as_str(), l.steps(id)), (Some("plan"), ["impact:done", "review:skipped", "plan:skipped", "dev:done", "review:done"].map(String::from).to_vec()));
+    assert_eq!(
+        (w["step"].as_str(), l.steps(id)),
+        (
+            Some("plan"),
+            ["impact:done", "review:skipped", "plan:skipped", "dev:done", "review:done"].map(String::from).to_vec()
+        )
+    );
     assert_eq!(w["payload"]["must_view"][0], json!({"path": "src/pay/card.txt", "why": "protected"}));
-    assert!(l.core.decide(w["id"].as_i64().unwrap(), &json!({"action": "approve", "viewed": []})).await.unwrap_err().to_string().contains("card.txt"));
+    assert!(
+        l.core
+            .decide(w["id"].as_i64().unwrap(), &json!({"action": "approve", "viewed": []}))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("card.txt")
+    );
     l.approve(&w, json!({})).await.unwrap();
     let w = l.asked(id, "approval").await;
     assert_eq!(w["step"], "final", "a protected path is never low risk");

@@ -44,13 +44,30 @@ pub struct AgentJob<'a> {
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(tag = "kind", content = "text", rename_all = "lowercase")]
-pub enum Note { Say(String), Tool(String), Log(String) }
+pub enum Note {
+    Say(String),
+    Tool(String),
+    Log(String),
+}
 
 #[derive(Debug, Clone, Default)]
-pub struct Done { pub result: Value, pub session: Option<String>, pub cost_usd: Option<f64>, pub tokens: u64 }
+pub struct Done {
+    pub result: Value,
+    pub session: Option<String>,
+    pub cost_usd: Option<f64>,
+    pub tokens: u64,
+}
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Trouble { SignIn(String), Model(String), SessionGone, Budget, Cancelled, Timeout, Other(String) }
+pub enum Trouble {
+    SignIn(String),
+    Model(String),
+    SessionGone,
+    Budget,
+    Cancelled,
+    Timeout,
+    Other(String),
+}
 impl std::fmt::Display for Trouble {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -71,34 +88,80 @@ impl Private {
     fn new(dir: &Path, ext: &str, body: &str) -> Result<Self> {
         std::fs::create_dir_all(dir)?;
         let p = dir.join(format!("{}.{ext}", uuid::Uuid::now_v7()));
-        std::io::Write::write_all(&mut std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&p)?, body.as_bytes())?;
+        std::io::Write::write_all(
+            &mut std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&p)?,
+            body.as_bytes(),
+        )?;
         Ok(Private(p))
     }
-    fn arg(&self) -> String { self.0.to_string_lossy().into_owned() }
+    fn arg(&self) -> String {
+        self.0.to_string_lossy().into_owned()
+    }
 }
-impl Drop for Private { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } }
+impl Drop for Private {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
 
 pub async fn run(job: AgentJob<'_>, ext: Option<&Extension>, demo: &Value, key: &str) -> Result<Done, Trouble> {
     match job.agent.runner.as_str() {
         "claude-code" => claude(job).await,
         "codex" => codex(job).await,
         "demo" => script(job, demo, key).await,
-        _ => match ext { Some(x) => external(job, x).await, None => Err(Trouble::Other(format!("runner `{}` is not installed", job.agent.runner))) },
+        _ => match ext {
+            Some(x) => external(job, x).await,
+            None => Err(Trouble::Other(format!("runner `{}` is not installed", job.agent.runner))),
+        },
     }
 }
 
 fn model_name(a: &Agent, c: &Option<(Connection, Option<String>)>) -> String {
     c.as_ref().and_then(|(c, _)| c.models.get(&a.model)).unwrap_or(&a.model).clone()
 }
-fn other(e: impl std::fmt::Display) -> Trouble { Trouble::Other(e.to_string()) }
-fn brief(s: &str, n: usize) -> String { let s = s.trim(); if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s.into() } }
+fn other(e: impl std::fmt::Display) -> Trouble {
+    Trouble::Other(e.to_string())
+}
+fn brief(s: &str, n: usize) -> String {
+    let s = s.trim();
+    if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s.into() }
+}
 
 fn classify(message: &str, status: Option<i64>) -> Trouble {
     let m = message.to_lowercase();
-    if matches!(status, Some(401 | 403)) || ["failed to authenticate", "invalid api key", "not logged in", "please run /login", "authentication_error", "401 unauthorized", "codex login"].iter().any(|x| m.contains(x)) { return Trouble::SignIn(brief(message, 300)) }
-    if m.contains("no conversation found") || m.contains("no rollout found") || m.contains("thread not found") || m.contains("session not found") { return Trouble::SessionGone }
-    if m.contains("model_not_found") || (m.contains("model") && ["not supported", "does not exist", "not found", "may not have access", "not available"].iter().any(|x| m.contains(x))) { return Trouble::Model(brief(message, 300)) }
-    if m.contains("max_budget") || m.contains("maximum budget") { return Trouble::Budget }
+    if matches!(status, Some(401 | 403))
+        || [
+            "failed to authenticate",
+            "invalid api key",
+            "not logged in",
+            "please run /login",
+            "authentication_error",
+            "401 unauthorized",
+            "codex login",
+        ]
+        .iter()
+        .any(|x| m.contains(x))
+    {
+        return Trouble::SignIn(brief(message, 300));
+    }
+    if m.contains("no conversation found")
+        || m.contains("no rollout found")
+        || m.contains("thread not found")
+        || m.contains("session not found")
+    {
+        return Trouble::SessionGone;
+    }
+    if m.contains("model_not_found")
+        || (m.contains("model")
+            && ["not supported", "does not exist", "not found", "may not have access", "not available"]
+                .iter()
+                .any(|x| m.contains(x)))
+    {
+        return Trouble::Model(brief(message, 300));
+    }
+    if m.contains("max_budget") || m.contains("maximum budget") {
+        return Trouble::Budget;
+    }
     Trouble::Other(brief(message, 1500))
 }
 
@@ -106,11 +169,25 @@ fn ended(end: End, said: Option<Trouble>, tail: &[String]) -> Trouble {
     match end {
         End::Cancelled => Trouble::Cancelled,
         End::Timeout => Trouble::Timeout,
-        End::Exit(code) => said.unwrap_or_else(|| { let t = tail.join("\n"); if t.is_empty() { Trouble::Other(format!("ended with code {code} and gave no result")) } else { classify(&t, None) } }),
+        End::Exit(code) => said.unwrap_or_else(|| {
+            let t = tail.join("\n");
+            if t.is_empty() {
+                Trouble::Other(format!("ended with code {code} and gave no result"))
+            } else {
+                classify(&t, None)
+            }
+        }),
     }
 }
 
-fn keep(tail: &mut Vec<String>, line: &str) { if !line.trim().is_empty() { if tail.len() == 8 { tail.remove(0); } tail.push(brief(line, 400)); } }
+fn keep(tail: &mut Vec<String>, line: &str) {
+    if !line.trim().is_empty() {
+        if tail.len() == 8 {
+            tail.remove(0);
+        }
+        tail.push(brief(line, 400));
+    }
+}
 
 async fn claude(job: AgentJob<'_>) -> Result<Done, Trouble> {
     let a = job.agent;
@@ -123,61 +200,172 @@ async fn claude(job: AgentJob<'_>) -> Result<Done, Trouble> {
     }
     for t in &a.tools {
         let name = t.split('(').next().unwrap_or(t).trim();
-        if !tools.contains(&name) { tools.push(name) }
+        if !tools.contains(&name) {
+            tools.push(name)
+        }
         allow.push(t.clone());
     }
     let mut servers = serde_json::Map::new();
     for (name, m) in &a.mcp {
-        let env: BTreeMap<&String, &String> = m.secrets.iter().filter_map(|(k, s)| job.secrets.get(s).map(|v| (k, v))).collect();
-        servers.insert(name.clone(), match &m.url { Some(u) => json!({"type": "http", "url": u, "headers": env}), None => json!({"command": m.command, "args": m.args, "env": env}) });
-        if m.allow.is_empty() { allow.push(format!("mcp__{name}")) } else { allow.extend(m.allow.iter().map(|t| format!("mcp__{name}__{t}"))) }
+        let env: BTreeMap<&String, &String> =
+            m.secrets.iter().filter_map(|(k, s)| job.secrets.get(s).map(|v| (k, v))).collect();
+        servers.insert(
+            name.clone(),
+            match &m.url {
+                Some(u) => json!({"type": "http", "url": u, "headers": env}),
+                None => json!({"command": m.command, "args": m.args, "env": env}),
+            },
+        );
+        if m.allow.is_empty() {
+            allow.push(format!("mcp__{name}"))
+        } else {
+            allow.extend(m.allow.iter().map(|t| format!("mcp__{name}__{t}")))
+        }
     }
     let mcp = Private::new(&job.tmp, "json", &json!({"mcpServers": servers}).to_string()).map_err(other)?;
-    let settings = Private::new(&job.tmp, "json", &job.walls.claude(job.write, a.harness.network == Some(true)).to_string()).map_err(other)?;
-    let mut argv: Vec<String> = ["claude", "-p", "--output-format", "stream-json", "--verbose", "--setting-sources", "", "--strict-mcp-config", "--permission-mode", "dontAsk"].map(String::from).into();
-    argv.extend(["--settings".into(), settings.arg(), "--mcp-config".into(), mcp.arg(), "--tools".into(), tools.join(","), "--allowedTools".into(), allow.join(",")]);
+    let settings =
+        Private::new(&job.tmp, "json", &job.walls.claude(job.write, a.harness.network == Some(true)).to_string())
+            .map_err(other)?;
+    let mut argv: Vec<String> = [
+        "claude",
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--permission-mode",
+        "dontAsk",
+    ]
+    .map(String::from)
+    .into();
+    argv.extend([
+        "--settings".into(),
+        settings.arg(),
+        "--mcp-config".into(),
+        mcp.arg(),
+        "--tools".into(),
+        tools.join(","),
+        "--allowedTools".into(),
+        allow.join(","),
+    ]);
     argv.extend(["--append-system-prompt".into(), job.system.clone(), "--json-schema".into(), job.schema.to_string()]);
     let model = model_name(a, &job.connection);
-    if !model.is_empty() { argv.extend(["--model".into(), model]) }
-    if let Some(e) = &a.effort { argv.extend(["--effort".into(), e.clone()]) }
-    if let Some(b) = job.budget { argv.extend(["--max-budget-usd".into(), format!("{b:.2}")]) }
-    if let Some(s) = &job.resume { argv.extend(["--resume".into(), s.clone()]) }
-    let mut env: BTreeMap<String, String> = [("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "1"), ("DISABLE_AUTOUPDATER", "1")].map(|(k, v)| (k.into(), v.into())).into();
+    if !model.is_empty() {
+        argv.extend(["--model".into(), model])
+    }
+    if let Some(e) = &a.effort {
+        argv.extend(["--effort".into(), e.clone()])
+    }
+    if let Some(b) = job.budget {
+        argv.extend(["--max-budget-usd".into(), format!("{b:.2}")])
+    }
+    if let Some(s) = &job.resume {
+        argv.extend(["--resume".into(), s.clone()])
+    }
+    let mut env: BTreeMap<String, String> = [("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "1"), ("DISABLE_AUTOUPDATER", "1")]
+        .map(|(k, v)| (k.into(), v.into()))
+        .into();
     if let Some((c, key)) = &job.connection {
-        if !c.base_url.is_empty() { env.insert("ANTHROPIC_BASE_URL".into(), c.base_url.clone()); }
-        if let Some(k) = key { env.insert("ANTHROPIC_API_KEY".into(), k.clone()); }
+        if !c.base_url.is_empty() {
+            env.insert("ANTHROPIC_BASE_URL".into(), c.base_url.clone());
+        }
+        if let Some(k) = key {
+            env.insert("ANTHROPIC_API_KEY".into(), k.clone());
+        }
     }
     let (mut done, mut said, mut tail, on) = (None, None, vec![], job.on);
     let mut session = None;
-    let end = proc::run(Job { argv, dir: job.walls.tree.clone(), env, stdin: job.prompt.into_bytes(), limit: job.limit, track: job.track, ..Default::default() }, job.cancel, |stream, line| {
-        let Some(d) = (stream == Stream::Out).then(|| serde_json::from_str::<Value>(line).ok()).flatten() else { keep(&mut tail, line); on(Note::Log(line.into())); return false };
-        if let Some(s) = d["session_id"].as_str() { session = Some(s.to_string()) }
-        match d["type"].as_str().unwrap_or("") {
-            "assistant" => for c in d["message"]["content"].as_array().into_iter().flatten() {
-                match c["type"].as_str() {
-                    Some("text") => if let Some(t) = c["text"].as_str().filter(|t| !t.trim().is_empty()) { on(Note::Say(t.into())) },
-                    Some("tool_use") if c["name"] != "StructuredOutput" => on(Note::Tool(tool_line(c["name"].as_str().unwrap_or("tool"), &c["input"], &tree))),
-                    _ => {}
-                }
-            },
-            "user" => for c in d["message"]["content"].as_array().into_iter().flatten() { if c["is_error"] == true { on(Note::Log(brief(&text_of(&c["content"]), 400))) } },
-            "result" => {
-                let usage = &d["usage"];
-                let tokens = ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| usage[*k].as_u64()).sum();
-                if d["is_error"] == true || d["subtype"].as_str().is_some_and(|s| s.starts_with("error")) {
-                    let m = d["result"].as_str().map(str::to_string).or_else(|| d["errors"].as_array().map(|e| e.iter().map(text_of).collect::<Vec<_>>().join("; "))).unwrap_or_default();
-                    said = Some(classify(&format!("{} {m}", d["subtype"].as_str().filter(|s| *s != "success").unwrap_or("")), d["api_error_status"].as_i64()));
-                } else {
-                    let result = if d["structured_output"].is_object() { d["structured_output"].clone() } else { d["result"].as_str().and_then(loose_json).unwrap_or(Value::Null) };
-                    done = Some(Done { result, session: session.clone(), cost_usd: d["total_cost_usd"].as_f64(), tokens });
-                }
-                return true;
+    let end = proc::run(
+        Job {
+            argv,
+            dir: job.walls.tree.clone(),
+            env,
+            stdin: job.prompt.into_bytes(),
+            limit: job.limit,
+            track: job.track,
+            ..Default::default()
+        },
+        job.cancel,
+        |stream, line| {
+            let Some(d) = (stream == Stream::Out).then(|| serde_json::from_str::<Value>(line).ok()).flatten() else {
+                keep(&mut tail, line);
+                on(Note::Log(line.into()));
+                return false;
+            };
+            if let Some(s) = d["session_id"].as_str() {
+                session = Some(s.to_string())
             }
-            _ => {}
-        }
-        false
-    }).await.map_err(|e| other(format!("{e:#}")))?;
-    match done { Some(d) if d.result.is_object() => Ok(d), Some(_) => Err(other("the agent finished without the requested result")), None => Err(ended(end, said, &tail)) }
+            match d["type"].as_str().unwrap_or("") {
+                "assistant" => {
+                    for c in d["message"]["content"].as_array().into_iter().flatten() {
+                        match c["type"].as_str() {
+                            Some("text") => {
+                                if let Some(t) = c["text"].as_str().filter(|t| !t.trim().is_empty()) {
+                                    on(Note::Say(t.into()))
+                                }
+                            }
+                            Some("tool_use") if c["name"] != "StructuredOutput" => {
+                                on(Note::Tool(tool_line(c["name"].as_str().unwrap_or("tool"), &c["input"], &tree)))
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                "user" => {
+                    for c in d["message"]["content"].as_array().into_iter().flatten() {
+                        if c["is_error"] == true {
+                            on(Note::Log(brief(&text_of(&c["content"]), 400)))
+                        }
+                    }
+                }
+                "result" => {
+                    let usage = &d["usage"];
+                    let tokens =
+                        ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+                            .iter()
+                            .filter_map(|k| usage[*k].as_u64())
+                            .sum();
+                    if d["is_error"] == true || d["subtype"].as_str().is_some_and(|s| s.starts_with("error")) {
+                        let m = d["result"]
+                            .as_str()
+                            .map(str::to_string)
+                            .or_else(|| {
+                                d["errors"].as_array().map(|e| e.iter().map(text_of).collect::<Vec<_>>().join("; "))
+                            })
+                            .unwrap_or_default();
+                        said = Some(classify(
+                            &format!("{} {m}", d["subtype"].as_str().filter(|s| *s != "success").unwrap_or("")),
+                            d["api_error_status"].as_i64(),
+                        ));
+                    } else {
+                        let result = if d["structured_output"].is_object() {
+                            d["structured_output"].clone()
+                        } else {
+                            d["result"].as_str().and_then(loose_json).unwrap_or(Value::Null)
+                        };
+                        done = Some(Done {
+                            result,
+                            session: session.clone(),
+                            cost_usd: d["total_cost_usd"].as_f64(),
+                            tokens,
+                        });
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+            false
+        },
+    )
+    .await
+    .map_err(|e| other(format!("{e:#}")))?;
+    match done {
+        Some(d) if d.result.is_object() => Ok(d),
+        Some(_) => Err(other("the agent finished without the requested result")),
+        None => Err(ended(end, said, &tail)),
+    }
 }
 
 async fn codex(job: AgentJob<'_>) -> Result<Done, Trouble> {
@@ -185,59 +373,148 @@ async fn codex(job: AgentJob<'_>) -> Result<Done, Trouble> {
     let schema = Private::new(&job.tmp, "json", &job.schema.to_string()).map_err(other)?;
     let q = |s: &str| Value::String(s.into()).to_string();
     let mut argv: Vec<String> = ["codex", "exec"].map(String::from).into();
-    if job.resume.is_some() { argv.push("resume".into()) }
-    argv.extend(["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--output-schema"].map(String::from));
+    if job.resume.is_some() {
+        argv.push("resume".into())
+    }
+    argv.extend(
+        ["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules", "--output-schema"]
+            .map(String::from),
+    );
     argv.push(schema.arg());
     let model = model_name(a, &job.connection);
-    if !model.is_empty() { argv.extend(["-m".into(), model]) }
+    if !model.is_empty() {
+        argv.extend(["-m".into(), model])
+    }
     let roots: Vec<String> = job.walls.writable.iter().map(|p| p.to_string_lossy().into_owned()).collect();
     let mut set = vec![
-        format!("sandbox_mode={}", if job.write { "\"workspace-write\"" } else { "\"read-only\"" }), "approval_policy=\"never\"".into(), "project_doc_max_bytes=0".into(),
-        "shell_environment_policy.inherit=\"core\"".into(), format!("sandbox_workspace_write.network_access={}", a.harness.network == Some(true)), format!("sandbox_workspace_write.writable_roots={}", json!(roots)),
+        format!("sandbox_mode={}", if job.write { "\"workspace-write\"" } else { "\"read-only\"" }),
+        "approval_policy=\"never\"".into(),
+        "project_doc_max_bytes=0".into(),
+        "shell_environment_policy.inherit=\"core\"".into(),
+        format!("sandbox_workspace_write.network_access={}", a.harness.network == Some(true)),
+        format!("sandbox_workspace_write.writable_roots={}", json!(roots)),
     ];
-    if let Some(e) = &a.effort { set.push(format!("model_reasoning_effort={}", q(e))) }
+    if let Some(e) = &a.effort {
+        set.push(format!("model_reasoning_effort={}", q(e)))
+    }
     let mut env = BTreeMap::new();
     if let Some((c, key)) = &job.connection {
         let url = if c.base_url.is_empty() { "https://api.openai.com/v1" } else { &c.base_url };
-        set.extend(["model_provider=\"weir\"".into(), format!("model_providers.weir.name={}", q(&c.name)), format!("model_providers.weir.base_url={}", q(url)), "model_providers.weir.env_key=\"WEIR_MODEL_KEY\"".into(), "model_providers.weir.wire_api=\"responses\"".into()]);
-        if let Some(k) = key { env.insert("WEIR_MODEL_KEY".to_string(), k.clone()); }
+        set.extend([
+            "model_provider=\"weir\"".into(),
+            format!("model_providers.weir.name={}", q(&c.name)),
+            format!("model_providers.weir.base_url={}", q(url)),
+            "model_providers.weir.env_key=\"WEIR_MODEL_KEY\"".into(),
+            "model_providers.weir.wire_api=\"responses\"".into(),
+        ]);
+        if let Some(k) = key {
+            env.insert("WEIR_MODEL_KEY".to_string(), k.clone());
+        }
     }
     for (name, m) in &a.mcp {
         // Secrets travel in the environment: arguments can be seen by every program.
-        for (k, s) in &m.secrets { if let Some(v) = job.secrets.get(s) { env.insert(k.clone(), v.clone()); } }
-        match &m.url {
-            Some(u) => { set.push(format!("mcp_servers.{name}.url={}", q(u))); if let Some(k) = m.secrets.keys().next() { set.push(format!("mcp_servers.{name}.bearer_token_env_var={}", q(k))) } }
-            None => { set.push(format!("mcp_servers.{name}.command={}", q(m.command.as_deref().unwrap_or("")))); set.push(format!("mcp_servers.{name}.args={}", json!(m.args))); set.push(format!("mcp_servers.{name}.env_vars={}", json!(m.secrets.keys().collect::<Vec<_>>()))) }
+        for (k, s) in &m.secrets {
+            if let Some(v) = job.secrets.get(s) {
+                env.insert(k.clone(), v.clone());
+            }
         }
-        if !m.allow.is_empty() { set.push(format!("mcp_servers.{name}.enabled_tools={}", json!(m.allow))) }
+        match &m.url {
+            Some(u) => {
+                set.push(format!("mcp_servers.{name}.url={}", q(u)));
+                if let Some(k) = m.secrets.keys().next() {
+                    set.push(format!("mcp_servers.{name}.bearer_token_env_var={}", q(k)))
+                }
+            }
+            None => {
+                set.push(format!("mcp_servers.{name}.command={}", q(m.command.as_deref().unwrap_or(""))));
+                set.push(format!("mcp_servers.{name}.args={}", json!(m.args)));
+                set.push(format!("mcp_servers.{name}.env_vars={}", json!(m.secrets.keys().collect::<Vec<_>>())))
+            }
+        }
+        if !m.allow.is_empty() {
+            set.push(format!("mcp_servers.{name}.enabled_tools={}", json!(m.allow)))
+        }
     }
-    for s in set { argv.extend(["-c".into(), s]) }
-    if let Some(s) = &job.resume { argv.push(s.clone()) }
+    for s in set {
+        argv.extend(["-c".into(), s])
+    }
+    if let Some(s) = &job.resume {
+        argv.push(s.clone())
+    }
     argv.push("-".into());
     let prompt = if job.resume.is_some() { job.prompt.clone() } else { format!("{}\n\n{}", job.system, job.prompt) };
     let (mut last, mut session, mut usage, mut said, mut tail, on) = (None, None, None, None, vec![], job.on);
     let tree = job.walls.tree.canonicalize().unwrap_or_default().to_string_lossy().into_owned();
-    let end = proc::run(Job { argv, dir: job.walls.tree.clone(), env, stdin: prompt.into_bytes(), limit: job.limit, track: job.track, ..Default::default() }, job.cancel, |stream, line| {
-        let Some(d) = (stream == Stream::Out).then(|| serde_json::from_str::<Value>(line).ok()).flatten() else { keep(&mut tail, line); on(Note::Log(line.into())); return false };
-        let i = &d["item"];
-        match d["type"].as_str().unwrap_or("") {
-            "thread.started" => session = d["thread_id"].as_str().map(str::to_string),
-            "item.completed" => match i["type"].as_str().unwrap_or("") {
-                "agent_message" => { let t = i["text"].as_str().unwrap_or(""); match loose_json(t) { Some(j) => last = Some(j), None => on(Note::Say(t.into())) } }
-                "command_execution" => on(Note::Tool(format!("$ {}", brief(i["command"].as_str().unwrap_or("").trim_start_matches("/bin/zsh -lc "), 200)))),
-                "file_change" => for c in i["changes"].as_array().into_iter().flatten() { on(Note::Tool(format!("Edit {}", short(c["path"].as_str().unwrap_or(""), &tree)))) },
-                "mcp_tool_call" => on(Note::Tool(format!("{} {}", i["server"].as_str().unwrap_or("mcp"), i["tool"].as_str().unwrap_or("")))),
-                "error" => on(Note::Log(brief(i["message"].as_str().unwrap_or(""), 300))),
+    let end = proc::run(
+        Job {
+            argv,
+            dir: job.walls.tree.clone(),
+            env,
+            stdin: prompt.into_bytes(),
+            limit: job.limit,
+            track: job.track,
+            ..Default::default()
+        },
+        job.cancel,
+        |stream, line| {
+            let Some(d) = (stream == Stream::Out).then(|| serde_json::from_str::<Value>(line).ok()).flatten() else {
+                keep(&mut tail, line);
+                on(Note::Log(line.into()));
+                return false;
+            };
+            let i = &d["item"];
+            match d["type"].as_str().unwrap_or("") {
+                "thread.started" => session = d["thread_id"].as_str().map(str::to_string),
+                "item.completed" => match i["type"].as_str().unwrap_or("") {
+                    "agent_message" => {
+                        let t = i["text"].as_str().unwrap_or("");
+                        match loose_json(t) {
+                            Some(j) => last = Some(j),
+                            None => on(Note::Say(t.into())),
+                        }
+                    }
+                    "command_execution" => on(Note::Tool(format!(
+                        "$ {}",
+                        brief(i["command"].as_str().unwrap_or("").trim_start_matches("/bin/zsh -lc "), 200)
+                    ))),
+                    "file_change" => {
+                        for c in i["changes"].as_array().into_iter().flatten() {
+                            on(Note::Tool(format!("Edit {}", short(c["path"].as_str().unwrap_or(""), &tree))))
+                        }
+                    }
+                    "mcp_tool_call" => on(Note::Tool(format!(
+                        "{} {}",
+                        i["server"].as_str().unwrap_or("mcp"),
+                        i["tool"].as_str().unwrap_or("")
+                    ))),
+                    "error" => on(Note::Log(brief(i["message"].as_str().unwrap_or(""), 300))),
+                    _ => {}
+                },
+                "turn.completed" => {
+                    usage = Some(d["usage"].clone());
+                    return true;
+                }
+                "turn.failed" | "error" => {
+                    said = Some(classify(
+                        d["error"]["message"].as_str().or(d["message"].as_str()).unwrap_or("the turn failed"),
+                        None,
+                    ));
+                    return d["type"] == "turn.failed";
+                }
                 _ => {}
-            },
-            "turn.completed" => { usage = Some(d["usage"].clone()); return true }
-            "turn.failed" | "error" => { said = Some(classify(d["error"]["message"].as_str().or(d["message"].as_str()).unwrap_or("the turn failed"), None)); return d["type"] == "turn.failed" }
-            _ => {}
-        }
-        false
-    }).await.map_err(|e| other(format!("{e:#}")))?;
+            }
+            false
+        },
+    )
+    .await
+    .map_err(|e| other(format!("{e:#}")))?;
     match (last, usage) {
-        (Some(result), Some(u)) => Ok(Done { result, session: session.or(job.resume), cost_usd: None, tokens: u["input_tokens"].as_u64().unwrap_or(0) + u["output_tokens"].as_u64().unwrap_or(0) }),
+        (Some(result), Some(u)) => Ok(Done {
+            result,
+            session: session.or(job.resume),
+            cost_usd: None,
+            tokens: u["input_tokens"].as_u64().unwrap_or(0) + u["output_tokens"].as_u64().unwrap_or(0),
+        }),
         (None, Some(_)) => Err(other("the agent finished without the requested result")),
         _ => Err(ended(end, said, &tail)),
     }
@@ -247,11 +524,36 @@ async fn external(job: AgentJob<'_>, x: &Extension) -> Result<Done, Trouble> {
     let on = job.on;
     let params = json!({"system": job.system, "prompt": job.prompt, "schema": job.schema, "model": model_name(job.agent, &job.connection), "effort": job.agent.effort, "dir": job.walls.tree, "write": job.write, "resume": job.resume});
     let id = at(&job.agent.runner).0.split_once('/').map_or("", |(_, i)| i);
-    let mut hear = |v: Value| on(match (v["say"].as_str(), v["tool"].as_str()) { (Some(s), _) => Note::Say(s.into()), (_, Some(t)) => Note::Tool(t.into()), _ => Note::Log(v["log"].as_str().map_or_else(|| v.to_string(), str::to_string)) });
-    let r = call(x, Call { method: format!("agent:{id}"), params, secrets: job.secrets, limit: job.limit, cancel: job.cancel, track: job.track, on: &mut hear }).await
-        .map_err(|e| if e.cancelled { Trouble::Cancelled } else { classify(&e.message, None) })?;
-    if !r.result["result"].is_object() { return Err(other("the runner gave no `result`")) }
-    Ok(Done { result: r.result["result"].clone(), session: r.result["session"].as_str().map(str::to_string), cost_usd: r.result["cost_usd"].as_f64(), tokens: r.result["tokens"].as_u64().unwrap_or(0) })
+    let mut hear = |v: Value| {
+        on(match (v["say"].as_str(), v["tool"].as_str()) {
+            (Some(s), _) => Note::Say(s.into()),
+            (_, Some(t)) => Note::Tool(t.into()),
+            _ => Note::Log(v["log"].as_str().map_or_else(|| v.to_string(), str::to_string)),
+        })
+    };
+    let r = call(
+        x,
+        Call {
+            method: format!("agent:{id}"),
+            params,
+            secrets: job.secrets,
+            limit: job.limit,
+            cancel: job.cancel,
+            track: job.track,
+            on: &mut hear,
+        },
+    )
+    .await
+    .map_err(|e| if e.cancelled { Trouble::Cancelled } else { classify(&e.message, None) })?;
+    if !r.result["result"].is_object() {
+        return Err(other("the runner gave no `result`"));
+    }
+    Ok(Done {
+        result: r.result["result"].clone(),
+        session: r.result["session"].as_str().map(str::to_string),
+        cost_usd: r.result["cost_usd"].as_f64(),
+        tokens: r.result["tokens"].as_u64().unwrap_or(0),
+    })
 }
 
 /// Plays prepared answers. Shows the whole flow without a model or a cost.
@@ -266,30 +568,58 @@ async fn script(job: AgentJob<'_>, demo: &Value, key: &str) -> Result<Done, Trou
         (job.on)(if let Some(x) = s.strip_prefix("> ") { Note::Tool(x.into()) } else { Note::Say(s.into()) });
         tokio::select! { _ = job.cancel.cancelled() => return Err(Trouble::Cancelled), _ = tokio::time::sleep(Duration::from_millis(total / lines.len().max(1) as u64)) => {} }
     }
-    if lines.is_empty() && total > 0 { tokio::select! { _ = job.cancel.cancelled() => return Err(Trouble::Cancelled), _ = tokio::time::sleep(Duration::from_millis(total)) => {} } }
-    if let Some(e) = t["error"].as_str() { return Err(classify(e, None)) }
+    if lines.is_empty() && total > 0 {
+        tokio::select! { _ = job.cancel.cancelled() => return Err(Trouble::Cancelled), _ = tokio::time::sleep(Duration::from_millis(total)) => {} }
+    }
+    if let Some(e) = t["error"].as_str() {
+        return Err(classify(e, None));
+    }
     for (p, body) in t["write"].as_object().into_iter().flatten() {
         let f = job.walls.tree.join(p);
-        if body.is_null() { let _ = std::fs::remove_file(&f); continue }
-        if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
+        if body.is_null() {
+            let _ = std::fs::remove_file(&f);
+            continue;
+        }
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
         std::fs::write(&f, body.as_str().unwrap_or("")).map_err(other)?;
     }
-    Ok(Done { result: t["result"].clone(), session: Some(format!("demo-{name}")), cost_usd: t["cost_usd"].as_f64(), tokens: t["tokens"].as_u64().unwrap_or(0) })
+    Ok(Done {
+        result: t["result"].clone(),
+        session: Some(format!("demo-{name}")),
+        cost_usd: t["cost_usd"].as_f64(),
+        tokens: t["tokens"].as_u64().unwrap_or(0),
+    })
 }
 
 fn text_of(v: &Value) -> String {
-    match v { Value::String(s) => s.clone(), Value::Array(a) => a.iter().map(|x| x["text"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join("\n"), Value::Null => String::new(), o => o.to_string() }
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => {
+            a.iter().map(|x| x["text"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join("\n")
+        }
+        Value::Null => String::new(),
+        o => o.to_string(),
+    }
 }
-fn short<'a>(path: &'a str, tree: &str) -> &'a str { path.strip_prefix(tree).map_or(path, |p| p.trim_start_matches('/')) }
+fn short<'a>(path: &'a str, tree: &str) -> &'a str {
+    path.strip_prefix(tree).map_or(path, |p| p.trim_start_matches('/'))
+}
 fn tool_line(name: &str, input: &Value, tree: &str) -> String {
-    let what = ["command", "file_path", "path", "pattern", "url", "query", "description"].iter().find_map(|k| input[*k].as_str()).unwrap_or("");
+    let what = ["command", "file_path", "path", "pattern", "url", "query", "description"]
+        .iter()
+        .find_map(|k| input[*k].as_str())
+        .unwrap_or("");
     let what = short(what, tree);
     if name == "Bash" { format!("$ {}", brief(what, 200)) } else { format!("{name} {}", brief(what, 200)) }
 }
 /// JSON from a model that may have wrapped it in a code fence.
 fn loose_json(s: &str) -> Option<Value> {
     let t = s.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
-    if !t.starts_with('{') { return None }
+    if !t.starts_with('{') {
+        return None;
+    }
     serde_json::from_str(t).ok()
 }
 
@@ -298,7 +628,10 @@ fn loose_json(s: &str) -> Option<Value> {
 pub fn schema() -> Value {
     let s = json!({"type": "string"});
     let b = json!({"type": "boolean"});
-    let list = |props: Value| { let req: Vec<String> = props.as_object().unwrap().keys().cloned().collect(); json!({"type": "array", "items": {"type": "object", "properties": props, "required": req, "additionalProperties": false}}) };
+    let list = |props: Value| {
+        let req: Vec<String> = props.as_object().unwrap().keys().cloned().collect();
+        json!({"type": "array", "items": {"type": "object", "properties": props, "required": req, "additionalProperties": false}})
+    };
     let props = json!({
         "title": s, "conclusion": s, "body": s,
         "decisions": list(json!({"id": s, "question": s, "why": s, "options": list(json!({"id": s, "label": s, "detail": s, "recommended": b}))})),
@@ -323,17 +656,36 @@ pub fn chat_schema() -> Value {
 
 /// Whether a command line tool is there and signed in, without spending anything.
 pub async fn probe(runner: &str) -> Value {
-    let (bin, auth, tested): (&str, &[&str], &str) = if runner == "codex" { ("codex", &["login", "status"], TESTED_CODEX) } else { ("claude", &["auth", "status"], TESTED_CLAUDE) };
-    if proc::which(bin).is_none() { return json!({"installed": false, "tested": tested}) }
+    let (bin, auth, tested): (&str, &[&str], &str) = if runner == "codex" {
+        ("codex", &["login", "status"], TESTED_CODEX)
+    } else {
+        ("claude", &["auth", "status"], TESTED_CLAUDE)
+    };
+    if proc::which(bin).is_none() {
+        return json!({"installed": false, "tested": tested});
+    }
     let ask = async |args: &[&str]| {
         let mut out = String::new();
         let argv = std::iter::once(bin.to_string()).chain(args.iter().map(|s| s.to_string())).collect();
-        let end = proc::run(Job { argv, dir: std::env::temp_dir(), limit: Duration::from_secs(15), ..Default::default() }, &CancellationToken::new(), |_, l| { out.push_str(l); out.push('\n'); false }).await;
+        let end = proc::run(
+            Job { argv, dir: std::env::temp_dir(), limit: Duration::from_secs(15), ..Default::default() },
+            &CancellationToken::new(),
+            |_, l| {
+                out.push_str(l);
+                out.push('\n');
+                false
+            },
+        )
+        .await;
         (matches!(end, Ok(End::Exit(0))), out)
     };
     let (v, a) = (ask(&["--version"]).await.1, ask(auth).await);
-    let version = v.split(|c: char| !(c.is_ascii_digit() || c == '.')).find(|s| s.contains('.')).unwrap_or("").to_string();
-    let old = { let n = |s: &str| s.split('.').map(|x| x.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>(); n(&version) < n(tested) };
+    let version =
+        v.split(|c: char| !(c.is_ascii_digit() || c == '.')).find(|s| s.contains('.')).unwrap_or("").to_string();
+    let old = {
+        let n = |s: &str| s.split('.').map(|x| x.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
+        n(&version) < n(tested)
+    };
     json!({"installed": true, "version": version, "tested": tested, "old": old, "signed_in": a.0 && !a.1.contains("\"loggedIn\": false")})
 }
 
@@ -343,8 +695,14 @@ mod tests {
 
     #[test]
     fn troubles_are_told_apart() {
-        assert!(matches!(classify("Failed to authenticate. API Error: 401 OAuth access token is invalid.", Some(401)), Trouble::SignIn(_)));
-        assert!(matches!(classify("The 'gpt-6.2' model is not supported when using Codex with a ChatGPT account.", None), Trouble::Model(_)));
+        assert!(matches!(
+            classify("Failed to authenticate. API Error: 401 OAuth access token is invalid.", Some(401)),
+            Trouble::SignIn(_)
+        ));
+        assert!(matches!(
+            classify("The 'gpt-6.2' model is not supported when using Codex with a ChatGPT account.", None),
+            Trouble::Model(_)
+        ));
         assert_eq!(classify("No conversation found with session ID: x", None), Trouble::SessionGone);
         assert_eq!(classify("error_max_budget_usd ", None), Trouble::Budget);
         assert!(matches!(classify("boom", None), Trouble::Other(_)));

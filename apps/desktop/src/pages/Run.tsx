@@ -1,0 +1,572 @@
+import { useMemo, useState } from "react";
+import { call, go, refresh, useAction, useCore, useTick } from "../lib/core";
+import { modelWord } from "../lib/crew";
+import type { Crew } from "../lib/map";
+import type { AgentRun, Json, RunView, Step, StepRun } from "../lib/types";
+import { clock, count, money, span, statusKind, statusWord, t } from "../lib/words";
+import { Icon } from "../ui/icons";
+import { PipelineMap } from "../ui/Map";
+import { Button, Empty, Loading, Logs, Problem, Seg, Tabs, providerOf } from "../ui/parts";
+import { Again, CodeView, Document } from "./Review";
+
+/** done, running, sleeping, waiting, failed, unclear, skipped or later. */
+export function stepStatus(v: RunView, s: Step): string {
+  if (v.wait?.step === s.id)
+    return v.wait.kind === "failed" ? "failed" : v.wait.kind === "unclear" ? "unclear" : "waiting";
+  if (v.late.includes(s.id)) return "later";
+  const mine = v.steps.filter((x) => x.step === s.id && !x.stale),
+    last = mine[mine.length - 1];
+  if (!last) return "later";
+  return ["cancelled", "interrupted", "asked"].includes(last.status)
+    ? v.run.status === "running"
+      ? "running"
+      : "later"
+    : last.status;
+}
+
+export function RunPage({ id, step }: { id: number; step?: string }) {
+  const { data: v, error } = useCore<RunView>("runs.get", { id }),
+    [mode, setMode] = useState<"map" | "time" | "code">("map"),
+    [again, setAgain] = useState(""),
+    [busy, run] = useAction();
+  const live = !!v && ["running", "queued", "sleeping", "waiting"].includes(v.run.status);
+  useTick(1000, live);
+  const status = useMemo(
+    () => (v ? Object.fromEntries(v.pipeline.steps.map((s) => [s.id, stepStatus(v, s)])) : {}),
+    [v],
+  );
+  const crew = useMemo(() => {
+    const names = v?.agents ?? {};
+    return (use: string): Crew => {
+      const a = names[use];
+      return { name: a?.name ?? use, model: modelWord(a?.model), provider: providerOf(a?.runner ?? "", a?.model) };
+    };
+  }, [JSON.stringify(v?.agents)]);
+  const steps = useMemo(() => v?.pipeline.steps ?? [], [JSON.stringify(v?.pipeline.steps)]),
+    triggers = useMemo(
+      () => [{ use: v?.run.source === "manual" ? "core/manual" : (v?.run.source ?? "core/manual") }],
+      [v?.run.source],
+    );
+  if (error && !v)
+    return (
+      <div className="sheet">
+        <Problem text={error} />
+      </div>
+    );
+  if (!v)
+    return (
+      <div className="sheet">
+        <Loading />
+      </div>
+    );
+  const r = v.run,
+    now =
+      step ??
+      v.wait?.step ??
+      steps.find((s) => ["running", "sleeping", "failed"].includes(status[s.id]))?.id ??
+      [...steps].reverse().find((s) => status[s.id] === "done")?.id ??
+      steps[0]?.id;
+  const act = (m: string, more: Json = {}) =>
+    run(async () => {
+      await call(m, { id, ...more });
+      refresh("runs.", "waits.", "overview");
+    });
+  const pr = v.steps.map((s) => s.output?.url).find((u) => typeof u === "string" && u.startsWith("https://"));
+  const ended = ["done", "failed", "rejected", "stopped"].includes(r.status);
+  const human = v.steps.length ? waited(v) : 0,
+    total = (Date.parse(r.ended_at ?? "") || Date.now()) - Date.parse(r.created_at);
+  return (
+    <div className="sheet">
+      <div data-tauri-drag-region className="bar">
+        <Button kind="ghost" icon="undo" name={t("실행 목록으로", "Back to runs")} onClick={() => go("runs")} />
+        <div className="grow" style={{ minWidth: 200 }}>
+          <div className="row">
+            <h1 className="cut">{r.title}</h1>
+            <span className={`chip ${statusKind(r.status)}`}>
+              {r.status === "running" && <span className="spin" style={{ width: 10, height: 10 }} />}
+              {statusWord(r.status)}
+            </span>
+            {!!r.test && <span className="chip">{t("시험 실행", "Test run")}</span>}
+          </div>
+          <div className="sub cut">
+            {[v.repository?.name, `${v.pipeline.name}${r.number ? ` v${r.number}` : ""}`, r.branch]
+              .filter(Boolean)
+              .join(", ")}
+          </div>
+        </div>
+        <Seg
+          label={t("보기", "View")}
+          value={mode}
+          onChange={setMode}
+          options={[
+            ["map", t("지도", "Map")],
+            ["time", t("시간", "Time")],
+            ...(v.repository ? [["code", t("코드", "Code")] as ["code", string]] : []),
+          ]}
+        />
+        {pr && (
+          <Button icon="ext" onClick={async () => (await import("../lib/core")).openUrl(pr)}>
+            PR
+          </Button>
+        )}
+        {r.status === "running" && (
+          <Button icon="pause" busy={busy} onClick={() => act("runs.pause")}>
+            {t("일시 정지", "Pause")}
+          </Button>
+        )}
+        {r.status === "paused" && (
+          <Button kind="pri" icon="play" busy={busy} onClick={() => act("runs.resume")}>
+            {t("이어 가기", "Resume")}
+          </Button>
+        )}
+        {!ended && (
+          <Button kind="ghost" className="bad" busy={busy} onClick={() => act("runs.stop")}>
+            {t("중단", "Stop")}
+          </Button>
+        )}
+        {v.wait && (
+          <Button kind="go" icon="hand" onClick={() => go("inbox", v.wait!.id)}>
+            {t("결정하기", "Decide")}
+          </Button>
+        )}
+      </div>
+      <div
+        className="row"
+        style={{ padding: "10px 18px", gap: 34, borderBottom: "1px solid var(--line)", flexWrap: "wrap" }}
+      >
+        {[
+          [t("지금까지", "So far"), span(r.created_at, r.ended_at)],
+          [
+            t("사람을 기다린 시간", "Waiting for people"),
+            human ? span(new Date(Date.now() - human).toISOString()) : t("없음", "none"),
+          ],
+          [t("일한 시간", "Working"), span(new Date(Date.now() - Math.max(0, total - human)).toISOString())],
+          [
+            t("비용", "Cost"),
+            [
+              r.cost_usd > 0 || !r.tokens ? money(r.cost_usd) : "",
+              r.tokens ? t(`토큰 ${count(r.tokens)}`, `${count(r.tokens)} tokens`) : "",
+            ]
+              .filter(Boolean)
+              .join(", "),
+          ],
+        ].map(([k, x]) => (
+          <span key={k}>
+            <span className="sub">{k}</span> <b style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{x}</b>
+          </span>
+        ))}
+        {r.error && r.status !== "rejected" && (
+          <span className="cut grow" style={{ color: "var(--red-ink)" }}>
+            {r.error}
+          </span>
+        )}
+        {r.status === "rejected" && (
+          <span className="cut grow">
+            {t("반려 이유: ", "Rejected: ")}
+            {r.error}
+          </span>
+        )}
+      </div>
+      {mode === "code" ? (
+        <CodeView run={id} total={{ lines: `${v.change?.lines ?? ""}${r.status}` }} />
+      ) : (
+        <div className="split">
+          {mode === "map" ? (
+            <PipelineMap
+              steps={steps}
+              triggers={triggers}
+              crew={crew}
+              status={status}
+              selected={now}
+              onSelect={(s) => go("runs", id, s)}
+            />
+          ) : (
+            <TimeView v={v} now={now} />
+          )}
+          <aside
+            style={{
+              width: 352,
+              flex: "none",
+              borderLeft: "1px solid var(--line)",
+              display: "flex",
+              flexDirection: "column",
+              minHeight: 0,
+            }}
+          >
+            {now && (
+              <StepPane
+                key={now}
+                v={v}
+                step={steps.find((s) => s.id === now) ?? steps[0]}
+                status={status[now]}
+                again={() => setAgain(now)}
+              />
+            )}
+          </aside>
+        </div>
+      )}
+      {again && (
+        <Again
+          view={v}
+          from={again}
+          busy={busy}
+          onClose={() => setAgain("")}
+          onDone={async (s, note, clean) => {
+            await act("runs.restart", { step: s, note, clean });
+            setAgain("");
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+const waited = (v: RunView) =>
+  v.steps
+    .filter((s) => v.pipeline.steps.some((x) => x.id === s.step && ["core/approval", "core/ask"].includes(x.use)))
+    .reduce((n, s) => n + (Date.parse(s.ended_at ?? "") - Date.parse(s.started_at) || 0), 0) +
+  (v.wait ? Date.now() - Date.parse(v.wait.created_at) : 0);
+
+function StepPane({ v, step, status, again }: { v: RunView; step: Step; status: string; again: () => void }) {
+  const tries = v.steps.filter((s) => s.step === step.id && s.status !== "skipped"),
+    [pick, setPick] = useState(-1),
+    cur: StepRun | undefined = tries[pick < 0 ? tries.length - 1 : pick];
+  const agents = v.agent_runs.filter((a) => a.step_run_id === cur?.id),
+    arts = v.artifacts.filter((a) => a.step === step.id),
+    art = arts[arts.length - 1];
+  const [tab, setTab] = useState<"result" | "checks" | "told" | "log">("result");
+  const checks = agents.flatMap((a) => (a.rounds ?? []).map((r) => ({ a, r }))),
+    working = cur?.status === "running";
+  const names = { approval: v.record.filter((x) => x.detail?.step === step.id) };
+  const opts: ["result" | "checks" | "told" | "log", string][] = [
+    ["result", t("결과", "Result")],
+    ...(checks.length ? [["checks", t("하네스", "Harness")] as ["checks", string]] : []),
+    ...(agents.length ? [["told", t("전달된 내용", "What it was told")] as ["told", string]] : []),
+    ...(cur ? [["log", t("로그", "Log")] as ["log", string]] : []),
+  ];
+  return (
+    <>
+      <div style={{ padding: "16px 18px 10px", display: "flex", flexDirection: "column", gap: 10 }}>
+        <div className="row">
+          <h2 className="grow cut" style={{ fontSize: 16, fontWeight: 600 }}>
+            {step.name || step.id}
+          </h2>
+          {cur && !["running", "waiting"].includes(status) && (
+            <Button small icon="redo" onClick={again}>
+              {t("여기부터 다시", "Again from here")}
+            </Button>
+          )}
+        </div>
+        {tries.length > 1 && (
+          <div className="row wrap" style={{ gap: 5 }}>
+            <span className="sub">{t("시도", "Tries")}</span>
+            {tries.map((s, i) => (
+              <button
+                type="button"
+                key={s.id}
+                className={`chip ${s.status === "done" ? "ok" : s.status === "failed" ? "bad" : ""}`}
+                style={{ outline: cur === s ? "2px solid var(--blue-line)" : undefined }}
+                onClick={() => setPick(i)}
+              >
+                {i + 1}
+                {s.stale ? t(" 지난 것", " old") : ""}
+              </button>
+            ))}
+          </div>
+        )}
+        {cur && (
+          <div className="sub">
+            {clock(cur.started_at)}, {span(cur.started_at, cur.ended_at)}
+            {cur.tokens ? t(`, 토큰 ${count(cur.tokens)}`, `, ${count(cur.tokens)} tokens`) : ""}
+            {cur.cost_usd ? `, ${money(cur.cost_usd)}` : ""}
+          </div>
+        )}
+        <Tabs value={tab} options={opts} onChange={setTab} />
+      </div>
+      <div
+        className={tab === "log" ? "" : "scroll"}
+        style={{ flex: 1, minHeight: 0, padding: "4px 18px 18px", display: "flex", flexDirection: "column", gap: 16 }}
+      >
+        {status === "waiting" && v.wait && (
+          <div className="note wait col" style={{ gap: 10 }}>
+            <span>{t("여기서 멈추고 결정을 기다립니다.", "It stopped here and waits for a decision.")}</span>
+            <div>
+              <Button small kind="go" onClick={() => go("inbox", v.wait!.id)}>
+                {t("결정하기", "Decide")}
+              </Button>
+            </div>
+          </div>
+        )}
+        {!cur && status !== "waiting" && (
+          <p className="sub">
+            {status === "skipped"
+              ? t(
+                  "작은 변경이거나 조건에 맞지 않아 건너뛰었습니다. Weir가 판단했고, 에이전트가 정한 것이 아닙니다.",
+                  "Left out because the change is small or the condition did not hold. Weir decided that, not an agent.",
+                )
+              : t("아직 시작하지 않았습니다.", "Not started yet.")}
+          </p>
+        )}
+        {tab === "result" && (
+          <>
+            {names.approval.map((x, i) => (
+              <div key={i} className="card" style={{ padding: "12px 14px" }}>
+                <b style={{ fontWeight: 600 }}>{x.who === "weir" ? "Weir" : x.who}</b>{" "}
+                <span className="sub">
+                  {recordWord(x.what)}, {clock(x.at)}
+                </span>
+                {x.detail.choices?.map((c: Json, j: number) => (
+                  <div key={j} style={{ marginTop: 6 }}>
+                    <span className="sub">{c.question}</span>
+                    <div>{c.label}</div>
+                  </div>
+                ))}
+                {x.detail.reason && <div style={{ marginTop: 6 }}>{x.detail.reason}</div>}
+                {x.detail.sha && (
+                  <div className="sub mono" style={{ marginTop: 6 }}>
+                    {x.detail.sha.slice(0, 10)}
+                  </div>
+                )}
+              </div>
+            ))}
+            {cur?.error && (
+              <div className="note bad" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                {cur.error}
+              </div>
+            )}
+            {cur?.status === "sleeping" && (
+              <div className="note">
+                {cur.output?.reason || t("정한 시간까지 기다립니다", "Waiting for the set time")}
+                {cur.wake_at && `, ${clock(cur.wake_at)}`}
+              </div>
+            )}
+            {agents.map((a) => (
+              <AgentLine key={a.id} a={a} v={v} />
+            ))}
+            {art && cur && !cur.stale ? (
+              <Document a={art.data} />
+            ) : (
+              !agents.length &&
+              cur?.output &&
+              !cur.error && (
+                <pre
+                  className="mono"
+                  style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 12.5 }}
+                >
+                  {cur.output.text ?? JSON.stringify(cur.output, null, 2)}
+                </pre>
+              )
+            )}
+          </>
+        )}
+        {tab === "checks" &&
+          checks.map(({ a, r }) => (
+            <section key={`${a.id}-${r.round}`} className="sect">
+              <h3>
+                {v.agents[a.agent]?.name ?? a.agent}{" "}
+                <span className="sub">{t(`${r.round}번째 확인`, `Check ${r.round}`)}</span>
+              </h3>
+              <div className="card">
+                {r.checks.map((c, i) => (
+                  <details
+                    key={i}
+                    style={{ padding: "9px 13px", borderTop: i ? "1px solid var(--line)" : 0 }}
+                    open={!c.ok}
+                  >
+                    <summary className="row" style={{ cursor: c.detail ? "pointer" : "default", listStyle: "none" }}>
+                      <span style={{ color: c.ok ? "var(--green-ink)" : "var(--red-ink)", display: "flex" }}>
+                        <Icon name={c.ok ? "check" : "x"} size={15} width={2.25} />
+                      </span>
+                      <span className="grow">{c.name}</span>
+                      {c.run && (
+                        <span className="sub mono cut" style={{ maxWidth: 150 }}>
+                          {c.run}
+                        </span>
+                      )}
+                    </summary>
+                    {c.detail && (
+                      <pre
+                        className="mono"
+                        style={{
+                          margin: "8px 0 0",
+                          whiteSpace: "pre-wrap",
+                          overflowWrap: "anywhere",
+                          fontSize: 12,
+                          color: "var(--ink2)",
+                        }}
+                      >
+                        {c.detail.replace(/^```\w*$/gm, "").trim()}
+                      </pre>
+                    )}
+                  </details>
+                ))}
+              </div>
+            </section>
+          ))}
+        {tab === "checks" && (
+          <p className="sub">
+            {t(
+              "Weir가 직접 돌린 결과입니다. 에이전트가 쓴 말이 아닙니다.",
+              "Weir ran these itself. They are not the agent's word.",
+            )}
+          </p>
+        )}
+        {tab === "told" && agents.map((a) => <Told key={a.id} id={a.id} name={v.agents[a.agent]?.name ?? a.agent} />)}
+        {tab === "log" && (cur ? <Logs key={cur.id} step={cur.id} live={working} /> : null)}
+      </div>
+    </>
+  );
+}
+export const recordWord = (w: string) =>
+  (
+    ({
+      approve: t("승인", "approved"),
+      reject: t("반려", "rejected"),
+      answer: t("답함", "answered"),
+      start: t("시작", "started"),
+      stop: t("중단", "stopped"),
+      deploy: t("배포", "deployed"),
+      "no approval needed": t("승인이 필요 없다고 판단", "decided that no approval is needed"),
+      "try again": t("다시 하게 함", "tried again"),
+      "changed the document": t("채팅으로 문서를 고침", "changed the document by chat"),
+      "asked for a change": t("채팅으로 수정을 맡김", "asked for a change by chat"),
+      "run again": t("앞 스텝부터 다시 실행", "ran it again from a step"),
+      "start over": t("처음부터 다시 실행", "started over"),
+      "took the approval back": t("승인을 취소함", "took the approval back"),
+      skipped: t("건너뜀", "went on without it"),
+      confirmed: t("끝났다고 확인", "confirmed that it went through"),
+      "full path": t("변경이 커져 건너뛴 스텝을 실행", "ran the skipped steps because the change grew"),
+    }) as Record<string, string>
+  )[w] ?? w;
+
+const AgentLine = ({ a, v }: { a: AgentRun; v: RunView }) => {
+  const x = v.agents[a.agent];
+  return (
+    <div className="row">
+      <span
+        className="tile"
+        style={{ width: 28, height: 28, borderRadius: 8, fontSize: 12.5, background: x?.color || "var(--blue)" }}
+      >
+        {x?.name?.[0]}
+      </span>
+      <span className="grow">
+        <b className="cut" style={{ display: "block", fontWeight: 600, fontSize: 13.5 }}>
+          {x?.name ?? a.agent}
+        </b>
+        <span className="sub">
+          {modelWord(a.model)}
+          {x?.runner === "demo" ? t(", 시연", ", demo") : ""}
+          {a.rounds && a.rounds.length > 1
+            ? t(`, 하네스에서 ${a.rounds.length - 1}번 고침`, `, sent back ${a.rounds.length - 1}× by its harness`)
+            : ""}
+        </span>
+      </span>
+      {a.status === "running" ? (
+        <span className="spin" style={{ color: "var(--blue-ink)" }} />
+      ) : (
+        <span className={`dot ${a.status === "done" ? "ok" : a.status === "failed" ? "bad" : ""}`} />
+      )}
+    </div>
+  );
+};
+function Told({ id, name }: { id: number; name: string }) {
+  const { data } = useCore<Json>("agent_runs.get", { id });
+  if (!data) return <Loading />;
+  return (
+    <section className="sect">
+      <h3>{name}</h3>
+      {[
+        [t("일반 지침", "Standing instructions"), data.system],
+        [t("이번 업무", "This task"), data.prompt],
+      ].map(([k, x]) => (
+        <details key={k} className="card" style={{ padding: "9px 13px" }}>
+          <summary style={{ cursor: "pointer", fontWeight: 500 }}>
+            {k}{" "}
+            <span className="sub">
+              {t(
+                `약 ${count(Math.round((x ?? "").length / 2))} 토큰`,
+                `about ${count(Math.round((x ?? "").length / 4))} tokens`,
+              )}
+            </span>
+          </summary>
+          <pre
+            className="mono"
+            style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 12, margin: "8px 0 0" }}
+          >
+            {x}
+          </pre>
+        </details>
+      ))}
+    </section>
+  );
+}
+
+function TimeView({ v, now }: { v: RunView; now?: string }) {
+  const from = Date.parse(v.run.created_at),
+    to = Math.max(from + 1000, Date.parse(v.run.ended_at ?? "") || Date.now()),
+    pct = (x: string | number | null) =>
+      (((typeof x === "number" ? x : x ? Date.parse(x) : Date.now()) - from) / (to - from)) * 100;
+  if (!v.steps.length && !v.wait) return <Empty title={t("아직 시작하지 않았습니다", "Not started yet")} />;
+  const people = (s: Step) => ["core/approval", "core/ask"].includes(s.use);
+  return (
+    <div className="grow scroll" style={{ padding: "14px 18px" }}>
+      <div className="time">
+        <span className="lbl sub">{t("스텝", "Step")}</span>
+        <span className="sub row" style={{ justifyContent: "space-between" }}>
+          <span>{clock(v.run.created_at)}</span>
+          <span>{clock(new Date(to).toISOString())}</span>
+        </span>
+      </div>
+      {v.pipeline.steps.map((s) => (
+        <div
+          key={s.id}
+          role="button"
+          tabIndex={0}
+          className={`time hit ${now === s.id ? "sel" : ""}`}
+          onClick={() => go("runs", v.run.id, s.id)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") go("runs", v.run.id, s.id);
+          }}
+        >
+          <span className="lbl">
+            <i
+              className={`dot ${{ done: "ok", running: "run", sleeping: "run", waiting: "wait", failed: "bad", unclear: "bad" }[stepStatus(v, s)] ?? ""}`}
+            />
+            <span className="cut">{s.name || s.id}</span>
+          </span>
+          <span className="trk">
+            {v.steps
+              .filter((x) => x.step === s.id && x.status !== "skipped")
+              .map((x) => (
+                <i
+                  key={x.id}
+                  className={people(s) ? "human" : x.status === "failed" ? "bad" : ""}
+                  style={{
+                    left: `${pct(x.started_at)}%`,
+                    width: `${Math.max(0.3, pct(x.ended_at) - pct(x.started_at))}%`,
+                    opacity: x.stale ? 0.4 : 1,
+                  }}
+                  title={`${clock(x.started_at)} ${span(x.started_at, x.ended_at)}`}
+                />
+              ))}
+            {v.wait?.step === s.id && <i className="human" style={{ left: `${pct(v.wait.created_at)}%`, right: 0 }} />}
+          </span>
+        </div>
+      ))}
+      <div className="row sub" style={{ paddingTop: 14, gap: 18 }}>
+        <span className="key">
+          <i style={{ background: "#5f92ec" }} />
+          {t("에이전트와 자동 작업", "Agents and automation")}
+        </span>
+        <span className="key">
+          <i style={{ background: "#8a6420" }} />
+          {t("사람을 기다린 시간", "Waiting for a person")}
+        </span>
+        <span className="key">
+          <i style={{ background: "var(--red)" }} />
+          {t("실패", "Failed")}
+        </span>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,231 @@
+export type Json = any;
+export type Seats = 0 | 1 | "risk";
+export interface Harness {
+  before?: string[];
+  checks?: (string | { name?: string; run: string })[];
+  max_rounds?: number;
+  allow_paths?: string[];
+  deny_paths?: string[];
+  max_files?: number;
+  max_lines?: number;
+  network?: boolean;
+  require?: string[];
+}
+export interface Context {
+  name?: string;
+  text?: string;
+  file?: string;
+  url?: string;
+}
+export interface AgentAdd {
+  instructions?: string;
+  context?: Context[];
+  tools?: string[];
+  effort?: string;
+  harness?: Harness;
+}
+export interface Step {
+  id: string;
+  name?: string;
+  use: string;
+  group?: string;
+  with?: Record<string, Json>;
+  instructions?: string;
+  agents?: { use: string; add?: AgentAdd }[];
+  run?: "parallel" | "sequence";
+  pass?: "all" | "any";
+  writes?: "none" | "code";
+  save_as?: string;
+  when?: string;
+  on_fail?: { back_to?: string; max?: number; then?: string };
+  mode?: string;
+  limits?: { minutes?: number; cost_usd?: number };
+  show?: string[];
+  chat_with?: string;
+  seats?: Seats;
+  due?: string;
+  undo_window?: number;
+  lock?: boolean;
+  after?: string;
+}
+export interface Trigger {
+  use: string;
+  with?: Record<string, Json>;
+  inputs?: Record<string, string>;
+  start_from?: string;
+}
+export interface Pipeline {
+  version: number;
+  name: string;
+  description?: string;
+  extends?: string;
+  repository?: string;
+  instructions?: string;
+  triggers?: Trigger[];
+  notify?: { use: string; with?: Record<string, Json>; on?: string[] }[];
+  limits?: { cost_usd?: number };
+  steps: Step[];
+}
+export interface Agent {
+  name: string;
+  description?: string;
+  runner: string;
+  model?: string;
+  effort?: string;
+  connection?: string;
+  instructions?: string;
+  context?: Context[];
+  tools?: string[];
+  mcp?: Record<string, Json>;
+  harness?: Harness;
+  limits?: { minutes?: number; cost_usd?: number };
+  color?: string;
+}
+export interface Issue {
+  error: boolean;
+  line: number | null;
+  step: string | null;
+  message: string;
+}
+export interface AgentInfo {
+  id: string;
+  version: number;
+  versions: number[];
+  agent: Agent | null;
+  error: string | null;
+  used: { pipeline: string; name: string; step: string; version: number }[];
+}
+export interface Field {
+  type: string;
+  title?: string;
+  help?: string;
+  required?: boolean;
+  default?: Json;
+  enum?: Json[];
+}
+export interface Entry {
+  id: string;
+  kind: "trigger" | "step" | "runner" | "notifier";
+  use: string;
+  title: string;
+  description: string;
+  mode?: string;
+  config: Record<string, Field>;
+  output: Record<string, Field>;
+  changes_outside: boolean;
+}
+export interface Extension {
+  name: string;
+  title: string;
+  description: string;
+  version: string;
+  major: number;
+  dev: boolean;
+  dir: string;
+  permissions: { network: string[]; secrets: string[]; commands: string[] };
+  secrets: { name: string; saved: boolean }[];
+  entries: Entry[];
+  used: string[];
+}
+export interface Artifact {
+  title: string;
+  conclusion: string;
+  body: string;
+  decisions: Json[];
+  risks: { text: string; level: string; by?: string }[];
+  checks: { text: string; ok: boolean; evidence: string }[];
+  files: { path: string; change: string; why: string; added?: number; removed?: number }[];
+  findings: Json[];
+  questions: Json[];
+  verdict: string;
+  reviews?: { agent: string; verdict: string; conclusion: string; findings: Json[] }[];
+}
+export interface StepRun {
+  id: number;
+  step: string;
+  attempt: number;
+  status: string;
+  output: Json;
+  error: string | null;
+  stale: number;
+  cost_usd: number;
+  tokens: number;
+  wake_at: string | null;
+  started_at: string;
+  ended_at: string | null;
+}
+export interface AgentRun {
+  id: number;
+  step_run_id: number;
+  step: string;
+  agent: string;
+  status: string;
+  model: string;
+  rounds: { round: number; checks: { name: string; ok: boolean; detail: string; run?: string }[] }[] | null;
+  error: string | null;
+  cost_usd: number | null;
+  tokens: number;
+  started_at: string;
+  ended_at: string | null;
+}
+export interface Wait {
+  id: number;
+  run_id: number;
+  step: string;
+  kind: "approval" | "question" | "failed" | "unclear" | "limit";
+  status: string;
+  payload: Json;
+  decision: Json;
+  created_at: string;
+  due_at: string | null;
+  effective_at: string | null;
+  title?: string;
+  repository?: string;
+  pipeline?: string;
+}
+export interface Message {
+  id: number;
+  step: string;
+  role: "person" | "agent";
+  body: string;
+  quote: string | null;
+  proposal: Json;
+  status: string;
+  created_at: string;
+}
+export interface RunView {
+  run: Json;
+  pipeline: { id: string; name: string; steps: Step[]; triggers: Trigger[] };
+  agents: Record<string, { name: string; model: string; runner: string; color: string; effort: string }>;
+  repository: Json;
+  outside: string[];
+  steps: StepRun[];
+  agent_runs: AgentRun[];
+  artifacts: { step: string; version: number; data: Artifact; stale: number; by: string; created_at: string }[];
+  wait: Wait | null;
+  messages: Message[];
+  choices: Json[];
+  late: string[];
+  skipped: string[];
+  change: Json;
+  record: Json[];
+}
+export interface RunRow {
+  id: number;
+  pipeline: string;
+  name: string;
+  number: number;
+  title: string;
+  status: string;
+  source: string;
+  repository: string;
+  test: number;
+  error: string | null;
+  cost_usd: number;
+  tokens: number;
+  created_at: string;
+  ended_at: string | null;
+  steps: { id: string; name: string; use: string; status: string | null }[];
+  wait: { id: number; kind: string; step: string; status: string } | null;
+  changes: number;
+}

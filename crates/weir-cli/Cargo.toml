@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[lib]
+name = "weir_cli"
+
 [[bin]]
 name = "weir"
 path = "src/main.rs"
