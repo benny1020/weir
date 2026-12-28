@@ -122,9 +122,14 @@ extension({
     if (dry_run) return { output: {} };
     const pr = await find(r.dir, r.branch);
     if (!pr) throw new Error("there is no pull request for this branch yet");
-    const { statusCheckRollup: all, updatedAt } = JSON.parse(
+    const { statusCheckRollup: rollup, updatedAt } = JSON.parse(
       await gh(["pr", "view", String(pr.number), "--json", "statusCheckRollup,updatedAt"], r.dir),
     );
+    // A check that ran again is listed twice. Only its newest result counts, as on GitHub itself.
+    const newest = new Map();
+    for (const c of rollup.sort((a, b) => (a.startedAt ?? "").localeCompare(b.startedAt ?? "")))
+      newest.set(`${c.workflowName ?? ""}/${c.name ?? c.context}`, c);
+    const all = [...newest.values()];
     if (!all.length) {
       // GitHub needs a moment after a push before the first check shows up.
       if (Date.now() - Date.parse(updatedAt) < 90_000) return new Wait(20, "Giving the checks time to start");

@@ -57,6 +57,18 @@ test("every check has to pass, those that start later as well", () => {
   assert.deepEqual(ask("run:checks", checks([ok], 600, [{ status: "completed" }])).result.output, { passed: 1 });
   assert.match(ask("run:checks", checks([ok, { name: "lint", conclusion: "FAILURE" }])).error.message, /lint/);
 });
+test("a check that ran again counts with its newest result", () => {
+  const at = (minute, more) => ({
+    name: "test",
+    workflowName: "CI",
+    startedAt: `2026-01-01T00:0${minute}:00Z`,
+    ...more,
+  });
+  const failed = at(1, { conclusion: "FAILURE" });
+  assert.deepEqual(ask("run:checks", checks([at(2, ok), failed])).result.output, { passed: 1 });
+  assert.equal(ask("run:checks", checks([failed, at(2, { status: "IN_PROGRESS" })])).wait.seconds, 30);
+  assert.match(ask("run:checks", checks([at(1, ok), at(2, { conclusion: "FAILURE" })])).error.message, /failed/);
+});
 test("only the approved commit is merged", () => {
   const said = { "pr list": [PR], "pr merge": "", "pr view": { state: "MERGED" } };
   const config = { method: "squash" };
