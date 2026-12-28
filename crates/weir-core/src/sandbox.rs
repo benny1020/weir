@@ -298,7 +298,7 @@ mod tests {
     fn keys_are_noticed_and_ordinary_code_is_not() {
         for bad in [
             concat!("token = \"gho_", "abcdefghijklmnopqrstuvwxyz0123456789\""),
-            "KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123",
+            concat!("KEY=sk-ant-", "api03-abcdefghijklmnopqrstuvwxyz0123"),
             "-----BEGIN RSA PRIVATE KEY-----",
             concat!("AKIA", "ABCDEFGHIJKLMNOP"),
         ] {
