@@ -87,6 +87,6 @@ Talking costs model time as well. It is shown apart from the cost of the run.
 | "Has used up its limit" | Press **Try this step again** when the limit has reset, or change to an API key under **Model connections** and press it then. Nothing that was done is lost |
 | Tests fail only in the sandbox | Add the folder they write to under the repository's **More folders**. For tests that need a database or Docker, a separate unit test command is better |
 | An agent keeps failing at the same place | Choose **Go back to a step** and say what to do differently |
-| You worry about cost | Lower the pipeline's cost limit (30 dollars to begin with), and give the analysts a smaller model |
+| You worry about cost | Lower the pipeline's cost limit (30 dollars to begin with), and give the analysts a smaller model. Codex tells its tokens and not its cost, so a limit in dollars does not hold it. Use the time limit of the agent |
 
 To share it with your team, put `~/Weir` into a private repository or send a pipeline with **Export**. Keys are in neither.

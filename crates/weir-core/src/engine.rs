@@ -1321,7 +1321,8 @@ impl Core {
             let (run, _, mut st) = self.run(id)?;
             if !st.skipped.is_empty() && st.late.is_empty() && self.change(&run, snap)?["small"] == false {
                 st.late = std::mem::take(&mut st.skipped);
-                st.caught = st.late.clone();
+                let new: Vec<_> = st.late.iter().filter(|s| !st.caught.contains(s)).cloned().collect();
+                st.caught.extend(new);
                 self.db.tx(|t| {
                     audit(
                         t,

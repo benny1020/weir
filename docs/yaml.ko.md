@@ -27,7 +27,7 @@ extends: development@1             # 바탕으로 삼을 팀 표준
 repository: shop                   # any는 시작할 때 고름, 코드가 없는 일이면 생략
 instructions: 여기의 모든 에이전트에게 전할 말
 context: [rules/code-style.md]
-limits: { cost_usd: 30 }           # 실행 하나가 여기에 닿으면 멈추고 묻습니다
+limits: { cost_usd: 30 }           # 실행 하나가 여기에 닿으면 멈추고 묻습니다. Codex의 비용은 세지 못합니다
 triggers:
   - use: core/manual
   - use: core/schedule

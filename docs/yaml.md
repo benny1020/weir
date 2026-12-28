@@ -27,7 +27,7 @@ extends: development@1             # a team standard to build on
 repository: shop                   # any: picked at the start. Leave out for work without code
 instructions: Told to every agent here
 context: [rules/code-style.md]
-limits: { cost_usd: 30 }           # stops and asks when a run reaches it
+limits: { cost_usd: 30 }           # stops and asks when a run reaches it. What Codex costs is not known
 triggers:
   - use: core/manual
   - use: core/schedule

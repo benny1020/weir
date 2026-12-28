@@ -269,13 +269,16 @@ function KeyDialog({
           }
         />
       </Labelled>
-      <Labelled label={t("한 달 상한 (USD)", "Monthly limit (USD)")}>
-        <input
-          type="number"
-          value={c.monthly_usd ?? ""}
-          onChange={(e) => set("monthly_usd", e.target.value ? Number(e.target.value) : undefined)}
-        />
-      </Labelled>
+      {/* Codex does not say what a call costs, so a limit there would hold nothing back. */}
+      {tool.provider === "claude" && (
+        <Labelled label={t("한 달 상한 (USD)", "Monthly limit (USD)")}>
+          <input
+            type="number"
+            value={c.monthly_usd ?? ""}
+            onChange={(e) => set("monthly_usd", e.target.value ? Number(e.target.value) : undefined)}
+          />
+        </Labelled>
+      )}
       <div className="row wrap">
         {old ? (
           <Button kind="pri" busy={busy} disabled={!c.name.trim()} onClick={() => save(false)}>
