@@ -6,7 +6,7 @@
 
 ```
 ~/Weir/
-  weir.yml                      이름, 언어, 모델 연결(키 없음), 팀 규칙
+  weir.yml                      이름, 언어, 모델 연결(키 없음)과 접속 방식, 팀 규칙
   pipelines/shop.yml            파이프라인마다 파일 하나
   agents/architect/1.yml        버전마다 파일 하나. 한 번 쓴 버전은 바뀌지 않습니다
   standards/development/1.yml   모든 레포지토리가 지켜야 할 표준
@@ -24,7 +24,7 @@ version: 1
 name: 개발
 description: 무엇을 위한 것인지
 extends: development@1             # 바탕으로 삼을 팀 표준
-repository: shop                   # 코드가 없는 일이면 생략
+repository: shop                   # any는 시작할 때 고름, 코드가 없는 일이면 생략
 instructions: 여기의 모든 에이전트에게 전할 말
 context: [rules/code-style.md]
 limits: { cost_usd: 30 }           # 실행 하나가 여기에 닿으면 멈추고 묻습니다
@@ -129,6 +129,8 @@ steps: []
 
 작은 변경이라 건너뛰었는데 실제 변경이 더 크면, Weir가 건너뛴 스텝을 실행한 다음 이어 갑니다.
 
+`repository: any`인 파이프라인은 직접 시작만 할 수 있습니다. 스케줄이나 티켓은 어느 레포지토리의 일인지 말해 줄 수 없기 때문입니다.
+
 ## 에이전트
 
 ```yaml
@@ -136,7 +138,7 @@ name: 개발자
 runner: claude-code                # claude-code, codex, 또는 실행기 확장
 model: claude-opus-5-6
 effort: high                       # low, medium, high, xhigh, max
-connection: company-gateway        # weir.yml의 연결. 생략하면 로그인된 계정
+connection: company-gateway        # weir.yml의 연결, 또는 앱 로그인이면 login. 생략하면 weir.yml의 access대로
 instructions: |
   승인된 계획대로 구현하세요.
 context:

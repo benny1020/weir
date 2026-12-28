@@ -83,19 +83,22 @@ A folder, a small `extension.yml` and a program in any language. Weir draws the 
 <tr>
 <td valign="middle">
 
-### Start from how others work
+### Pipelines that work from the first day
 
-Templates follow what OpenAI and Anthropic have published about their own development, each with its source: harness engineering, Symphony, Anthropic's development process, the Claude Code team, staged documents. Anthropic's process can be played right away with prepared answers. Or start from the team standard, whose locked steps no repository can weaken.
+Four are there and deployed: the team standard, Anthropic's development process, the Claude Code team and OpenAI's harness engineering. Pick a repository under **New work** and they run. There is nothing to build or to deploy first.
+
+The ways of the two companies are our own renderings of what they have published, each with its sources. Symphony and staged documents are there as templates too. Steps that a standard locks cannot be weakened by any repository.
 
 </td>
-<td><img src="docs/images/en/templates.png" alt="Choosing a template, with its map, what it is for and where it comes from" width="100%" /></td>
+<td><img src="docs/images/en/ready.gif" alt="Picking a repository under New work and looking at the pipelines that are there" width="100%" /></td>
 </tr>
 </table>
 
 **Also in there**
 
 - **Agents of your own**, declared once and placed into steps, several at a time if you like. Each has its own model, effort, instructions, context, tools, MCP servers, limits and versions. See exactly what an agent will be told before you run it.
-- **Claude and OpenAI models**, through the accounts signed in on your computer or through your own endpoint and key. Let one company's model review what the other's wrote.
+- **The app's sign-in or an API key.** Agents work with the Claude Code and Codex you are signed in to, or with an API key and your own endpoint. One click in the settings changes every agent and no pipeline. When a limit is reached the run stops, and goes on from there once you have changed it.
+- **Claude and OpenAI models.** Let one company's model review what the other's wrote.
 - **Runs that survive.** Quit in the middle, or lose power: the next start picks up at the right step. Whatever changes something outside is never repeated without asking.
 - **A record** of who decided what, on which commit. It cannot be edited.
 - **Pipelines that travel.** Export one with its agents and rules as a file. Keys never leave the keychain.
@@ -115,9 +118,9 @@ npm ci && npm run app
 open ../../target/release/bundle/macos/Weir.app
 ```
 
-Move it to your Applications folder if you want to keep it. **See a demo first** plays the whole flow with prepared answers. It calls no model and costs nothing. An example of how Anthropic works can be played from **For you** or **New pipeline**.
+Move it to your Applications folder if you want to keep it. **See a demo first** plays the whole flow with prepared answers. It calls no model and costs nothing. A demo of how Anthropic works can be played from **For you**.
 
-For your own work: add a repository (a Git folder you already have), look at the pipeline Weir made for it, press **Deploy**, then **New work**. [A first change, step by step →](docs/first-change.md)
+For your own work: add a repository (a Git folder you already have), pick a pipeline, say what should be different and press **Start**. [A first change, step by step →](docs/first-change.md)
 
 ## A pipeline is a file
 
@@ -152,7 +155,7 @@ This is a first version for one person on one Mac. Codex has taken real work thr
 
 ## Under the hood
 
-A Rust core with its own small engine on SQLite, a Tauri window and a React interface. `weir serve` shows the same window in a browser. [How it is built →](docs/architecture.md) · [Contributing →](CONTRIBUTING.md)
+A Rust core with its own small engine on SQLite, a Tauri window and a React interface. With two thousand runs in its record the core is ready in 10 ms, uses about 20 MB and answers the window in under 10 ms. The way to a model, the tool that runs it, triggers and steps each stand behind a small interface, so that one can be exchanged without the others. `weir serve` shows the same window in a browser. [How it is built →](docs/architecture.md) · [Contributing →](CONTRIBUTING.md)
 
 ## License
 

@@ -6,7 +6,7 @@ Everything you set up is a file in `~/Weir`. The app reads and writes the same f
 
 ```
 ~/Weir/
-  weir.yml                      name, language, model connections (without keys), team rules
+  weir.yml                      name, language, model connections (without keys) and which one is used, team rules
   pipelines/shop.yml            one file for each pipeline
   agents/architect/1.yml        one file for each version. A version that was used never changes
   standards/development/1.yml   what every repository has to keep to
@@ -24,7 +24,7 @@ version: 1
 name: Development
 description: What it is for
 extends: development@1             # a team standard to build on
-repository: shop                   # leave out for work without code
+repository: shop                   # any: picked at the start. Leave out for work without code
 instructions: Told to every agent here
 context: [rules/code-style.md]
 limits: { cost_usd: 30 }           # stops and asks when a run reaches it
@@ -129,6 +129,8 @@ In `with.secrets`, use the header name (`X-API-Key`) as the key and the name of 
 
 If steps were left out because a change looked small and the real change turns out bigger, Weir runs those steps before it goes on.
 
+A pipeline with `repository: any` can only be started by hand, because a schedule or a ticket cannot say which repository it is about.
+
 ## Agents
 
 ```yaml
@@ -136,7 +138,7 @@ name: Developer
 runner: claude-code                # claude-code, codex, or a runner extension
 model: claude-opus-5-6
 effort: high                       # low, medium, high, xhigh, max
-connection: company-gateway        # from weir.yml. The signed-in account if left out
+connection: company-gateway        # from weir.yml, or login for the app's sign-in. Left out: as access in weir.yml says
 instructions: |
   Build the plan as approved.
 context:

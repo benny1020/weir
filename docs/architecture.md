@@ -30,7 +30,18 @@ Why not an existing workflow engine? They bring a server to run next to the app,
 
 ## Agents
 
-`runner.rs` starts Claude Code or Codex for each call and reads their event streams. Every agent hands in the same shape: `title`, `conclusion`, `body`, `decisions`, `risks`, `checks`, `files`, `questions`, `findings`, `verdict`. The window is built from those fields and never from guesses about text.
+`runner/` starts Claude Code or Codex for each call and reads their event streams. Both implement one small interface, `Cli`: what to start, what a line of output means, and what came of it. Starting, reading, stopping and time limits are written once, in `runner/cli.rs`. One more tool is a type with `Cli`, a line in `tools::TOOLS` and a line in `runner::run`, or an extension without touching the core.
+
+`access.rs` decides how an agent reaches its model. A runner only knows the interface `Access`, which gives it the name of a model and, if there is one, an endpoint. Two types implement it:
+
+| | |
+| --- | --- |
+| `AppLogin` | The account Claude Code or Codex is signed in to. There is no endpoint, and Weir never sees the token |
+| `ApiKey` | A key from the keychain, for the provider's API or an address of your own, with other model names and a monthly limit |
+
+`access::of` is the only place that picks one: what the agent says, then what `access` in `weir.yml` says for its tool, then the sign-in. It is asked each time an agent starts and is not part of the snapshot, so that a run that waits because of a limit or a key goes on with what a person has changed. A cloud provider or a company's vault would be a third type and one more line there.
+
+Every agent hands in the same shape: `title`, `conclusion`, `body`, `decisions`, `risks`, `checks`, `files`, `questions`, `findings`, `verdict`. The window is built from those fields and never from guesses about text.
 
 `agents.rs` puts the instructions together in layers (Weir, team, repository, pipeline, agent, step), lets the agent work, and then checks the harness: paths, tests, size, secrets, required parts, commands. What fails goes back into the same conversation, up to `max_rounds` times.
 
@@ -61,6 +72,10 @@ The window gets the answer as the events of [AG-UI](https://docs.ag-ui.com/conce
 Where each step of a run stands is decided once, in `apps/desktop/src/lib/standing.ts`. The bar, the map and the list of runs all go by it.
 
 `apps/desktop/src/lib/map.ts` is a pure function from steps to positions and lines. The editor, a run, the templates and the exported picture all draw what it returns. A long pipeline is folded into lines, and of all the ways to fold it the window takes the one it can draw largest.
+
+## Speed
+
+Measured on an Apple M-series laptop with two thousand finished runs in the record (414 MB): the core is ready in under 10 ms, uses about 20 MB, and answers every call of the window in under 10 ms. At rest it uses about 0.05% of one core. With the processor slowed down four times, no page of the window keeps it busy for more than 140 ms, and a map of 14 steps is laid out in about 0.013 ms. What is asked again and again, such as the deployed pipelines twice a second, is read once and kept.
 
 ## Working on it
 

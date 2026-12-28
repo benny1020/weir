@@ -14,7 +14,7 @@ claude auth login
 gh auth login
 ```
 
-With Codex, run `codex login` as well. **Settings → Model connections → Test** asks the model something short, so you know that it answers. For your own gateway, add its address and key on the same page, then pick it under **Connection** in an agent.
+With Codex, run `codex login` as well. **Settings → Model connections → Test** asks the model something short, so you know that it answers. To use an API key or your own gateway instead of the app's sign-in, press **Add an API key** on the same page and choose for each tool which way it works. One click changes every agent, and one click takes it back.
 
 ## 2. Add a repository
 
@@ -24,15 +24,24 @@ Press **Add** on the left and choose a Git folder you already have. The base bra
 - **Protected paths.** What a person always has to see, such as payments, permissions or database changes: `src/payment/**`, `migrations/**`.
 - **Rules.** A few lines that agents always have to know, or documents from the repository.
 
-**Add** opens a development pipeline made from the team standard.
+**Add** takes you straight to **New work**.
 
-## 3. Deploy
+## 3. Pick a pipeline
 
-Look over the map and press **Deploy**. Click a step to see who does what. **Play it** walks through the order once. Anything that needs fixing shows beside the button.
+Four pipelines are ready to use. They work in any repository.
+
+| Pipeline | When |
+| --- | --- |
+| Development | The one to begin with. Two approvals: the plan and the result |
+| Anthropic's development process | Intent, spec and plan are kept as documents, and people approve as much as the risk asks for |
+| Claude Code team | When trying a prototype is faster than describing it |
+| OpenAI harness engineering | To let it run to the end in a repository with good tests and documents |
+
+The map of the one you pick is drawn beside it. To change it, open it under **Pipelines**, edit its steps and press **Deploy**. **New pipeline** makes one for a single repository.
 
 ## 4. Start work
 
-Under **New work**, say what should be different. Describe the result rather than the way.
+Say what should be different. Describe the result rather than the way.
 
 > When a coupon is worth more than the order, the total goes below zero. Keep it at zero or more.
 
@@ -54,7 +63,7 @@ With a GitHub repository, the pull request is open and its checks have passed be
 
 Press an agent on the map to talk with it.
 
-- Ask freely, such as "Why did you do it this way?". The agent goes on in the session it had, and reads the code again when it needs to. While you talk it cannot change files, run commands or use MCP servers.
+- Ask freely, such as "Why did you do it this way?". The agent goes on in the session it had, and reads the code again when it needs to. While you talk it cannot change files or use MCP servers.
 - When something should change, the answer comes with **A change it offers**. **Change it in this step** goes back to the same run. **Start as new work** opens a new request that is already filled in.
 - An agent that failed can tell you why.
 
@@ -75,6 +84,7 @@ Talking costs model time as well. It is shown apart from the cost of the run.
 | What you see | What to do |
 | --- | --- |
 | "Not signed in, or its sign-in has expired" | Run the command on the page in a terminal, then **Try this step again** |
+| "Has used up its limit" | Press **Try this step again** when the limit has reset, or change to an API key under **Model connections** and press it then. Nothing that was done is lost |
 | Tests fail only in the sandbox | Add the folder they write to under the repository's **More folders**. For tests that need a database or Docker, a separate unit test command is better |
 | An agent keeps failing at the same place | Choose **Go back to a step** and say what to do differently |
 | You worry about cost | Lower the pipeline's cost limit (30 dollars to begin with), and give the analysts a smaller model |

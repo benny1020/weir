@@ -241,8 +241,7 @@ export function PipelineMap({
       className="map"
       onPointerDown={drag}
       onFocus={(e) => {
-        // Somebody walks through the steps with the keyboard: the map moves along, and not the page inside it.
-        e.currentTarget.scrollTo(0, 0);
+        // Somebody walks through the steps with the keyboard: the map moves along.
         const id = (e.target as HTMLElement).closest<HTMLElement>("[data-step]")?.dataset.step;
         if (id && e.target.matches(":focus-visible")) {
           touched.current = false;

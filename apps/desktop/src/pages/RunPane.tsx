@@ -207,28 +207,30 @@ export function StepPane({
     <>
       <div className="pane-top">
         <div className="row">
-          <h2 className="grow cut">{step.name || step.id}</h2>
-          {cur && step.use !== "core/approval" && !["later", "running", "sleeping", "waiting"].includes(status) && (
-            <Button small icon="undo" onClick={again}>
-              {t("여기로 돌아가기", "Go back here")}
-            </Button>
-          )}
-          {tab === "talk" && (
+          <h2>{step.name || step.id}</h2>
+          <div className="row">
+            {cur && step.use !== "core/approval" && !["later", "running", "sleeping", "waiting"].includes(status) && (
+              <Button small icon="undo" onClick={again}>
+                {t("여기로 돌아가기", "Go back here")}
+              </Button>
+            )}
+            {tab === "talk" && (
+              <Button
+                small
+                kind="ghost"
+                icon={wide ? "right" : "fit"}
+                name={wide ? t("지도와 함께 보기", "Beside the map") : t("대화 넓게 보기", "Talk on the whole page")}
+                onClick={() => setWide(!wide)}
+              />
+            )}
             <Button
               small
               kind="ghost"
-              icon={wide ? "right" : "fit"}
-              name={wide ? t("지도와 함께 보기", "Beside the map") : t("대화 넓게 보기", "Talk on the whole page")}
-              onClick={() => setWide(!wide)}
+              icon="x"
+              name={t("닫고 실행 요약 보기 (Esc)", "Close and see the run (Esc)")}
+              onClick={() => go("runs", v.run.id)}
             />
-          )}
-          <Button
-            small
-            kind="ghost"
-            icon="x"
-            name={t("닫고 실행 요약 보기 (Esc)", "Close and see the run (Esc)")}
-            onClick={() => go("runs", v.run.id)}
-          />
+          </div>
         </div>
         {tab !== "talk" && tries.length > 1 && (
           <div className="row wrap" style={{ gap: 5 }}>

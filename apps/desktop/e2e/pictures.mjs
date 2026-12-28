@@ -1,5 +1,6 @@
 // Draws the pictures in the README from the real window and the demo.
 //   npm run build && node e2e/pictures.mjs [name …] [--en]
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import gifenc from "gifenc";
@@ -105,10 +106,6 @@ function colours(images) {
   all.slice(140).forEach((c, i) => rest.writeUInt32LE(c, i * 4));
   return [...all.slice(0, 140).map(rgb), ...quantize(rest, 115)].slice(0, 255);
 }
-const picture = async (name, w) => {
-  writeFileSync(join(out, `${name}.png`), await w.page.screenshot());
-  console.log(name);
-};
 const wait = (w, ms) => w.page.waitForTimeout(ms);
 const waiting = (w, run = 1) =>
   until("it waits for a person", async () => (await w.call("runs.get", { id: run })).wait, 60);
@@ -270,18 +267,45 @@ const films = {
     });
     await w.close();
   },
-  /** Still pictures. */
-  async stills() {
+  /** The pipelines that are there from the first day. */
+  async ready() {
     const w = await start({ fast: true });
-    await w.call("demo");
-    await waiting(w);
-    await w.page.mouse.move(1199, 749);
-    await w.go("/pipelines");
-    await w.button(say("새 파이프라인", "New pipeline")).click();
-    await w.page.getByText(say("OpenAI 하네스 방식", "OpenAI harness engineering")).first().click();
-    await wait(w, 500);
-    await picture("templates", w);
-    await w.page.keyboard.press("Escape");
+    for (const name of ["order-service", "payments"]) {
+      const path = join(w.dir, name);
+      mkdirSync(path);
+      writeFileSync(join(path, "README.md"), `# ${name}\n`);
+      const git = (...args) =>
+        execFileSync("git", ["-C", path, "-c", "user.name=sora", "-c", "user.email=sora@example.com", ...args]);
+      git("init", "-q", "-b", "main");
+      git("add", "-A");
+      git("commit", "-q", "-m", "first");
+      await w.call("repositories.save", {
+        id: name,
+        repository: { name, path, base: "main", commands: { test: "npm test" } },
+      });
+    }
+    await w.page.reload();
+    await w.go("/start");
+    await wait(w, 900);
+    await film("ready", w, async () => {
+      const { page: p } = w;
+      const pick = async (label, id) => {
+        const box = p.getByLabel(label);
+        await w.point(box);
+        await box.selectOption(id);
+      };
+      await wait(w, 900);
+      for (const id of ["claude-code-team", "openai-harness", "development", "anthropic-process"]) {
+        await pick(say("어떤 방식으로 할까요?", "Which pipeline?"), id);
+        await wait(w, 1000);
+      }
+      await pick(say("어느 레포지토리에서 할까요?", "In which repository?"), "payments");
+      await wait(w, 500);
+      await w.press(p.getByLabel(say("무엇이 바뀌면 좋겠나요?", "What should change?")));
+      await w.write(say("상품 일부만 환불할 수 있게 해 주세요", "Let people refund part of an order"));
+      await w.point(w.button(say("시작", "Start"), { exact: true }));
+      await wait(w, 700);
+    });
     await w.close();
   },
 };

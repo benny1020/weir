@@ -14,7 +14,8 @@ Weir lets models change code on your computer. This page says what holds them ba
 | They cannot approve | There is no approval in the extension contract or the command line. Weir's records and settings cannot be read from the sandbox |
 | Their commands are offline | Unless the harness says `network: true`, which shows a warning |
 | Project files cannot steer them | `.claude`, hooks, `CLAUDE.md` and `AGENTS.md` in the checkout are not loaded. Rules come from the deployed snapshot |
-| They do not see keys | An API key goes to the Claude Code or Codex process only. Commands it starts do not get it |
+| They do not see keys | An API key goes to the Claude Code or Codex process only. Commands it starts do not get it. With the app's own sign-in, Weir never reads its token |
+| A sign-in does not travel | Nothing is started with a connection that has an address and no key. The tool would hand its own sign-in to that address |
 | Keys do not slip out | The change is searched for keys and tokens before a step may finish. Values of secrets are replaced in logs |
 
 Tests and harness checks are started by Weir itself, inside macOS `sandbox-exec` with the same limits. They cannot read `~/.ssh`, `~/.config/gh`, `~/.aws`, `~/.kube`, the sign-ins of `gcloud` and `az`, or the keychain. They do have internet, for installing packages.
@@ -23,7 +24,7 @@ Tests and harness checks are started by Weir itself, inside macOS `sandbox-exec`
 
 An approval names the versions and the commit that were on screen, and is refused if either has moved. Open choices and files that must be looked at are checked by the core, not only by the window. A merge names the approved commit, so GitHub refuses it when somebody has pushed since. The record of decisions can be added to but not changed.
 
-Talking never approves anything, and talking alone changes nothing. An agent you talk with can only read and search files. The tools and MCP servers it has for its work are left out, so a question cannot change a ticket or a pull request. The code of a run that has ended is read from a copy that belongs to no branch.
+Talking never approves anything, and talking alone changes nothing. An agent you talk with cannot write anything. Claude Code can only read and search files, and Codex can run commands that read, inside a sandbox that allows no writing. The tools and MCP servers it has for its work are left out, so a question cannot change a ticket or a pull request. The code of a run that has ended is read from a copy that belongs to no branch.
 
 ## Tested
 
