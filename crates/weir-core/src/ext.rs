@@ -299,6 +299,9 @@ pub async fn self_check(dir: &Path) -> Vec<Finding> {
                 )
                 .await
                 .map_err(|e| e.message)?;
+                if kind == Kind::Runner && !last.result["result"].is_object() {
+                    return Err("a runner answers with `result: { result: { title, conclusion, … } }`".into());
+                }
                 ids.push(last.emits.iter().map(|e| e.id.clone()).collect());
             }
             if ids.len() == 2 && ids[0] != ids[1] {

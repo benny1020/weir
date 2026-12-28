@@ -244,7 +244,7 @@ function StepPane({ v, step, status, again }: { v: RunView; step: Step; status: 
   const opts: ["result" | "checks" | "told" | "log", string][] = [
     ["result", t("결과", "Result")],
     ...(checks.length ? [["checks", t("하네스", "Harness")] as ["checks", string]] : []),
-    ...(agents.length ? [["told", t("전달된 내용", "What it was told")] as ["told", string]] : []),
+    ...(agents.length ? [["told", t("전달된 내용", "Told")] as ["told", string]] : []),
     ...(cur ? [["log", t("로그", "Log")] as ["log", string]] : []),
   ];
   return (

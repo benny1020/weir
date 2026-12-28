@@ -1318,6 +1318,7 @@ input[type="radio"] {
   gap: 2px;
 }
 .tabs button {
+  white-space: nowrap;
   height: 32px;
   padding: 0 12px;
   border-radius: 8px;

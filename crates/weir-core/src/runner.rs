@@ -105,6 +105,9 @@ impl Drop for Private {
 }
 
 pub async fn run(job: AgentJob<'_>, ext: Option<&Extension>, demo: &Value, key: &str) -> Result<Done, Trouble> {
+    if let Some(why) = job.connection.as_ref().and_then(|(c, _)| c.address_problem()) {
+        return Err(other(why));
+    }
     match job.agent.runner.as_str() {
         "claude-code" => claude(job).await,
         "codex" => codex(job).await,

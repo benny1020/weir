@@ -61,6 +61,13 @@ pub fn expand(p: &str) -> PathBuf {
         None => p.into(),
     }
 }
+/// The other way round, for showing a path to people.
+pub fn tilde(p: &Path) -> String {
+    match p.strip_prefix(home()) {
+        Ok(r) => format!("~/{}", r.display()),
+        Err(_) => p.display().to_string(),
+    }
+}
 fn real(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }

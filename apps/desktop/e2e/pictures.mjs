@@ -169,7 +169,7 @@ const films = {
     await film("edit", w, async () => {
       const { page: p } = w;
       await wait(w, 500);
-      await w.press(p.getByRole("button", { name: say(/영향도 분석 다음에 넣기/, /Add after 영향도 분석/) }));
+      await w.press(p.getByRole("button", { name: say(/영향도 분석 다음에 넣기/, /Add after Impact/) }));
       await wait(w, 500);
       await w.press(p.getByText(say("에이전트", "Agent"), { exact: true }).last());
       await wait(w, 900);
@@ -240,7 +240,7 @@ const films = {
     await w.page.mouse.move(1199, 749);
     await w.go("/pipelines");
     await w.button(say("새 파이프라인", "New pipeline")).click();
-    await w.page.getByText(say("OpenAI 하네스 방식", "OpenAI's harness")).first().click();
+    await w.page.getByText(say("OpenAI 하네스 방식", "OpenAI harness engineering")).first().click();
     await wait(w, 500);
     await picture("templates", w);
     await w.page.keyboard.press("Escape");

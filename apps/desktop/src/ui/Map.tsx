@@ -22,12 +22,9 @@ export const KIND_COLOR: Record<Kind, string> = {
 export const laneWord = (l: Lane) =>
   ({ human: t("사람", "People"), agent: t("에이전트", "Agents"), auto: t("자동", "Automatic") })[l];
 export const triggerWord = (use: string) =>
-  (
-    ({ "core/manual": t("직접 시작", "Started by hand"), "core/schedule": t("예약", "Schedule") }) as Record<
-      string,
-      string
-    >
-  )[use] ??
+  (({ "core/manual": t("직접 시작", "By hand"), "core/schedule": t("예약", "Schedule") }) as Record<string, string>)[
+    use
+  ] ??
   use.split("/")[1]?.split("@")[0] ??
   use;
 

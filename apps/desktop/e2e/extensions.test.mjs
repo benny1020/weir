@@ -24,7 +24,7 @@ test("someone writes a trigger and a pipeline starts from it", async () => {
     const good = readFileSync(main, "utf8");
     writeFileSync(main, good.replace("emit({", "emitt({"));
     await p.getByText("고칠 것 있음").waitFor();
-    assert.ok(await b(/설치$/).isDisabled());
+    assert.ok(await b(/^v.*설치$/).isDisabled());
     writeFileSync(main, good);
     await p.getByText("모두 통과").waitFor();
 

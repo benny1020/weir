@@ -45,11 +45,23 @@ pub struct State {
 }
 
 pub enum Outcome {
-    Done { output: Value, artifact: Option<Value>, failed: Option<String> },
+    Done {
+        output: Value,
+        artifact: Option<Value>,
+        failed: Option<String>,
+    },
     Failed(String),
-    Sleep { seconds: u64, reason: String },
-    Ask { questions: Value, artifact: Value },
+    Sleep {
+        seconds: u64,
+        reason: String,
+    },
+    Ask {
+        questions: Value,
+        artifact: Value,
+    },
     Limit(String),
+    /// Something on this computer has to be put right first, such as an expired sign-in.
+    Fix(Value),
     Cancelled,
 }
 
@@ -1123,6 +1135,12 @@ impl Core {
                 Outcome::Limit(m) => {
                     close("cancelled", None, Some(&m))?;
                     told = Some((open_wait(t, id, step, "limit", json!({"message": m}), None)?, "limit"));
+                    Ok(false)
+                }
+                // Going back or trying again would only fail the same way.
+                Outcome::Fix(what) => {
+                    close("failed", None, Some(&text(&what["message"])))?;
+                    told = Some((open_wait(t, id, step, "failed", what, None)?, "failed"));
                     Ok(false)
                 }
                 Outcome::Done { output, artifact, failed } if failed.is_none() || observe => {

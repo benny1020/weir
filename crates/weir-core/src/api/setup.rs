@@ -11,30 +11,34 @@ use crate::ext::Extension;
 use crate::git;
 use crate::model::*;
 
-const DEMO: &str = include_str!("../../../../templates/demo/script.json");
-macro_rules! files {
-    ($($n:literal),* $(,)?) => {
-        [$(($n, include_str!(concat!("../../../../templates/", $n)))),*]
+/// What a new team starts with, in one language.
+pub(super) struct Starter {
+    agents: [(&'static str, &'static str); 7],
+    pub(super) pipelines: [(&'static str, &'static str); 6],
+    standard: &'static str,
+    demo: &'static str,
+}
+macro_rules! starter {
+    ($lang:literal) => {
+        Starter {
+            agents: starter!(@ $lang, "agents": "requirements", "investigator", "architect",
+                "architecture-reviewer", "security-reviewer", "developer", "code-reviewer"),
+            pipelines: starter!(@ $lang, "pipelines": "development", "openai-harness", "openai-symphony",
+                "claude-code-team", "anthropic-documents", "blank"),
+            standard: include_str!(concat!("../../../../templates/", $lang, "/standards/development.yml")),
+            demo: include_str!(concat!("../../../../templates/", $lang, "/demo/script.json")),
+        }
+    };
+    (@ $lang:literal, $dir:literal: $($n:literal),*) => {
+        [$(($n, include_str!(concat!("../../../../templates/", $lang, "/", $dir, "/", $n, ".yml")))),*]
     };
 }
-pub(super) const PIPELINES: [(&str, &str); 6] = files![
-    "pipelines/development.yml",
-    "pipelines/openai-harness.yml",
-    "pipelines/openai-symphony.yml",
-    "pipelines/claude-code-team.yml",
-    "pipelines/anthropic-documents.yml",
-    "pipelines/blank.yml"
-];
-const AGENTS: [(&str, &str); 7] = files![
-    "agents/requirements.yml",
-    "agents/investigator.yml",
-    "agents/architect.yml",
-    "agents/architecture-reviewer.yml",
-    "agents/security-reviewer.yml",
-    "agents/developer.yml",
-    "agents/code-reviewer.yml"
-];
-const STANDARD: &str = include_str!("../../../../templates/standards/development.yml");
+static KO: Starter = starter!("ko");
+static EN: Starter = starter!("en");
+pub(super) fn starter(language: &str) -> &'static Starter {
+    if language == "en" { &EN } else { &KO }
+}
+
 macro_rules! extension_files {
     ($($n:literal),* $(,)?) => {
         [$(($n, include_str!(concat!("../../../../extensions/", $n)))),*]
@@ -67,14 +71,14 @@ impl Core {
         s.name = name.into();
         s.language = language.into();
         self.ws.save_settings(&s)?;
-        for (f, t) in AGENTS {
-            let id = f.trim_start_matches("agents/").trim_end_matches(".yml");
+        let start = starter(language);
+        for (id, t) in start.agents {
             if !self.ws.agents().iter().any(|a| a.0 == id) {
                 self.ws.save_agent(id, &for_provider(t, provider))?;
             }
         }
         if self.ws.standards().iter().all(|x| x.0 != "development") {
-            self.ws.save_standard("development", STANDARD)?;
+            self.ws.save_standard("development", start.standard)?;
         }
         self.install_bundled()?;
         self.overview()
@@ -100,8 +104,9 @@ impl Core {
         if !self.ws.home.join("weir.yml").exists() {
             self.setup("Weir", "ko", "both")?;
         }
+        let start = starter(&self.ws.settings()?.language);
         let dir = self.data.join("demo-shop");
-        let script: Value = serde_json::from_str(DEMO)?;
+        let script: Value = serde_json::from_str(start.demo)?;
         if !dir.join(".git").exists() {
             std::fs::create_dir_all(&dir)?;
             for (f, t) in script["repository"].as_object().unwrap() {
@@ -119,8 +124,8 @@ impl Core {
             ..Default::default()
         };
         self.ws.save_repository("demo-shop", &serde_saphyr::to_string(&repository)?)?;
-        for (f, t) in AGENTS {
-            let id = format!("demo-{}", f.trim_start_matches("agents/").trim_end_matches(".yml"));
+        for (id, t) in start.agents {
+            let id = format!("demo-{id}");
             let t: String = t
                 .lines()
                 .map(|l| if l.starts_with("runner:") { "runner: demo" } else { l })
@@ -150,5 +155,52 @@ fn for_provider(t: &str, provider: &str) -> String {
             .replace("claude-opus-5-6", "gpt-6.3-astra")
             .replace("claude-sonnet-5-6", "gpt-6.3-astra"),
         _ => t.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::parse;
+
+    /// Everything but the words has to be the same in both languages.
+    #[test]
+    fn both_languages_start_with_the_same_thing() {
+        fn bones(v: &mut Value) {
+            const WORDS: [&str; 6] = ["name", "description", "instructions", "group", "title", "text"];
+            match v {
+                Value::Object(o) => {
+                    for (k, x) in o.iter_mut() {
+                        if WORDS.contains(&k.as_str()) && x.is_string() { *x = "".into() } else { bones(x) }
+                    }
+                }
+                Value::Array(a) => a.iter_mut().for_each(bones),
+                _ => {}
+            }
+        }
+        let shape = |t: &str| {
+            let mut v = serde_json::to_value(parse::<Pipeline>(t).unwrap()).unwrap();
+            bones(&mut v);
+            v
+        };
+        let agent = |t: &str| {
+            let mut v = serde_json::to_value(parse::<Agent>(t).unwrap()).unwrap();
+            bones(&mut v);
+            v
+        };
+        for (a, b) in KO.agents.iter().zip(&EN.agents) {
+            assert_eq!(agent(a.1), agent(b.1), "{}", a.0)
+        }
+        for (a, b) in KO.pipelines.iter().zip(&EN.pipelines) {
+            assert_eq!(shape(a.1), shape(b.1), "{}", a.0)
+        }
+        assert_eq!(shape(KO.standard), shape(EN.standard));
+        let [ko, en] = [KO.demo, EN.demo].map(|d| serde_json::from_str::<Value>(d).unwrap());
+        assert_eq!(shape(ko["pipeline"].as_str().unwrap()), shape(en["pipeline"].as_str().unwrap()));
+        let keys = |v: &Value| v["answers"].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+        assert_eq!(keys(&ko), keys(&en));
+        let hangul = |t: &str| t.chars().any(|c| ('가'..='힣').contains(&c));
+        assert!(!hangul(EN.demo) && !hangul(EN.standard));
+        assert!(EN.agents.iter().chain(&EN.pipelines).all(|(_, t)| !hangul(t)));
     }
 }

@@ -169,10 +169,11 @@ impl Core {
         if request.is_empty() {
             bail!("say what should change")
         }
-        let mut inputs = json!({"request": request});
-        for (k, v) in p.0["inputs"].as_object().into_iter().flatten() {
-            inputs[k] = v.clone()
-        }
+        let mut inputs = match &p.0["inputs"] {
+            Value::Object(o) => Value::Object(o.clone()),
+            _ => json!({}),
+        };
+        inputs["request"] = request.into();
         let run = self.db.tx(|t| {
             let r = queue(
                 t,

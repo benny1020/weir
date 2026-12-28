@@ -1032,6 +1032,67 @@ export function Again({
 }
 
 /** Questions, failures and limits. */
+/** Something on this computer stands in the way. Say what to do, and try again afterwards. */
+function Need({ p, busy, onRetry }: { p: Json; busy: boolean; onRetry: () => void }) {
+  const claude = p.runner === "claude-code",
+    tool = claude ? "Claude Code" : p.runner === "codex" ? "Codex" : p.runner;
+  const command = {
+    "sign-in": claude ? "claude auth login" : "codex login",
+    model: claude ? "claude update" : "npm install -g @openai/codex@latest",
+  }[p.need as "sign-in" | "model"];
+  return (
+    <>
+      <p style={{ fontSize: 15 }}>
+        {p.connection
+          ? p.need === "sign-in"
+            ? t(
+                `연결 "${p.connection}"의 키를 받아 주지 않습니다.`,
+                `The connection "${p.connection}" refuses its key.`,
+              )
+            : t(
+                `연결 "${p.connection}"에서 ${p.model} 모델을 쓸 수 없습니다.`,
+                `The connection "${p.connection}" does not have ${p.model}.`,
+              )
+          : p.need === "sign-in"
+            ? t(
+                `${tool} 로그인이 없거나 만료됐습니다. 터미널에서 다시 로그인한 뒤 이어 가세요.`,
+                `${tool} is not signed in, or its sign-in has expired. Sign in again in a terminal, then go on.`,
+              )
+            : t(
+                `${tool}에서 ${p.model} 모델을 쓸 수 없습니다. 도구가 오래됐다면 올린 뒤 이어 가고, 아니면 에이전트의 모델을 바꾸세요.`,
+                `${tool} cannot use ${p.model}. Update the tool if it is old, or give the agent another model.`,
+              )}
+      </p>
+      {!p.connection && (
+        <div className="row card" style={{ padding: "8px 8px 8px 14px" }}>
+          <code className="mono grow">{command}</code>
+          <Button
+            small
+            onClick={() => {
+              void navigator.clipboard.writeText(command);
+              toast(t("복사했습니다", "Copied"));
+            }}
+          >
+            {t("복사", "Copy")}
+          </Button>
+        </div>
+      )}
+      <div className="row wrap">
+        <Button kind="pri" busy={busy} onClick={onRetry}>
+          {t("이 스텝 다시 하기", "Try this step again")}
+        </Button>
+        <Button onClick={() => go("settings", "models")}>{t("모델 연결 보기", "Model connections")}</Button>
+      </div>
+      <details className="sub">
+        <summary style={{ cursor: "pointer" }}>{t("받은 오류", "The error")}</summary>
+        <p className="mono" style={{ overflowWrap: "anywhere", marginTop: 6 }}>
+          {p.message}
+        </p>
+      </details>
+    </>
+  );
+}
+
 function Other({ view, wait }: { view: RunView; wait: Wait }) {
   const p = wait.payload,
     step = view.pipeline.steps.find((s) => s.id === wait.step)!,
@@ -1114,10 +1175,14 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
           )}
           {wait.kind !== "question" && (
             <>
-              <div className="card" style={{ padding: 16 }}>
-                <Markdown text={p.message ?? ""} />
-              </div>
-              {wait.kind === "limit" ? (
+              {!p.need && (
+                <div className="card" style={{ padding: 16 }}>
+                  <Markdown text={p.message ?? ""} />
+                </div>
+              )}
+              {p.need ? (
+                <Need p={p} busy={busy} onRetry={() => decide({ action: "retry" })} />
+              ) : wait.kind === "limit" ? (
                 <div className="row wrap" style={{ alignItems: "flex-end" }}>
                   <div style={{ width: 150 }}>
                     <Labelled label={t("더 쓸 수 있는 금액 (USD)", "Allow this much more (USD)")}>

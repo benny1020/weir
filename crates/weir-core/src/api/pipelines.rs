@@ -7,7 +7,7 @@ use base64::{Engine as _, prelude::BASE64_STANDARD as B64};
 use rusqlite::params;
 use serde_json::{Value, json};
 
-use super::setup::PIPELINES;
+use super::setup::starter;
 use super::{P, TEMPLATES};
 use crate::bundle;
 use crate::check::parse;
@@ -19,10 +19,11 @@ use crate::triggers::key;
 
 impl Core {
     pub(super) fn list_templates(&self) -> Result<Value> {
+        let language = self.ws.settings()?.language;
         Ok(serde_json::from_str::<Vec<Value>>(TEMPLATES)?
             .into_iter()
             .map(|mut t| {
-                let y = template(t["id"].as_str().unwrap()).unwrap();
+                let y = template(t["id"].as_str().unwrap(), &language).unwrap();
                 let (pl, _) = self.ws.resolve(&y);
                 t["steps"] = pl.map_or(json!([]), |x| json!(x.steps));
                 t["yaml"] = y.into();
@@ -131,7 +132,7 @@ impl Core {
         }
         let mut t = match p.o("text") {
             Some(t) => t.to_string(),
-            None => template(p.s("template")?).context("no such template")?,
+            None => template(p.s("template")?, &self.ws.settings()?.language).context("no such template")?,
         };
         if let Some(n) = p.o("name") {
             let n: String = serde_json::to_string(n)?;
@@ -245,8 +246,8 @@ impl Core {
 }
 
 /// The text of a built-in pipeline template.
-fn template(id: &str) -> Option<String> {
-    PIPELINES.iter().find(|(f, _)| *f == format!("pipelines/{id}.yml")).map(|(_, t)| t.to_string())
+fn template(id: &str, language: &str) -> Option<String> {
+    starter(language).pipelines.iter().find(|(n, _)| *n == id).map(|(_, t)| t.to_string())
 }
 
 /// The bytes of a bundle to read: from a file, as text, or as base64.

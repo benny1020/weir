@@ -11,7 +11,7 @@ use crate::check::{self, with_defaults};
 use crate::engine::Core;
 use crate::ext::{Call, Extension, call, method, self_check, split};
 use crate::model::*;
-use crate::sandbox::expand;
+use crate::sandbox::{expand, tilde};
 use crate::scaffold;
 
 impl Core {
@@ -65,7 +65,13 @@ impl Core {
             .ws
             .pipelines()
             .into_iter()
-            .filter(|p| self.ws.pipeline_text(p).is_ok_and(|t| t.contains(&format!("{}/", x.manifest.name))))
+            .filter(|p| {
+                let Some(p) = self.ws.pipeline_text(p).ok().and_then(|t| check::parse::<Pipeline>(&t).ok()) else {
+                    return false;
+                };
+                let uses = p.triggers.iter().map(|t| &t.uses).chain(p.notify.iter().map(|n| &n.uses));
+                uses.chain(p.steps.iter().map(|s| &s.uses)).any(|u| split(u).is_some_and(|s| s.0 == x.manifest.name))
+            })
             .collect();
         let language = self.ws.settings().map(|s| s.language).unwrap_or_default();
         let title = Some(x.manifest.title.to(&language)).filter(|t| !t.is_empty()).unwrap_or(&x.manifest.name);
@@ -95,7 +101,7 @@ impl Core {
             "version": x.manifest.version,
             "major": x.major(),
             "dev": x.dev,
-            "dir": x.dir,
+            "dir": tilde(&x.dir),
             "permissions": x.manifest.permissions,
             "secrets": secrets,
             "entries": entries,
@@ -108,14 +114,15 @@ impl Core {
     pub(super) fn new_extension(&self, p: &P) -> Result<Value> {
         let root = match p.o("dir") {
             Some(d) => expand(d),
-            None => expand("~/WeirExtensions"),
+            // Beside the settings folder, so ~/WeirExtensions unless somebody moved it.
+            None => self.ws.home.with_file_name("WeirExtensions"),
         };
         std::fs::create_dir_all(&root)?;
         let dir = scaffold::create(&root, p.s("name")?, p.s("kind")?, p.o("language").unwrap_or("js"))?;
         let mut s = self.ws.settings()?;
         s.develop.push(dir.canonicalize()?.to_string_lossy().into_owned());
         self.ws.save_settings(&s)?;
-        Ok(json!({"dir": dir}))
+        Ok(json!({"dir": tilde(&dir)}))
     }
 
     pub(super) fn undevelop(&self, name: &str) -> Result<()> {

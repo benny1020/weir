@@ -142,6 +142,18 @@ impl Core {
                 Ok(v) => ok.push((name, v)),
                 Err(Trouble::Cancelled) => return Ok(Outcome::Cancelled),
                 Err(Trouble::Budget) => return Ok(Outcome::Limit("the cost limit of this step was reached".into())),
+                Err(t @ (Trouble::SignIn(_) | Trouble::Model(_))) => {
+                    let a = &snap.agents[&u];
+                    let need = if matches!(t, Trouble::SignIn(_)) { "sign-in" } else { "model" };
+                    return Ok(Outcome::Fix(json!({
+                        "message": format!("{name}: {t}"),
+                        "need": need,
+                        "agent": name,
+                        "runner": a.runner,
+                        "model": a.model,
+                        "connection": a.connection,
+                    })));
+                }
                 Err(t) => return Ok(Outcome::Failed(format!("{name}: {t}"))),
             }
         }
@@ -740,7 +752,7 @@ impl Core {
                 x => (x, x),
             };
             add(
-                say(&format!("{ko} 항목을 채움"), &format!("The {en} are filled in")),
+                say(&format!("{ko} 항목을 채움"), &format!("The {en} part is filled in")),
                 empty.then(|| format!("`{r}` is empty. This agent always has to fill it in.")),
             );
         }

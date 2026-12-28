@@ -326,3 +326,49 @@ async fn a_repeated_call_carries_the_same_key() {
     assert_eq!(all.len(), 3);
     assert!(all.iter().all(|k| *k == all[0] && k.starts_with("weir-")), "{all:?}");
 }
+
+#[tokio::test]
+async fn an_expired_sign_in_goes_to_a_person_at_once() {
+    let agent = "name: Helper\nrunner: x/run@1\nmodel: claude-opus-5-6\n";
+    let l = Lab::with(
+        "version: 1\nname: Work\nsteps:\n  - { id: look, use: core/agent, agents: [signed@1], on_fail: { max: 3 } }\n",
+        json!({}),
+        |h| {
+            write(h.join("agents/signed/1.yml"), agent);
+            ext(
+                h,
+                "runners:\n  - { id: run }\n",
+                "read l; echo '{\"id\":1,\"error\":{\"message\":\"401 Unauthorized: please run /login\"}}'",
+            )
+        },
+    )
+    .await;
+    let id = l.start("go");
+    let w = l.asked(id, "failed").await;
+    assert_eq!((&w["payload"]["need"], &w["payload"]["agent"]), (&json!("sign-in"), &json!("Helper")));
+    assert_eq!(l.steps(id), ["look:failed"], "it was tried again although nothing had changed");
+}
+
+#[tokio::test]
+async fn a_key_only_goes_to_a_safe_address() {
+    let l = Lab::new(SEND.replace("use: x/send@1, with: { to: team }", "use: core/approval").as_str(), json!({})).await;
+    let save = async |url: &str| {
+        let c = json!({"id": "gate", "name": "Gate", "provider": "claude", "base_url": url, "models": {}});
+        l.core.call("connections.save", json!({"connection": c})).await
+    };
+    for bad in [
+        "http://example.com",
+        "http://127.0.0.1.evil.example",
+        "http://localhost.evil.example/x",
+        "http://localhost@evil.example",
+        "http://localhost:80@evil.example",
+        "https://good.example@evil.example",
+        "ftp://example.com",
+        "https://",
+    ] {
+        assert!(save(bad).await.is_err(), "{bad} was accepted")
+    }
+    for good in ["", "https://llm.example.com/v1", "http://127.0.0.1:8080", "http://localhost/v1"] {
+        save(good).await.unwrap_or_else(|e| panic!("{good}: {e}"));
+    }
+}

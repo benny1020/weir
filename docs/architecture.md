@@ -1,0 +1,53 @@
+# How it is built
+
+```
+crates/weir-core/     files, checks, engine, records, extensions, agent runners, approvals
+crates/weir-cli/      the weir command, and weir serve
+apps/desktop/         the window (React) and the Mac app around it (Tauri)
+extensions/           github, jira-ticket, http-notify
+templates/            what a new team starts with, in Korean and English
+```
+
+The window talks to the core through one function, `call(method, params)`, and one stream of events. In the app those are Tauri commands. In `weir serve` they are HTTP on this computer. So the whole window can be tested in an ordinary browser, and the core never knows which one it is talking to.
+
+## Files are the settings, SQLite is the record
+
+Pipelines, agents, rules and standards are files in `~/Weir`. A version of an agent that was used is never edited. Pressing **Deploy** resolves all of it into one snapshot, and a run reads nothing else. An agent that edits a rule halfway through changes nothing about its own run.
+
+Runs, results, approvals, messages and logs are in SQLite, in the app's data folder.
+
+## The engine
+
+`engine.rs` is one loop. Read where the run stands, do the next step, then **save its result and move on in the same transaction**. Memory can be lost at any time.
+
+- After a crash, a step that was running starts again from the commit it began with. A step that changes something outside is marked *unclear* and goes to a person instead.
+- The process groups of children are recorded with their start time. The next start ends what is left of them before it does anything else.
+- One event starts one run: the event and the run are saved together, under a unique key.
+- Going back marks later results as stale. They stay readable and no longer count.
+- One process moves runs, whichever holds `engine.lock`. Others can only add to the queue.
+
+Why not an existing workflow engine? They bring a server to run next to the app, or replay code that has to be deterministic, and neither fits a list of steps on one laptop. The price is that these guarantees are ours to prove, so `crates/weir-cli/tests/crash.rs` kills the real process again and again.
+
+## Agents
+
+`runner.rs` starts Claude Code or Codex for each call and reads their event streams. Every agent hands in the same shape: `title`, `conclusion`, `body`, `decisions`, `risks`, `checks`, `files`, `questions`, `findings`, `verdict`. The window is built from those fields and never from guesses about text.
+
+`agents.rs` puts the instructions together in layers (Weir, team, repository, pipeline, agent, step), lets the agent work, and then checks the harness: paths, tests, size, secrets, required parts, commands. What fails goes back into the same conversation, up to `max_rounds` times.
+
+The core commits. Agents cannot write to `.git`.
+
+## Approvals
+
+`people.rs` holds everything a person decides. An approval stores the versions and the commit that were shown, and refuses to go through when either has moved. The chat continues the agent's own conversation and can only propose. Applying a proposal makes a new version and runs the steps in between again.
+
+## Extensions
+
+`ext.rs` starts a program for each call and speaks JSON lines with it. [Writing extensions](extensions.md) is the whole contract. The bundled ones have no private way in.
+
+## The map
+
+`apps/desktop/src/lib/map.ts` is a pure function from steps to positions and lines. The editor, a run, the templates and the exported picture all draw what it returns. A long pipeline is folded into lines, and of all the ways to fold it the window takes the one it can draw largest.
+
+## Working on it
+
+`./scripts/check.sh` runs everything CI does in about a minute. `node e2e/pictures.mjs` in `apps/desktop` films the README's pictures again.

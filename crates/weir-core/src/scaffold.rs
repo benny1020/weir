@@ -106,8 +106,7 @@ fn template(kind: &str) -> Result<Template> {
             fixture: file!("runner/fixture.json"),
             js: file!("runner/main.mjs"),
             python: file!("runner/main.py"),
-            // The shell version only has to answer, so it is the same as the notifier.
-            shell: file!("notifier/main.sh"),
+            shell: file!("runner/main.sh"),
         },
         _ => bail!("the kind is trigger, step, notifier or runner"),
     })
@@ -143,16 +142,13 @@ mod tests {
         let mut n = 0;
         for lang in ["js", "python", "shell"] {
             for kind in ["trigger", "step", "notifier", "runner"] {
-                if lang == "shell" && kind == "runner" {
-                    continue;
-                }
                 let p = create(d.path(), &format!("{kind}-{lang}"), kind, lang).unwrap();
                 let f = crate::ext::self_check(&p).await;
                 assert!(f.len() >= 3 && f.iter().all(|f| f.ok), "{kind} {lang}: {f:#?}");
                 n += 1;
             }
         }
-        assert_eq!(n, 11);
+        assert_eq!(n, 12);
     }
 
     #[tokio::test]

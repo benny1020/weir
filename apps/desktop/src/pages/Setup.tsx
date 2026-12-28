@@ -31,7 +31,7 @@ export function ToolState({
                 `Older than the tested version (${state.version}, tested ${state.tested})`,
               ),
             ]
-          : ["ok", t(`준비됨, ${state.version}`, `Ready, ${state.version}`)];
+          : ["ok", t(`로그인되어 있음, ${state.version}`, `Signed in, ${state.version}`)];
   return (
     <div className="row" style={{ padding: "11px 14px", alignItems: "flex-start" }}>
       <i className={`dot ${kind}`} style={{ marginTop: 6 }} />

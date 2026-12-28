@@ -20,11 +20,8 @@ impl Core {
         if !valid_id(&c.id) {
             bail!("the short name uses a-z, 0-9, - and _")
         }
-        let url = &c.base_url;
-        let safe =
-            url.starts_with("https://") || url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost");
-        if !url.is_empty() && !safe {
-            bail!("the address has to start with https://")
+        if let Some(why) = c.address_problem() {
+            bail!(why)
         }
         if let Some(k) = p.o("key") {
             self.secrets.set(&format!("connection/{}", c.id), k)?

@@ -49,13 +49,14 @@ export interface Layout {
   height: number;
 }
 
-const W = 170,
-  GAP = 32,
+const GAP = 32,
   HOP = 118,
   LEFT = 24,
   NAME = 104,
   HEAD = 26,
   START = 120;
+/** About how wide a text is, in pixels at 13.5px. */
+const wide = (s: string) => [...s].reduce((n, c) => n + (c.charCodeAt(0) > 0x2e80 ? 13.5 : 7.6), 0);
 export const LANES: Lane[] = ["human", "agent", "auto"];
 export const kindOf = (s: Step): Kind =>
   (
@@ -138,6 +139,10 @@ export function layout(
   // A long group is folded like text, into lines of about the same length.
   const bandsOf = groups.flatMap((g) => lines(g.steps, fold).map((l, i) => ({ name: i ? "" : g.name, steps: l })));
 
+  // Wide enough for the names, within reason. The same for every step, so that they line up.
+  const names = steps.map((s) => wide(s.name || s.id) + 78);
+  const people = steps.flatMap((s) => (s.agents ?? []).map((a) => wide(crewOf(a.use).name) * 0.93 + 56));
+  const W = Math.round(Math.min(198, Math.max(170, ...names, ...people)));
   const nodes: Node[] = [],
     edges: Edge[] = [],
     bands: Band[] = [],
