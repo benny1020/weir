@@ -14,9 +14,11 @@ use crate::model::*;
 /// What a new team starts with, in one language.
 pub(super) struct Starter {
     agents: [(&'static str, &'static str); 7],
-    pub(super) pipelines: [(&'static str, &'static str); 6],
+    pub(super) pipelines: [(&'static str, &'static str); 7],
     standard: &'static str,
     demo: &'static str,
+    /// A run of one of the templates, with its answers prepared.
+    anthropic: &'static str,
 }
 macro_rules! starter {
     ($lang:literal) => {
@@ -24,9 +26,10 @@ macro_rules! starter {
             agents: starter!(@ $lang, "agents": "requirements", "investigator", "architect",
                 "architecture-reviewer", "security-reviewer", "developer", "code-reviewer"),
             pipelines: starter!(@ $lang, "pipelines": "development", "openai-harness", "openai-symphony",
-                "claude-code-team", "anthropic-documents", "blank"),
+                "anthropic-process", "claude-code-team", "anthropic-documents", "blank"),
             standard: include_str!(concat!("../../../../templates/", $lang, "/standards/development.yml")),
             demo: include_str!(concat!("../../../../templates/", $lang, "/demo/script.json")),
+            anthropic: include_str!(concat!("../../../../templates/", $lang, "/demo/anthropic.json")),
         }
     };
     (@ $lang:literal, $dir:literal: $($n:literal),*) => {
@@ -103,13 +106,13 @@ impl Core {
     pub(crate) fn demo_answers(&self, language: &str) -> Value {
         let mut held = self.demo.lock().unwrap_or_else(|e| e.into_inner());
         if held.is_null() {
-            *held = serde_json::from_str::<Value>(starter(language).demo).map_or(Value::Null, |s| s["answers"].clone())
+            *held = answers(starter(language))
         }
         held.clone()
     }
 
     /// A small shop with prepared answers, so the whole flow can be seen without a model or a cost.
-    pub(super) async fn demo_start(self: &Arc<Self>) -> Result<Value> {
+    pub(super) async fn demo_start(self: &Arc<Self>, p: &P<'_>) -> Result<Value> {
         if !self.ws.home.join("weir.yml").exists() {
             self.setup("Weir", "ko", "both")?;
         }
@@ -142,14 +145,51 @@ impl Core {
                 .join("\n");
             self.ws.save_agent(&id, &t)?;
         }
-        let yaml = script["pipeline"].as_str().unwrap();
-        if self.ws.pipeline_text("demo").is_err() {
-            self.ws.save_pipeline("demo", yaml)?;
+        let (id, script, yaml) = if p.o("example") == Some("anthropic") {
+            let example: Value = serde_json::from_str(start.anthropic)?;
+            let yaml = as_example(start, "anthropic-process", example["name"].as_str().unwrap_or(""));
+            ("demo-anthropic", example, yaml)
+        } else {
+            let yaml = script["pipeline"].as_str().unwrap().to_string();
+            ("demo", script, yaml)
+        };
+        if self.ws.pipeline_text(id).is_err() {
+            self.ws.save_pipeline(id, &yaml)?;
         }
-        *self.demo.lock().unwrap() = script["answers"].clone();
-        self.deploy("demo")?;
-        self.start(&P(&json!({"pipeline": "demo", "request": script["request"], "title": script["title"]})))
+        *self.demo.lock().unwrap_or_else(|e| e.into_inner()) = answers(start);
+        self.deploy(id)?;
+        self.start(&P(&json!({"pipeline": id, "request": script["request"], "title": script["title"]})))
     }
+}
+
+/// Every prepared answer. The steps of the examples have different names, so they fit into one.
+fn answers(start: &Starter) -> Value {
+    let mut all = serde_json::Map::new();
+    for text in [start.demo, start.anthropic] {
+        let script: Value = serde_json::from_str(text).unwrap_or_default();
+        all.extend(script["answers"].as_object().cloned().unwrap_or_default())
+    }
+    Value::Object(all)
+}
+
+/// A template as it is, only with the agents and the shop of the demo.
+fn as_example(start: &Starter, template: &str, name: &str) -> String {
+    let text = start.pipelines.iter().find(|(id, _)| *id == template).map_or("", |(_, t)| t);
+    let mut out = vec![];
+    for line in text.lines() {
+        if line.starts_with("name:") {
+            out.push(format!("name: {name}\nrepository: demo-shop"));
+            continue;
+        }
+        let mut line = line.to_string();
+        for (agent, _) in start.agents {
+            for before in ["[", " "] {
+                line = line.replace(&format!("{before}{agent}@"), &format!("{before}demo-{agent}@"))
+            }
+        }
+        out.push(line)
+    }
+    out.join("\n") + "\n"
 }
 
 /// With only one of the two tools at hand, every agent uses that one.
@@ -208,8 +248,11 @@ mod tests {
         assert_eq!(shape(ko["pipeline"].as_str().unwrap()), shape(en["pipeline"].as_str().unwrap()));
         let keys = |v: &Value| v["answers"].as_object().unwrap().keys().cloned().collect::<Vec<_>>();
         assert_eq!(keys(&ko), keys(&en));
+        let [k2, e2] = [KO.anthropic, EN.anthropic].map(|d| serde_json::from_str::<Value>(d).unwrap());
+        assert_eq!(keys(&k2), keys(&e2));
+        assert!(keys(&ko).iter().all(|k| !keys(&k2).contains(k)), "two examples share an answer");
         let hangul = |t: &str| t.chars().any(|c| ('가'..='힣').contains(&c));
-        assert!(!hangul(EN.demo) && !hangul(EN.standard));
+        assert!(!hangul(EN.demo) && !hangul(EN.anthropic) && !hangul(EN.standard));
         assert!(EN.agents.iter().chain(&EN.pipelines).all(|(_, t)| !hangul(t)));
     }
 }

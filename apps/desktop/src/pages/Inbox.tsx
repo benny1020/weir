@@ -98,8 +98,11 @@ export function InboxPage() {
             <Button kind="pri" onClick={() => go("start")}>
               {t("새 업무 시작", "Start work")}
             </Button>
-            <Button busy={busy} onClick={() => run(startDemo)}>
+            <Button busy={busy} onClick={() => run(() => startDemo())}>
               {t("시연 보기", "See a demo")}
+            </Button>
+            <Button busy={busy} onClick={() => run(() => startDemo("anthropic"))}>
+              {t("Anthropic 방식 예시", "See how Anthropic works")}
             </Button>
           </div>
         </Empty>

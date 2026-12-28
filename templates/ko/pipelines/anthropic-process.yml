@@ -1,0 +1,113 @@
+version: 1
+name: Anthropic 개발 프로세스
+description: 의도, 명세, 계획을 문서로 남기고, 만들지 않은 에이전트들이 검사하고, 지적은 다른 에이전트가 다시 확인합니다. 승인은 위험한 만큼만 받습니다.
+limits: { cost_usd: 50 }
+triggers:
+  - use: core/manual
+notify:
+  - use: core/desktop
+steps:
+  - id: intent
+    name: 의도
+    group: 계획
+    use: core/agent
+    agents: [requirements@1]
+    save_as: docs/changes/${{ run.id }}/intent.md
+    instructions: |
+      해결할 문제, 바라는 결과, 영향받는 사용자와 시스템, 제약, 아직 모르는 것을 적으세요. 해결 방법은 적지 않습니다.
+  - id: spec
+    name: 명세
+    group: 계획
+    use: core/agent
+    agents: [architect@1]
+    save_as: docs/changes/${{ run.id }}/spec.md
+    instructions: |
+      의도를 만족하는 동작을 명세로 쓰세요. 밖에서 보이는 동작과 예외를 적고, 걱정되는 점을 risks에 드러냅니다.
+  - id: plan
+    name: 계획
+    group: 계획
+    use: core/agent
+    agents: [architect@1]
+    save_as: docs/changes/${{ run.id }}/plan.md
+    instructions: |
+      코드를 쓰기 전에 바뀔 파일, 일하는 순서, 위험, 끝났다는 증거를 적으세요. files에 바뀔 파일을 모두 적습니다.
+  - id: plan-approval
+    name: 계획 승인
+    group: 계획
+    use: core/approval
+    when: ${{ !change.small }}     # 작은 변경은 코드로 바로 갑니다
+    show: [plan, spec, intent]
+    chat_with: plan
+  - id: implement
+    name: 구현
+    group: 만들기
+    use: core/agent
+    writes: code
+    agents:
+      - use: developer@1
+        add:
+          instructions: |
+            계획대로 만들고, 끝내기 전에 테스트와 빌드를 직접 돌려 본 결과를 checks에 증거로 남기세요. 계획과 달라졌으면 무엇이 왜 달라졌는지 적습니다.
+          harness: { require: [checks] }
+    on_fail: { max: 1 }
+  - id: self-review
+    name: 새 눈으로 리뷰
+    group: 만들기
+    use: core/agent
+    agents: [code-reviewer@1]
+    instructions: |
+      PR을 만들기 전의 확인입니다. 만든 사람의 설명을 믿지 말고 바뀐 코드만 보고 판단하세요.
+    on_fail: { back_to: implement, max: 3 }
+  - id: tests
+    name: 테스트
+    group: 만들기
+    use: core/command
+    with: { run: "${{ repository.commands.test }}" }
+    on_fail: { back_to: implement, max: 3 }
+  - id: pr
+    name: PR 만들기
+    group: 검사
+    use: github/pr@1
+    when: ${{ repository.github }}
+  - id: ci
+    name: CI
+    group: 검사
+    use: github/checks@1
+    when: ${{ repository.github }}
+    on_fail: { back_to: implement, max: 3 }
+  - id: review
+    name: 나눠서 리뷰
+    group: 검사
+    use: core/agent
+    run: parallel
+    mode: observe                  # 지적은 모으기만 합니다. 막을지는 다음 스텝이 정합니다
+    agents: [code-reviewer@1, architecture-reviewer@1]
+    instructions: |
+      저마다 맡은 관점 하나만 깊게 보세요. 문체나 취향은 적지 않습니다. 지적마다 어떤 입력에서 무엇이 잘못되는지 적습니다.
+  - id: confirm
+    name: 지적 검증
+    group: 검사
+    use: core/agent
+    agents: [investigator@1]
+    instructions: |
+      앞 리뷰의 지적을 하나씩 코드에서 직접 확인하세요. 실제로 일어난다는 증거를 찾은 것만 findings에 must로 남기고, 증명하지 못한 것은 버린 이유와 함께 body에 적습니다.
+      files에는 직접 확인한 파일을 적습니다. 이번 변경으로 생긴 문제만 셉니다. 남은 must가 있으면 verdict는 fail, 없으면 pass입니다.
+    on_fail: { back_to: implement, max: 3 }     # 세 번 고쳐도 남으면 사람이 방향을 다시 정합니다
+  - id: security
+    name: 보안 리뷰
+    group: 검사
+    use: core/agent
+    agents: [security-reviewer@1]
+    on_fail: { back_to: implement, max: 2 }
+  - id: approval
+    name: 위험도별 승인
+    group: 공개
+    use: core/approval
+    seats: risk                    # 위험이 낮으면 지나가고, 보호 경로나 큰 변경은 사람이 봅니다
+    show: [implement, confirm, security]
+    chat_with: implement
+  - id: merge
+    name: 병합
+    group: 공개
+    use: github/merge@1
+    when: ${{ repository.github }}

@@ -17,6 +17,7 @@ test("a pipeline is made from a template, changed on the map, and deployed", asy
     for (const name of [
       "OpenAI 하네스 방식",
       "OpenAI Symphony 방식",
+      "Anthropic 개발 프로세스",
       "Claude Code 팀 방식",
       "Anthropic 문서 단계 방식",
     ])

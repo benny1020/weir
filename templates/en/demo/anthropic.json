@@ -1,0 +1,554 @@
+{
+ "title": "Add partial refunds",
+ "request": "Let us refund only part of an order when some of it comes back. Support also needs to see how much was refunded.",
+ "name": "Anthropic's development process (example)",
+ "answers": {
+  "intent": [
+   {
+    "ms": 2200,
+    "tokens": 8800,
+    "cost_usd": 0.03,
+    "say": [
+     "I read the request next to the code.",
+     "> Read src/order.js",
+     "> Read src/view.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [
+      {
+       "text": "Money leaves the shop, so mistakes are hard to undo.",
+       "level": "high"
+      }
+     ],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [],
+     "verdict": "none",
+     "title": "Partial refunds",
+     "conclusion": "A customer who returns part of an order gets that part back, and support can see how much.",
+     "body": "## Problem\n\nAn order can only be cancelled as a whole. Whoever returns one item has to cancel everything and order again.\n\n## Outcome\n\n- One order can be refunded in several parts.\n- The order page shows how much was refunded.\n\n## Limits\n\n- Never more than was paid.\n\n## Not known yet\n\n- Whether to ask for a reason. The request does not say."
+    }
+   }
+  ],
+  "spec": [
+   {
+    "ms": 2600,
+    "tokens": 14100,
+    "cost_usd": 0.09,
+    "say": [
+     "I go through the intent point by point.",
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [
+      {
+       "text": "The same request sent twice would refund twice. Not part of this change.",
+       "level": "medium"
+      }
+     ],
+     "checks": [],
+     "files": [
+      {
+       "path": "src/order.js",
+       "change": "modify",
+       "why": "keep refunds and check the limit"
+      },
+      {
+       "path": "src/view.js",
+       "change": "modify",
+       "why": "show the amount"
+      },
+      {
+       "path": "migrations/001_order_refunds.sql",
+       "change": "add",
+       "why": "table of refunds"
+      }
+     ],
+     "questions": [],
+     "findings": [],
+     "verdict": "none",
+     "title": "Spec for partial refunds",
+     "conclusion": "`refund(order, amount)` records a refund and returns the total so far.",
+     "body": "## Behaviour\n\n| Case | Result |\n| --- | --- |\n| 3,000 back from an order of 10,000 | total 3,000 |\n| then 2,000 more | total 5,000 |\n| total above what was paid | refused |\n| unknown order | refused |\n\nThe order page adds `refunded 3,000` only when there is a refund."
+    }
+   }
+  ],
+  "plan": [
+   {
+    "ms": 2400,
+    "tokens": 12700,
+    "cost_usd": 0.08,
+    "say": [
+     "I list the files and the order of the work.",
+     "> Grep place(",
+     "> Read test/order.test.js"
+    ],
+    "result": {
+     "decisions": [
+      {
+       "id": "reason",
+       "question": "Should a refund ask for a reason?",
+       "why": "The intent leaves this open.",
+       "options": [
+        {
+         "id": "no",
+         "label": "Not this time",
+         "detail": "Only what was asked for. It can be added later.",
+         "recommended": true
+        },
+        {
+         "id": "yes",
+         "label": "Always ask",
+         "detail": "The page and the table change more.",
+         "recommended": false
+        }
+       ]
+      }
+     ],
+     "risks": [
+      {
+       "text": "`migrations/` is protected, so a person has to approve at the end.",
+       "level": "medium"
+      }
+     ],
+     "checks": [],
+     "files": [
+      {
+       "path": "src/order.js",
+       "change": "modify",
+       "why": "keep refunds and check the limit"
+      },
+      {
+       "path": "src/view.js",
+       "change": "modify",
+       "why": "show the amount"
+      },
+      {
+       "path": "test/order.test.js",
+       "change": "modify",
+       "why": "refunds in parts, and the limit"
+      },
+      {
+       "path": "migrations/001_order_refunds.sql",
+       "change": "add",
+       "why": "table of refunds"
+      }
+     ],
+     "questions": [],
+     "findings": [],
+     "verdict": "none",
+     "title": "Plan for partial refunds",
+     "conclusion": "Refunds are kept on their own, and the limit is checked before one is written. Four files change.",
+     "body": "## Order of the work\n\n1. Add the table of refunds.\n2. Let `place` take the amount paid. Existing calls keep working.\n3. Add `refund` and the total.\n4. Show the amount on the order page.\n\n## Proof\n\n- Tests for refunds in parts, a refund above the limit, and the page.\n\n## Way back\n\nRevert the commit. Drop the table if it is empty, keep it otherwise."
+    }
+   }
+  ],
+  "implement": [
+   {
+    "ms": 3000,
+    "tokens": 28400,
+    "cost_usd": 0.34,
+    "say": [
+     "I build it as planned.",
+     "> Write migrations/001_order_refunds.sql",
+     "> Edit src/order.js",
+     "> Edit src/view.js",
+     "> Edit test/order.test.js",
+     "> $ node --test"
+    ],
+    "write": {
+     "src/order.js": "const orders = new Map();\nconst refunds = [];\n\nexport function place(id, items, paid = 0) {\n  orders.set(id, { id, items, paid, status: \"placed\" });\n  return orders.get(id);\n}\n\nexport function cancel(id) {\n  const order = orders.get(id);\n  if (!order) throw new Error(\"order not found\");\n  order.status = \"cancelled\";\n  return order;\n}\n\nexport function refund(id, amount) {\n  if (!orders.has(id)) throw new Error(\"order not found\");\n  refunds.push({ orderId: id, amount, at: new Date().toISOString() });\n  return refunded(id);\n}\n\nexport const refunded = (id) => refunds.filter((r) => r.orderId === id).reduce((sum, r) => sum + r.amount, 0);\nexport const find = (id) => orders.get(id);\n",
+     "src/view.js": "import { find, refunded } from \"./order.js\";\n\nexport function orderPage(id) {\n  const order = find(id);\n  const back = refunded(id);\n  return `Order ${order.id}: ${order.status}${back ? `, refunded ${back.toLocaleString(\"en-US\")}` : \"\"}`;\n}\n",
+     "test/order.test.js": "import assert from \"node:assert/strict\";\nimport test from \"node:test\";\nimport { cancel, place, refund } from \"../src/order.js\";\nimport { orderPage } from \"../src/view.js\";\n\ntest(\"cancels an order\", () => {\n  place(\"A-1\", [\"book\"]);\n  assert.equal(cancel(\"A-1\").status, \"cancelled\");\n});\n\ntest(\"adds up refunds in parts\", () => {\n  place(\"A-2\", [\"book\"], 10000);\n  refund(\"A-2\", 3000);\n  assert.equal(refund(\"A-2\", 2000), 5000);\n});\n\ntest(\"shows the refund on the order page\", () => {\n  place(\"A-3\", [\"book\"], 10000);\n  refund(\"A-3\", 3000);\n  assert.match(orderPage(\"A-3\"), /3,000/);\n});\n",
+     "migrations/001_order_refunds.sql": "CREATE TABLE order_refunds (\n  id BIGINT PRIMARY KEY,\n  order_id BIGINT NOT NULL,\n  amount BIGINT NOT NULL CHECK (amount > 0),\n  created_at TIMESTAMP NOT NULL\n);\n"
+    },
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [
+      {
+       "text": "Refunds in parts add up",
+       "ok": true,
+       "evidence": "node --test"
+      },
+      {
+       "text": "The page shows the refund",
+       "ok": true,
+       "evidence": "node --test"
+      }
+     ],
+     "files": [
+      {
+       "path": "src/order.js",
+       "change": "modify",
+       "why": "keep refunds and check the limit"
+      },
+      {
+       "path": "src/view.js",
+       "change": "modify",
+       "why": "show the amount"
+      },
+      {
+       "path": "test/order.test.js",
+       "change": "modify",
+       "why": "refunds in parts, and the limit"
+      },
+      {
+       "path": "migrations/001_order_refunds.sql",
+       "change": "add",
+       "why": "table of refunds"
+      }
+     ],
+     "questions": [],
+     "findings": [],
+     "verdict": "none",
+     "title": "Partial refunds",
+     "conclusion": "An order can be refunded in parts, and the page shows how much.",
+     "body": "The four planned files changed."
+    }
+   },
+   {
+    "ms": 2400,
+    "tokens": 11900,
+    "cost_usd": 0.12,
+    "say": [
+     "I fix the finding that was confirmed.",
+     "> Edit src/order.js",
+     "> Edit test/order.test.js",
+     "> $ node --test"
+    ],
+    "write": {
+     "src/order.js": "const orders = new Map();\nconst refunds = [];\n\nexport function place(id, items, paid = 0) {\n  orders.set(id, { id, items, paid, status: \"placed\" });\n  return orders.get(id);\n}\n\nexport function cancel(id) {\n  const order = orders.get(id);\n  if (!order) throw new Error(\"order not found\");\n  order.status = \"cancelled\";\n  return order;\n}\n\nexport function refund(id, amount) {\n  const order = orders.get(id);\n  if (!order) throw new Error(\"order not found\");\n  if (!Number.isInteger(amount) || amount <= 0) throw new Error(\"amount must be a positive whole number\");\n  if (refunded(id) + amount > order.paid) throw new Error(\"refund exceeds payment\");\n  refunds.push({ orderId: id, amount, at: new Date().toISOString() });\n  return refunded(id);\n}\n\nexport const refunded = (id) => refunds.filter((r) => r.orderId === id).reduce((sum, r) => sum + r.amount, 0);\nexport const find = (id) => orders.get(id);\n",
+     "test/order.test.js": "import assert from \"node:assert/strict\";\nimport test from \"node:test\";\nimport { cancel, place, refund } from \"../src/order.js\";\nimport { orderPage } from \"../src/view.js\";\n\ntest(\"cancels an order\", () => {\n  place(\"A-1\", [\"book\"]);\n  assert.equal(cancel(\"A-1\").status, \"cancelled\");\n});\n\ntest(\"adds up refunds in parts\", () => {\n  place(\"A-2\", [\"book\"], 10000);\n  refund(\"A-2\", 3000);\n  assert.equal(refund(\"A-2\", 2000), 5000);\n});\n\ntest(\"shows the refund on the order page\", () => {\n  place(\"A-3\", [\"book\"], 10000);\n  refund(\"A-3\", 3000);\n  assert.match(orderPage(\"A-3\"), /3,000/);\n});\n\ntest(\"never refunds more than was paid\", () => {\n  place(\"A-4\", [\"book\"], 10000);\n  refund(\"A-4\", 7000);\n  assert.throws(() => refund(\"A-4\", 3001), /refund exceeds payment/);\n  assert.throws(() => refund(\"A-4\", -1), /positive whole number/);\n  assert.equal(refund(\"A-4\", 3000), 10000);\n});\n"
+    },
+    "result": {
+     "decisions": [],
+     "risks": [
+      {
+       "text": "The same request sent twice refunds twice. The spec leaves that for later.",
+       "level": "medium"
+      }
+     ],
+     "checks": [
+      {
+       "text": "Never more than was paid",
+       "ok": true,
+       "evidence": "node --test"
+      },
+      {
+       "text": "Refunds in parts add up",
+       "ok": true,
+       "evidence": "node --test"
+      }
+     ],
+     "files": [
+      {
+       "path": "src/order.js",
+       "change": "modify",
+       "why": "keep refunds and check the limit"
+      },
+      {
+       "path": "src/view.js",
+       "change": "modify",
+       "why": "show the amount"
+      },
+      {
+       "path": "test/order.test.js",
+       "change": "modify",
+       "why": "refunds in parts, and the limit"
+      },
+      {
+       "path": "migrations/001_order_refunds.sql",
+       "change": "add",
+       "why": "table of refunds"
+      }
+     ],
+     "questions": [],
+     "findings": [],
+     "verdict": "none",
+     "title": "Partial refunds",
+     "conclusion": "Refunds stop at the amount paid, and zero or less is refused.",
+     "body": "The confirmed finding is fixed.\n\n- The total so far plus this amount is compared with what was paid.\n- The check comes before anything is written, so a refused refund leaves no trace.\n- Tests cover a refund above the limit and a negative one.\n\n**Look first at** `migrations/001_order_refunds.sql`. It adds a table."
+    }
+   }
+  ],
+  "self-review": [
+   {
+    "ms": 1700,
+    "tokens": 9900,
+    "cost_usd": 0.05,
+    "say": [
+     "I look at the changed code and not at the description.",
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [],
+     "verdict": "pass",
+     "title": "Fresh eyes",
+     "conclusion": "It does what was planned. Nothing that has to stop it.",
+     "body": "Existing calls still work without the amount paid."
+    }
+   },
+   {
+    "ms": 1500,
+    "tokens": 7200,
+    "cost_usd": 0.04,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [],
+     "verdict": "pass",
+     "title": "Fresh eyes",
+     "conclusion": "The limit is checked before anything is written.",
+     "body": "The new test covers the boundary."
+    }
+   }
+  ],
+  "review/demo-code-reviewer": [
+   {
+    "ms": 2300,
+    "tokens": 16800,
+    "cost_usd": 0.0,
+    "say": [
+     "I start with the boundaries.",
+     "> Read src/order.js",
+     "> Read test/order.test.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [
+      {
+       "text": "Four refunds of 3,000 pay out 12,000 for an order of 10,000. There is no limit.",
+       "severity": "must",
+       "file": "src/order.js",
+       "line": 18
+      }
+     ],
+     "verdict": "fail",
+     "title": "Bug review",
+     "conclusion": "More than the amount paid can be refunded.",
+     "body": "Four refunds of 3,000 pay out 12,000 for an order of 10,000. There is no limit."
+    }
+   },
+   {
+    "ms": 1600,
+    "tokens": 9400,
+    "cost_usd": 0.0,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [],
+     "verdict": "pass",
+     "title": "Bug review",
+     "conclusion": "Nothing to report.",
+     "body": "Both the limit and negative amounts are covered."
+    }
+   }
+  ],
+  "review/demo-architecture-reviewer": [
+   {
+    "ms": 2500,
+    "tokens": 13900,
+    "cost_usd": 0.0,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [
+      {
+       "text": "Adding up all refunds every time may become slow.",
+       "severity": "should",
+       "file": "src/order.js",
+       "line": 24
+      }
+     ],
+     "verdict": "fail",
+     "title": "Structure review",
+     "conclusion": "The total may get slow with many orders.",
+     "body": "Adding up all refunds every time may become slow."
+    }
+   },
+   {
+    "ms": 1500,
+    "tokens": 8100,
+    "cost_usd": 0.0,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [],
+     "verdict": "pass",
+     "title": "Structure review",
+     "conclusion": "The right size for this change.",
+     "body": "Refunds are kept apart, so it is easy to take back."
+    }
+   }
+  ],
+  "confirm": [
+   {
+    "ms": 3000,
+    "tokens": 21300,
+    "cost_usd": 0.07,
+    "say": [
+     "I try each finding myself.",
+     "> Read src/order.js",
+     "> Grep refunded("
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [
+      {
+       "path": "src/order.js",
+       "change": "modify",
+       "why": "checked the limit"
+      }
+     ],
+     "questions": [],
+     "findings": [
+      {
+       "text": "Four refunds of 3,000 pay out 12,000 for an order of 10,000. There is no limit.",
+       "severity": "must",
+       "file": "src/order.js",
+       "line": 18
+      }
+     ],
+     "verdict": "fail",
+     "title": "Findings confirmed",
+     "conclusion": "One of two findings holds. It goes back to the developer.",
+     "body": "## Kept\n\n- Four refunds of 3,000 pay out 12,000 for an order of 10,000. There is no limit. Following `refund`, nothing ever reads the amount paid.\n\n## Dropped\n\n- Adding up all refunds every time may become slow. I found nothing that shows this at the present size."
+    }
+   },
+   {
+    "ms": 1800,
+    "tokens": 12200,
+    "cost_usd": 0.04,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [
+      {
+       "path": "src/order.js",
+       "change": "modify",
+       "why": "checked the limit"
+      }
+     ],
+     "questions": [],
+     "findings": [],
+     "verdict": "pass",
+     "title": "Findings confirmed",
+     "conclusion": "No finding is left.",
+     "body": "The problem confirmed before is fixed, and a test covers it."
+    }
+   }
+  ],
+  "security": [
+   {
+    "ms": 2100,
+    "tokens": 13500,
+    "cost_usd": 0.06,
+    "say": [
+     "I follow the amount from the request to the table.",
+     "> Read src/order.js",
+     "> Read migrations/001_order_refunds.sql"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [],
+     "verdict": "pass",
+     "title": "Security review",
+     "conclusion": "Nothing that has to stop it.",
+     "body": "Only positive whole numbers are accepted, and the table has the same rule. No personal data is added."
+    }
+   }
+  ],
+  "plan:chat": [
+   {
+    "ms": 2000,
+    "tokens": 6400,
+    "cost_usd": 0.04,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "reply": "With the check before the write, a refused refund leaves no trace. Checking afterwards would need code to undo it. That is why the order is this way.",
+     "edits": [],
+     "task": ""
+    }
+   }
+  ],
+  "implement:chat": [
+   {
+    "ms": 2200,
+    "tokens": 8100,
+    "cost_usd": 0.05,
+    "say": [
+     "Let me read the change again.",
+     "> Read src/order.js",
+     "> Read test/order.test.js"
+    ],
+    "result": {
+     "reply": "At first more than the amount paid could be refunded. The bug reviewer found it, the next step confirmed it, and I fixed it.\n\n- `src/order.js`: the total so far plus this amount is compared with what was paid.\n- `test/order.test.js`: after a refund of 7,000, another 3,001 is refused and 3,000 goes through.\n\nThe remark about speed was dropped, because nothing showed that it happens.",
+     "edits": [],
+     "task": ""
+    }
+   },
+   {
+    "ms": 2000,
+    "tokens": 7300,
+    "cost_usd": 0.04,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "reply": "Yes. If the same request arrives twice, it is refunded twice. The spec left that risk for later.\n\nIf the payment side retries, it is worth closing first.",
+     "edits": [],
+     "task": "Refund only once when the same request arrives twice.\n\n- `refund` also takes a request number and returns the earlier total when it was handled before.\n- Keep the request number in the table of refunds and make it unique.\n- Test calling it twice with the same number."
+    }
+   }
+  ]
+ }
+}

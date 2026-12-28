@@ -182,7 +182,8 @@ export function App() {
     </div>
   );
 }
-export const startDemo = async () => {
-  const r = await call("demo");
+/** Plays prepared answers through a pipeline: the team standard, or the example of a template. */
+export const startDemo = async (example?: string) => {
+  const r = await call("demo", { example });
   go("runs", r.run);
 };

@@ -163,3 +163,33 @@ test("the map says where a run was stopped, paused or rejected", async () => {
     await w.close();
   }
 });
+
+test("the example of the Anthropic process can be played and talked about", async () => {
+  const w = await open();
+  try {
+    const { page: p, call } = w;
+    await w.go("#/pipelines");
+    await w.button("새 파이프라인").click();
+    await p.getByRole("button", { name: /Anthropic 개발 프로세스/ }).click();
+    await w.button("예시 돌려 보기").click();
+    const get = () => call("runs.get", { id: 1 });
+    const plan = await until("the plan", async () => (await get()).wait);
+    await call("waits.decide", { id: plan.id, decision: { action: "approve", choices: { "plan/0": "no" } } });
+    const last = await until("the end", async () => {
+      const { wait } = await get();
+      return wait?.step === "approval" && wait;
+    });
+    await p.getByText("지금: 위험도별 승인, 사람을 기다림").waitFor();
+    const viewed = last.payload.must_view.map((m) => m.path);
+    await call("waits.decide", { id: last.id, decision: { action: "approve", viewed } });
+    await p.getByText("14개 중 11개 완료, 3개 건너뜀").waitFor();
+    // Built twice, because one finding was shown to be true.
+    assert.equal(await p.locator(".tries").first().innerText(), "2번째");
+    await p.getByRole("button", { name: "개발자와 대화" }).click();
+    await p.getByRole("button", { name: "무엇을 왜 바꿨나요?" }).click();
+    await p.getByText("지적 검증에서 사실로 확인돼").waitFor();
+    assert.deepEqual(w.problems, []);
+  } finally {
+    await w.close();
+  }
+});

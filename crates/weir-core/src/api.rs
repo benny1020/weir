@@ -54,7 +54,7 @@ impl Core {
         match name {
             "overview" => self.overview(),
             "setup" => self.first_setup(&p),
-            "demo" => self.demo_start().await,
+            "demo" => self.demo_start(&p).await,
 
             "runs.list" => self.list_runs(&p),
             "runs.stats" => self.run_stats(&p),

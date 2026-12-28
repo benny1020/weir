@@ -1,0 +1,554 @@
+{
+ "title": "부분 환불 추가",
+ "request": "상품 일부만 돌려받을 때 그만큼만 환불할 수 있게 해 주세요. 고객센터가 환불한 금액도 볼 수 있어야 합니다.",
+ "name": "Anthropic 개발 프로세스 (예시)",
+ "answers": {
+  "intent": [
+   {
+    "ms": 2200,
+    "tokens": 8800,
+    "cost_usd": 0.03,
+    "say": [
+     "요청과 지금 코드를 함께 읽습니다.",
+     "> Read src/order.js",
+     "> Read src/view.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [
+      {
+       "text": "돈이 나가는 기능이라 되돌리기 어렵습니다.",
+       "level": "high"
+      }
+     ],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [],
+     "verdict": "none",
+     "title": "부분 환불",
+     "conclusion": "상품 일부만 돌려받는 고객에게 그만큼만 환불하고, 고객센터가 환불액을 볼 수 있어야 합니다.",
+     "body": "## 문제\n\n지금은 주문 전체를 취소하는 방법뿐입니다. 상품 하나만 돌려받아도 전부 취소하고 다시 주문해야 합니다.\n\n## 바라는 결과\n\n- 한 주문을 여러 번에 나눠 환불할 수 있습니다.\n- 주문 조회 화면에 환불한 금액이 보입니다.\n\n## 제약\n\n- 결제한 금액보다 많이 돌려주면 안 됩니다.\n\n## 아직 모르는 것\n\n- 환불 이유를 받을지는 이번 요청에 없습니다."
+    }
+   }
+  ],
+  "spec": [
+   {
+    "ms": 2600,
+    "tokens": 14100,
+    "cost_usd": 0.09,
+    "say": [
+     "의도와 하나씩 맞춰 봅니다.",
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [
+      {
+       "text": "같은 요청이 두 번 오면 두 번 환불될 수 있습니다. 이번에는 다루지 않습니다.",
+       "level": "medium"
+      }
+     ],
+     "checks": [],
+     "files": [
+      {
+       "path": "src/order.js",
+       "change": "modify",
+       "why": "환불 기록과 한도 확인"
+      },
+      {
+       "path": "src/view.js",
+       "change": "modify",
+       "why": "환불액 표시"
+      },
+      {
+       "path": "migrations/001_order_refunds.sql",
+       "change": "add",
+       "why": "환불 테이블"
+      }
+     ],
+     "questions": [],
+     "findings": [],
+     "verdict": "none",
+     "title": "부분 환불 명세",
+     "conclusion": "`refund(주문, 금액)`이 환불을 기록하고 지금까지의 합계를 돌려줍니다.",
+     "body": "## 동작\n\n| 경우 | 결과 |\n| --- | --- |\n| 1만 원 주문에 3천 원 환불 | 합계 3천 원 |\n| 이어서 2천 원 환불 | 합계 5천 원 |\n| 합계가 결제 금액을 넘음 | 거절 |\n| 없는 주문 | 거절 |\n\n주문 조회 화면은 환불이 있을 때만 `환불 3,000원`을 덧붙입니다."
+    }
+   }
+  ],
+  "plan": [
+   {
+    "ms": 2400,
+    "tokens": 12700,
+    "cost_usd": 0.08,
+    "say": [
+     "바뀔 파일과 순서를 정합니다.",
+     "> Grep place(",
+     "> Read test/order.test.js"
+    ],
+    "result": {
+     "decisions": [
+      {
+       "id": "reason",
+       "question": "환불 이유도 함께 받을까요?",
+       "why": "의도에 적힌 대로 아직 정해지지 않았습니다.",
+       "options": [
+        {
+         "id": "no",
+         "label": "이번에는 받지 않기",
+         "detail": "요청한 만큼만 만듭니다. 나중에 더할 수 있습니다.",
+         "recommended": true
+        },
+        {
+         "id": "yes",
+         "label": "이유를 꼭 받기",
+         "detail": "화면과 테이블이 더 바뀝니다.",
+         "recommended": false
+        }
+       ]
+      }
+     ],
+     "risks": [
+      {
+       "text": "`migrations/`는 보호 경로라 마지막에 사람의 승인이 필요합니다.",
+       "level": "medium"
+      }
+     ],
+     "checks": [],
+     "files": [
+      {
+       "path": "src/order.js",
+       "change": "modify",
+       "why": "환불 기록과 한도 확인"
+      },
+      {
+       "path": "src/view.js",
+       "change": "modify",
+       "why": "환불액 표시"
+      },
+      {
+       "path": "test/order.test.js",
+       "change": "modify",
+       "why": "나눠서 환불하는 경우와 한도"
+      },
+      {
+       "path": "migrations/001_order_refunds.sql",
+       "change": "add",
+       "why": "환불 테이블"
+      }
+     ],
+     "questions": [],
+     "findings": [],
+     "verdict": "none",
+     "title": "부분 환불 계획",
+     "conclusion": "환불을 따로 기록하고, 한도는 기록하기 전에 확인합니다. 파일 네 개가 바뀝니다.",
+     "body": "## 순서\n\n1. 환불 테이블을 만듭니다.\n2. `place`가 결제 금액을 받게 합니다. 기존 호출은 그대로 됩니다.\n3. `refund`와 합계 함수를 더합니다.\n4. 조회 화면에 환불액을 보여 줍니다.\n\n## 끝났다는 증거\n\n- 나눠서 환불한 합계, 한도를 넘는 환불, 화면 표시를 테스트합니다.\n\n## 되돌리는 방법\n\n커밋을 되돌리면 됩니다. 테이블은 비어 있으면 지우고, 아니면 남겨 둡니다."
+    }
+   }
+  ],
+  "implement": [
+   {
+    "ms": 3000,
+    "tokens": 28400,
+    "cost_usd": 0.34,
+    "say": [
+     "계획대로 만듭니다.",
+     "> Write migrations/001_order_refunds.sql",
+     "> Edit src/order.js",
+     "> Edit src/view.js",
+     "> Edit test/order.test.js",
+     "> $ node --test"
+    ],
+    "write": {
+     "src/order.js": "const orders = new Map();\nconst refunds = [];\n\nexport function place(id, items, paid = 0) {\n  orders.set(id, { id, items, paid, status: \"placed\" });\n  return orders.get(id);\n}\n\nexport function cancel(id) {\n  const order = orders.get(id);\n  if (!order) throw new Error(\"order not found\");\n  order.status = \"cancelled\";\n  return order;\n}\n\nexport function refund(id, amount) {\n  if (!orders.has(id)) throw new Error(\"order not found\");\n  refunds.push({ orderId: id, amount, at: new Date().toISOString() });\n  return refunded(id);\n}\n\nexport const refunded = (id) => refunds.filter((r) => r.orderId === id).reduce((sum, r) => sum + r.amount, 0);\nexport const find = (id) => orders.get(id);\n",
+     "src/view.js": "import { find, refunded } from \"./order.js\";\n\nexport function orderPage(id) {\n  const order = find(id);\n  const back = refunded(id);\n  return `주문 ${order.id}: ${order.status}${back ? `, 환불 ${back.toLocaleString(\"ko-KR\")}원` : \"\"}`;\n}\n",
+     "test/order.test.js": "import assert from \"node:assert/strict\";\nimport test from \"node:test\";\nimport { cancel, place, refund } from \"../src/order.js\";\nimport { orderPage } from \"../src/view.js\";\n\ntest(\"주문을 취소한다\", () => {\n  place(\"A-1\", [\"책\"]);\n  assert.equal(cancel(\"A-1\").status, \"cancelled\");\n});\n\ntest(\"나눠서 환불하면 합계가 쌓인다\", () => {\n  place(\"A-2\", [\"책\"], 10000);\n  refund(\"A-2\", 3000);\n  assert.equal(refund(\"A-2\", 2000), 5000);\n});\n\ntest(\"주문 조회 화면에 환불액이 보인다\", () => {\n  place(\"A-3\", [\"책\"], 10000);\n  refund(\"A-3\", 3000);\n  assert.match(orderPage(\"A-3\"), /3,000/);\n});\n",
+     "migrations/001_order_refunds.sql": "CREATE TABLE order_refunds (\n  id BIGINT PRIMARY KEY,\n  order_id BIGINT NOT NULL,\n  amount BIGINT NOT NULL CHECK (amount > 0),\n  created_at TIMESTAMP NOT NULL\n);\n"
+    },
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [
+      {
+       "text": "나눠서 환불하면 합계가 쌓인다",
+       "ok": true,
+       "evidence": "node --test"
+      },
+      {
+       "text": "조회 화면에 환불액이 보인다",
+       "ok": true,
+       "evidence": "node --test"
+      }
+     ],
+     "files": [
+      {
+       "path": "src/order.js",
+       "change": "modify",
+       "why": "환불 기록과 한도 확인"
+      },
+      {
+       "path": "src/view.js",
+       "change": "modify",
+       "why": "환불액 표시"
+      },
+      {
+       "path": "test/order.test.js",
+       "change": "modify",
+       "why": "나눠서 환불하는 경우와 한도"
+      },
+      {
+       "path": "migrations/001_order_refunds.sql",
+       "change": "add",
+       "why": "환불 테이블"
+      }
+     ],
+     "questions": [],
+     "findings": [],
+     "verdict": "none",
+     "title": "부분 환불 구현",
+     "conclusion": "한 주문을 나눠서 환불할 수 있고, 조회 화면에 환불액이 보입니다.",
+     "body": "계획한 네 파일을 바꿨습니다."
+    }
+   },
+   {
+    "ms": 2400,
+    "tokens": 11900,
+    "cost_usd": 0.12,
+    "say": [
+     "검증된 지적을 고칩니다.",
+     "> Edit src/order.js",
+     "> Edit test/order.test.js",
+     "> $ node --test"
+    ],
+    "write": {
+     "src/order.js": "const orders = new Map();\nconst refunds = [];\n\nexport function place(id, items, paid = 0) {\n  orders.set(id, { id, items, paid, status: \"placed\" });\n  return orders.get(id);\n}\n\nexport function cancel(id) {\n  const order = orders.get(id);\n  if (!order) throw new Error(\"order not found\");\n  order.status = \"cancelled\";\n  return order;\n}\n\nexport function refund(id, amount) {\n  const order = orders.get(id);\n  if (!order) throw new Error(\"order not found\");\n  if (!Number.isInteger(amount) || amount <= 0) throw new Error(\"amount must be a positive whole number\");\n  if (refunded(id) + amount > order.paid) throw new Error(\"refund exceeds payment\");\n  refunds.push({ orderId: id, amount, at: new Date().toISOString() });\n  return refunded(id);\n}\n\nexport const refunded = (id) => refunds.filter((r) => r.orderId === id).reduce((sum, r) => sum + r.amount, 0);\nexport const find = (id) => orders.get(id);\n",
+     "test/order.test.js": "import assert from \"node:assert/strict\";\nimport test from \"node:test\";\nimport { cancel, place, refund } from \"../src/order.js\";\nimport { orderPage } from \"../src/view.js\";\n\ntest(\"주문을 취소한다\", () => {\n  place(\"A-1\", [\"책\"]);\n  assert.equal(cancel(\"A-1\").status, \"cancelled\");\n});\n\ntest(\"나눠서 환불하면 합계가 쌓인다\", () => {\n  place(\"A-2\", [\"책\"], 10000);\n  refund(\"A-2\", 3000);\n  assert.equal(refund(\"A-2\", 2000), 5000);\n});\n\ntest(\"주문 조회 화면에 환불액이 보인다\", () => {\n  place(\"A-3\", [\"책\"], 10000);\n  refund(\"A-3\", 3000);\n  assert.match(orderPage(\"A-3\"), /3,000/);\n});\n\ntest(\"결제한 금액보다 많이 환불할 수 없다\", () => {\n  place(\"A-4\", [\"책\"], 10000);\n  refund(\"A-4\", 7000);\n  assert.throws(() => refund(\"A-4\", 3001), /refund exceeds payment/);\n  assert.throws(() => refund(\"A-4\", -1), /positive whole number/);\n  assert.equal(refund(\"A-4\", 3000), 10000);\n});\n"
+    },
+    "result": {
+     "decisions": [],
+     "risks": [
+      {
+       "text": "같은 요청이 두 번 오면 두 번 환불됩니다. 명세에서 다음으로 미뤘습니다.",
+       "level": "medium"
+      }
+     ],
+     "checks": [
+      {
+       "text": "결제한 금액보다 많이 환불할 수 없다",
+       "ok": true,
+       "evidence": "node --test"
+      },
+      {
+       "text": "나눠서 환불하면 합계가 쌓인다",
+       "ok": true,
+       "evidence": "node --test"
+      }
+     ],
+     "files": [
+      {
+       "path": "src/order.js",
+       "change": "modify",
+       "why": "환불 기록과 한도 확인"
+      },
+      {
+       "path": "src/view.js",
+       "change": "modify",
+       "why": "환불액 표시"
+      },
+      {
+       "path": "test/order.test.js",
+       "change": "modify",
+       "why": "나눠서 환불하는 경우와 한도"
+      },
+      {
+       "path": "migrations/001_order_refunds.sql",
+       "change": "add",
+       "why": "환불 테이블"
+      }
+     ],
+     "questions": [],
+     "findings": [],
+     "verdict": "none",
+     "title": "부분 환불 구현",
+     "conclusion": "결제한 금액까지만 환불되고, 0이나 음수는 거절합니다.",
+     "body": "검증된 지적을 반영했습니다.\n\n- 지금까지 환불한 합계에 이번 금액을 더해 결제 금액과 비교합니다.\n- 확인은 기록하기 전에 하므로, 거절된 환불은 남지 않습니다.\n- 한도를 넘는 경우와 음수를 테스트에 더했습니다.\n\n**먼저 볼 곳**: `migrations/001_order_refunds.sql`. 테이블을 새로 만듭니다."
+    }
+   }
+  ],
+  "self-review": [
+   {
+    "ms": 1700,
+    "tokens": 9900,
+    "cost_usd": 0.05,
+    "say": [
+     "설명은 읽지 않고 바뀐 코드만 봅니다.",
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [],
+     "verdict": "pass",
+     "title": "새 눈으로 리뷰",
+     "conclusion": "계획한 동작을 합니다. 막을 문제는 없습니다.",
+     "body": "기존 호출은 결제 금액 없이도 그대로 됩니다."
+    }
+   },
+   {
+    "ms": 1500,
+    "tokens": 7200,
+    "cost_usd": 0.04,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [],
+     "verdict": "pass",
+     "title": "새 눈으로 리뷰",
+     "conclusion": "한도 확인이 기록보다 먼저 일어납니다.",
+     "body": "새 테스트가 경계값을 확인합니다."
+    }
+   }
+  ],
+  "review/demo-code-reviewer": [
+   {
+    "ms": 2300,
+    "tokens": 16800,
+    "cost_usd": 0.0,
+    "say": [
+     "경계값부터 봅니다.",
+     "> Read src/order.js",
+     "> Read test/order.test.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [
+      {
+       "text": "3,000원을 네 번 환불하면 1만 원 주문에서 1만 2천 원이 나갑니다. 한도를 확인하지 않습니다.",
+       "severity": "must",
+       "file": "src/order.js",
+       "line": 18
+      }
+     ],
+     "verdict": "fail",
+     "title": "버그 리뷰",
+     "conclusion": "결제한 금액보다 많이 환불할 수 있습니다.",
+     "body": "3,000원을 네 번 환불하면 1만 원 주문에서 1만 2천 원이 나갑니다. 한도를 확인하지 않습니다."
+    }
+   },
+   {
+    "ms": 1600,
+    "tokens": 9400,
+    "cost_usd": 0.0,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [],
+     "verdict": "pass",
+     "title": "버그 리뷰",
+     "conclusion": "지적할 것이 없습니다.",
+     "body": "한도와 음수를 모두 막습니다."
+    }
+   }
+  ],
+  "review/demo-architecture-reviewer": [
+   {
+    "ms": 2500,
+    "tokens": 13900,
+    "cost_usd": 0.0,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [
+      {
+       "text": "환불 목록을 매번 모두 더해서 느려질 수 있습니다.",
+       "severity": "should",
+       "file": "src/order.js",
+       "line": 24
+      }
+     ],
+     "verdict": "fail",
+     "title": "구조 리뷰",
+     "conclusion": "주문이 많아지면 합계가 느려질 수 있습니다.",
+     "body": "환불 목록을 매번 모두 더해서 느려질 수 있습니다."
+    }
+   },
+   {
+    "ms": 1500,
+    "tokens": 8100,
+    "cost_usd": 0.0,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [],
+     "verdict": "pass",
+     "title": "구조 리뷰",
+     "conclusion": "이번 변경에 맞는 크기입니다.",
+     "body": "환불을 따로 두어 되돌리기 쉽습니다."
+    }
+   }
+  ],
+  "confirm": [
+   {
+    "ms": 3000,
+    "tokens": 21300,
+    "cost_usd": 0.07,
+    "say": [
+     "지적을 하나씩 직접 돌려 봅니다.",
+     "> Read src/order.js",
+     "> Grep refunded("
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [
+      {
+       "path": "src/order.js",
+       "change": "modify",
+       "why": "한도 확인"
+      }
+     ],
+     "questions": [],
+     "findings": [
+      {
+       "text": "3,000원을 네 번 환불하면 1만 원 주문에서 1만 2천 원이 나갑니다. 한도를 확인하지 않습니다.",
+       "severity": "must",
+       "file": "src/order.js",
+       "line": 18
+      }
+     ],
+     "verdict": "fail",
+     "title": "지적 검증",
+     "conclusion": "지적 두 개 가운데 하나가 사실입니다. 개발자에게 돌려보냅니다.",
+     "body": "## 남긴 것\n\n- 3,000원을 네 번 환불하면 1만 원 주문에서 1만 2천 원이 나갑니다. 한도를 확인하지 않습니다. `refund`를 따라가 보니 결제 금액을 읽는 곳이 없습니다.\n\n## 버린 것\n\n- 환불 목록을 매번 모두 더해서 느려질 수 있습니다. 지금 데이터 크기에서 느려진다는 증거를 찾지 못했습니다."
+    }
+   },
+   {
+    "ms": 1800,
+    "tokens": 12200,
+    "cost_usd": 0.04,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [
+      {
+       "path": "src/order.js",
+       "change": "modify",
+       "why": "한도 확인"
+      }
+     ],
+     "questions": [],
+     "findings": [],
+     "verdict": "pass",
+     "title": "지적 검증",
+     "conclusion": "남은 지적이 없습니다.",
+     "body": "앞에서 확인한 문제가 고쳐졌고, 테스트가 그 경우를 확인합니다."
+    }
+   }
+  ],
+  "security": [
+   {
+    "ms": 2100,
+    "tokens": 13500,
+    "cost_usd": 0.06,
+    "say": [
+     "금액이 들어와서 저장되기까지 따라갑니다.",
+     "> Read src/order.js",
+     "> Read migrations/001_order_refunds.sql"
+    ],
+    "result": {
+     "decisions": [],
+     "risks": [],
+     "checks": [],
+     "files": [],
+     "questions": [],
+     "findings": [],
+     "verdict": "pass",
+     "title": "보안 리뷰",
+     "conclusion": "막을 문제가 없습니다.",
+     "body": "금액은 양의 정수만 받고, 테이블에도 같은 제약이 있습니다. 개인정보는 새로 저장하지 않습니다."
+    }
+   }
+  ],
+  "plan:chat": [
+   {
+    "ms": 2000,
+    "tokens": 6400,
+    "cost_usd": 0.04,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "reply": "한도 확인을 기록하기 전에 두면, 거절된 환불은 흔적이 남지 않습니다. 나중에 확인하면 되돌리는 코드가 따로 필요합니다. 그래서 순서를 이렇게 정했습니다.",
+     "edits": [],
+     "task": ""
+    }
+   }
+  ],
+  "implement:chat": [
+   {
+    "ms": 2200,
+    "tokens": 8100,
+    "cost_usd": 0.05,
+    "say": [
+     "바꾼 코드를 다시 읽습니다.",
+     "> Read src/order.js",
+     "> Read test/order.test.js"
+    ],
+    "result": {
+     "reply": "처음에는 결제한 금액보다 많이 환불할 수 있었습니다. 버그 리뷰어가 찾았고, 지적 검증에서 사실로 확인돼 제가 고쳤습니다.\n\n- `src/order.js`: 지금까지의 합계에 이번 금액을 더해 결제 금액과 비교합니다.\n- `test/order.test.js`: 7,000원을 환불한 뒤 3,001원은 거절되고 3,000원은 되는지 확인합니다.\n\n느려질 수 있다는 지적은 증거가 없어 반영하지 않았습니다.",
+     "edits": [],
+     "task": ""
+    }
+   },
+   {
+    "ms": 2000,
+    "tokens": 7300,
+    "cost_usd": 0.04,
+    "say": [
+     "> Read src/order.js"
+    ],
+    "result": {
+     "reply": "네, 지금은 같은 요청이 두 번 오면 두 번 환불됩니다. 명세에서 다음으로 미룬 위험입니다.\n\n결제 쪽에서 재시도가 있다면 먼저 막는 편이 좋습니다.",
+     "edits": [],
+     "task": "같은 환불 요청이 두 번 와도 한 번만 환불되게 합니다.\n\n- `refund`가 요청 번호를 함께 받고, 이미 처리한 번호면 그때의 합계를 돌려줍니다.\n- 요청 번호를 환불 테이블에 남기고 중복되지 않게 합니다.\n- 같은 번호로 두 번 부르는 경우를 테스트합니다."
+    }
+   }
+  ]
+ }
+}

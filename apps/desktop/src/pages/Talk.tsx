@@ -109,7 +109,8 @@ export function Talk({
     );
   const model = modelWord(data.agent.model) + (data.agent.runner === "demo" ? t(", 시연", ", demo") : ""),
     busyRun = view.agent_runs.filter((a) => a.step === step && a.agent === agent && a.status === "running").pop(),
-    files = view.artifacts.filter((a) => a.step === step && !a.stale).pop()?.data.files ?? [];
+    versions = view.artifacts.filter((a) => a.step === step).map((a) => a.data.files ?? []),
+    files = [...new Map(versions.flat().map((f) => [f.path, f])).values()];
   const off = locked || !!data.silent,
     free = !pending && !busy && !off;
   const send = (body: string, about?: string | null) => {
@@ -233,8 +234,13 @@ export function Talk({
             <span className="grow">
               {t(`파일 ${files.length}개 바뀜`, `${files.length} file${files.length > 1 ? "s" : ""} changed`)}
             </span>
-            <b className="plus">+{files.reduce((n, f) => n + (f.added ?? 0), 0)}</b>
-            <b className="minus">−{files.reduce((n, f) => n + (f.removed ?? 0), 0)}</b>
+            {/* Counted once per try, so they only add up when there was one. */}
+            {versions.length === 1 && (
+              <>
+                <b className="plus">+{files.reduce((n, f) => n + (f.added ?? 0), 0)}</b>
+                <b className="minus">−{files.reduce((n, f) => n + (f.removed ?? 0), 0)}</b>
+              </>
+            )}
           </button>
         )}
         <div className="box" onClick={() => box.current?.focus()}>

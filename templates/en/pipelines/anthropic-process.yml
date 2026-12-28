@@ -1,0 +1,113 @@
+version: 1
+name: Anthropic's development process
+description: Intent, spec and plan are written down, agents that did not write the code check it, and another agent confirms what they found. People approve as much as the risk asks for.
+limits: { cost_usd: 50 }
+triggers:
+  - use: core/manual
+notify:
+  - use: core/desktop
+steps:
+  - id: intent
+    name: Intent
+    group: Plan
+    use: core/agent
+    agents: [requirements@1]
+    save_as: docs/changes/${{ run.id }}/intent.md
+    instructions: |
+      Write down the problem, the outcome that is wanted, the people and systems it touches, the limits, and what is not known yet. Leave the solution out.
+  - id: spec
+    name: Spec
+    group: Plan
+    use: core/agent
+    agents: [architect@1]
+    save_as: docs/changes/${{ run.id }}/spec.md
+    instructions: |
+      Write the behaviour that meets the intent as a spec: what can be seen from outside, and the exceptions. Bring out what worries you in risks.
+  - id: plan
+    name: Plan
+    group: Plan
+    use: core/agent
+    agents: [architect@1]
+    save_as: docs/changes/${{ run.id }}/plan.md
+    instructions: |
+      Before any code is written, list the files that change, the order of the work, the risks and what will prove that it is done. Put every file that changes into files.
+  - id: plan-approval
+    name: Plan approval
+    group: Plan
+    use: core/approval
+    when: ${{ !change.small }}     # a small change goes straight to the code
+    show: [plan, spec, intent]
+    chat_with: plan
+  - id: implement
+    name: Build
+    group: Make
+    use: core/agent
+    writes: code
+    agents:
+      - use: developer@1
+        add:
+          instructions: |
+            Build it as planned. Before you finish, run the tests and the build yourself and leave the results in checks as evidence. If something differs from the plan, say what and why.
+          harness: { require: [checks] }
+    on_fail: { max: 1 }
+  - id: self-review
+    name: Fresh eyes
+    group: Make
+    use: core/agent
+    agents: [code-reviewer@1]
+    instructions: |
+      This is the check before a pull request exists. Do not trust the author's description. Judge by the changed code alone.
+    on_fail: { back_to: implement, max: 3 }
+  - id: tests
+    name: Tests
+    group: Make
+    use: core/command
+    with: { run: "${{ repository.commands.test }}" }
+    on_fail: { back_to: implement, max: 3 }
+  - id: pr
+    name: Pull request
+    group: Check
+    use: github/pr@1
+    when: ${{ repository.github }}
+  - id: ci
+    name: CI
+    group: Check
+    use: github/checks@1
+    when: ${{ repository.github }}
+    on_fail: { back_to: implement, max: 3 }
+  - id: review
+    name: Focused reviews
+    group: Check
+    use: core/agent
+    run: parallel
+    mode: observe                  # only collects findings. The next step decides whether they stop the change
+    agents: [code-reviewer@1, architecture-reviewer@1]
+    instructions: |
+      Look at your own angle only, and look deeply. Leave style and taste out. For each finding say which input makes what go wrong.
+  - id: confirm
+    name: Confirm findings
+    group: Check
+    use: core/agent
+    agents: [investigator@1]
+    instructions: |
+      Check every finding of the reviews in the code yourself. Keep only what you can show to happen, as must in findings. Put what you could not prove into body, with the reason for dropping it.
+      Put the files you checked into files. Count only problems that this change brings in. If a must remains the verdict is fail, otherwise pass.
+    on_fail: { back_to: implement, max: 3 }     # after three rounds a person has to rethink the approach
+  - id: security
+    name: Security review
+    group: Check
+    use: core/agent
+    agents: [security-reviewer@1]
+    on_fail: { back_to: implement, max: 2 }
+  - id: approval
+    name: Approval by risk
+    group: Release
+    use: core/approval
+    seats: risk                    # low risk passes. Protected paths and large changes get a person
+    show: [implement, confirm, security]
+    chat_with: implement
+  - id: merge
+    name: Merge
+    group: Release
+    use: github/merge@1
+    when: ${{ repository.github }}

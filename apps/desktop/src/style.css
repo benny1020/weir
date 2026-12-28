@@ -1695,9 +1695,12 @@ input[type="radio"] {
   align-items: center;
   gap: 12px;
 }
+.progress .steps-line {
+  width: clamp(150px, 19vw, 270px);
+}
 .progress .steps-line i {
-  width: 26px;
   max-width: none;
+  min-width: 4px;
   height: 7px;
 }
 .progress b {

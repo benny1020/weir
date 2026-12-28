@@ -81,6 +81,43 @@ async fn the_demo_runs_to_the_end() {
 }
 
 #[tokio::test]
+async fn the_example_of_the_anthropic_process_runs_to_the_end() {
+    unsafe { std::env::set_var("WEIR_DEMO_FAST", "1") };
+    let (_d, c) = open();
+    let id = c.call("demo", json!({"example": "anthropic"})).await.unwrap()["run"].as_i64().unwrap();
+    let v = until(&c, id, |v| v["wait"]["kind"] == "approval").await;
+    assert_eq!(v["wait"]["step"], "plan-approval");
+    let choices = json!({"plan/0": "no"});
+    c.call("waits.decide", json!({"id": v["wait"]["id"], "decision": {"action": "approve", "choices": choices}}))
+        .await
+        .unwrap();
+    // A finding goes back to the developer only once it was shown to be true, and a protected path needs a person.
+    let v = until(&c, id, |v| v["wait"]["step"] == "approval").await;
+    let of = |step: &str| -> Vec<&str> {
+        let all = v["steps"].as_array().unwrap().iter().filter(|s| s["step"] == step);
+        all.map(|s| s["status"].as_str().unwrap()).collect()
+    };
+    assert_eq!((of("implement"), of("review")), (vec!["done", "done"], vec!["done", "done"]));
+    assert_eq!(
+        (of("confirm"), of("security"), of("pr")),
+        (vec!["failed", "done"], vec!["done"], vec!["skipped", "skipped"])
+    );
+    let told = v["agent_runs"].as_array().unwrap().iter().rev().find(|a| a["step"] == "implement").unwrap();
+    let told = c.call("agent_runs.get", json!({"id": told["id"]})).await.unwrap();
+    assert!(told["prompt"].as_str().unwrap().contains("4") && told["prompt"].as_str().unwrap().contains("confirm"));
+    let look: Vec<&str> =
+        v["wait"]["payload"]["must_view"].as_array().unwrap().iter().map(|m| m["path"].as_str().unwrap()).collect();
+    assert_eq!(look, ["migrations/001_order_refunds.sql", "test/order.test.js"]);
+    c.call("waits.decide", json!({"id": v["wait"]["id"], "decision": {"action": "approve", "viewed": look}}))
+        .await
+        .unwrap();
+    until(&c, id, |v| v["run"]["status"] == "done").await;
+    // Both examples can be there at the same time.
+    let other = c.call("demo", json!({})).await.unwrap()["run"].as_i64().unwrap();
+    until(&c, other, |v| v["wait"]["kind"] == "approval").await;
+}
+
+#[tokio::test]
 async fn every_template_is_valid_and_can_be_deployed() {
     let (d, c) = open();
     c.call("setup", json!({"name": "Team", "provider": "both"})).await.unwrap();

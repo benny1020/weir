@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { call, download, go, inApp, pickFile, pickTarget, refresh, toast, useAction, useCore } from "../lib/core";
 import { useCrew } from "../lib/crew";
 import { freeId, setTop } from "../lib/edit";
+import { startDemo } from "../App";
 import type { Json, Step } from "../lib/types";
 import { pickWord, t } from "../lib/words";
 import { openUrl } from "../lib/core";
@@ -270,14 +271,14 @@ function New({ taken, onClose }: { taken: string[]; onClose: () => void }) {
               {x.source && (
                 <p className="sub">
                   {t("출처: ", "Source: ")}
-                  <button
-                    type="button"
-                    className="link"
-                    style={{ fontSize: 12.5 }}
-                    onClick={() => openUrl(x.source.url)}
-                  >
-                    {x.source.title}
-                  </button>
+                  {[x.source, ...(x.more ?? [])].map((s: Json, i: number) => (
+                    <span key={s.url}>
+                      {i > 0 && ", "}
+                      <button type="button" className="link" style={{ fontSize: 12.5 }} onClick={() => openUrl(s.url)}>
+                        {s.title}
+                      </button>
+                    </span>
+                  ))}
                   {t(
                     ". 공개된 내용을 옮긴 것이고, 모델과 지침은 우리가 채웠습니다.",
                     ". Taken from what was published. The models and instructions are ours.",
@@ -316,6 +317,16 @@ function New({ taken, onClose }: { taken: string[]; onClose: () => void }) {
                 ) : (
                   <Button kind="pri" busy={busy} onClick={make}>
                     {t("이 방식으로 만들기", "Use this")}
+                  </Button>
+                )}
+                {x.example && (
+                  <Button
+                    icon="play"
+                    busy={busy}
+                    title={t("준비된 답으로 돌아가서 비용이 들지 않습니다", "Plays prepared answers and costs nothing")}
+                    onClick={() => run(() => startDemo(x.example))}
+                  >
+                    {t("예시 돌려 보기", "Play an example")}
                   </Button>
                 )}
               </div>
