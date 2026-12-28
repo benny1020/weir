@@ -34,8 +34,13 @@ export function Again({
     [note, setNote] = useState(start),
     [how, setHow] = useState<Redo>("top");
   const i = how === "start" ? 0 : steps.findIndex((s) => s.id === step),
-    again = steps.slice(i).filter((s) => ["done", "failed", "waiting"].includes(stepStatus(view, s))),
-    out = again.filter((s) => view.outside.includes(s.id) && stepStatus(view, s) === "done"),
+    again = steps
+      .slice(i)
+      .filter((s) => ["done", "failed", "waiting", "unclear", "stopped"].includes(stepStatus(view, s))),
+    // Also those that were cut off, as they may have gone through.
+    out = steps
+      .slice(i)
+      .filter((s) => view.outside.includes(s.id) && ["done", "unclear"].includes(stepStatus(view, s))),
     names = (list: Step[]) => list.map((s) => s.name || s.id).join(", "),
     agent = steps[i]?.use === "core/agent",
     undone = steps[i]?.writes === "code" && ["failed", "stopped", "unclear"].includes(stepStatus(view, steps[i]));
