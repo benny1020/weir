@@ -102,7 +102,7 @@ export function InboxPage() {
               {t("시연 보기", "See a demo")}
             </Button>
             <Button busy={busy} onClick={() => run(() => startDemo("anthropic"))}>
-              {t("Anthropic 방식 예시", "See how Anthropic works")}
+              {t("Anthropic 방식 시연", "Demo of how Anthropic works")}
             </Button>
           </div>
         </Empty>

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { call, forget, go, pickFolder, refresh, toast, useAction, useCore, useKept } from "../lib/core";
+import { keep, call, forget, go, pickFolder, refresh, toast, useAction, useCore, useKept } from "../lib/core";
 import type { Json, RunRow } from "../lib/types";
 import { ago, statusKind, statusWord, t } from "../lib/words";
 import { Icon } from "../ui/icons";
@@ -94,7 +94,9 @@ function Edit({
     set = (k: string, v: Json) => setEdits({ ...edits, [k]: v });
   const { data: runs } = useCore<RunRow[]>(fresh ? null : "runs.list", { repository: id, limit: 6 }),
     { data: pipes } = useCore<Json[]>("pipelines.list"),
-    mine = pipes?.filter((p) => p.repository === id) ?? [];
+    mine = pipes?.filter((p) => p.repository === id) ?? [],
+    // Those of the repository itself come first, then the ones that work in any.
+    ready = [...mine, ...(pipes ?? []).filter((p) => p.repository === "any")].find((p) => p.number);
   const cmd = r.commands ?? {},
     setc = (k: string, v: string) => {
       const c = { ...cmd };
@@ -114,9 +116,19 @@ function Edit({
         );
         return;
       }
-      const taken: string[] = (await call("pipelines.list")).map((p: Json) => p.id),
-        pid = `${name}-development`;
-      if (!taken.includes(pid)) await call("pipelines.create", { id: pid, template: "development", repository: name });
+      const list: Json[] = await call("pipelines.list"),
+        any = list.find((p) => p.repository === "any" && p.number);
+      keep("start repository", name);
+      if (any) {
+        toast(
+          t("레포지토리를 더했습니다. 바로 업무를 시작할 수 있습니다.", "Added. You can start work in it right away."),
+        );
+        go("start", any.id);
+        return;
+      }
+      const pid = `${name}-development`;
+      if (!list.some((p) => p.id === pid))
+        await call("pipelines.create", { id: pid, template: "development", repository: name });
       refresh();
       toast(
         t(
@@ -133,8 +145,14 @@ function Edit({
           <h1>{r.name}</h1>
           <div className="sub mono cut">{r.path}</div>
         </div>
-        {!fresh && mine[0] && (
-          <Button icon="plus" onClick={() => go("start", mine[0].id)}>
+        {!fresh && ready && (
+          <Button
+            icon="plus"
+            onClick={() => {
+              keep("start repository", id);
+              go("start", ready.id);
+            }}
+          >
             {t("새 업무", "New work")}
           </Button>
         )}

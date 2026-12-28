@@ -91,7 +91,7 @@ export function Talk({
   useLayoutEffect(() => {
     const l = list.current;
     if (l && stick.current) l.scrollTop = l.scrollHeight;
-  }, [data?.messages.length, pending?.id, writing?.text, writing?.parts.length]);
+  }, [data?.messages.length, pending?.id, writing?.text, writing?.parts.length, wide]);
   useEffect(() => {
     if (quote) box.current?.focus();
   }, [quote]);
@@ -366,6 +366,9 @@ function Did({ w }: { w: NonNullable<Conversation["work"]> }) {
   );
 }
 
+/** What a person has to put right first. */
+const NEEDS = ["sign-in", "model", "quota"];
+
 function Answer({
   m,
   writing,
@@ -407,7 +410,7 @@ function Answer({
         </span>
       )}
       {m.status === "failed" ? (
-        trouble === "sign-in" || trouble === "model" ? (
+        trouble && NEEDS.includes(trouble) ? (
           <div className="card" style={{ padding: "14px 16px", display: "flex", flexDirection: "column", gap: 12 }}>
             <Need
               p={{
@@ -458,13 +461,12 @@ function Answer({
               <Icon name="copy" size={14} />
             </button>
           )}
-          {last &&
-            (m.status === "stopped" || (m.status === "failed" && trouble !== "sign-in" && trouble !== "model")) && (
-              <button type="button" className="row" style={{ gap: 5 }} disabled={busy || locked} onClick={onRetry}>
-                <Icon name="redo" size={14} />
-                {t("다시 묻기", "Ask again")}
-              </button>
-            )}
+          {last && (m.status === "stopped" || (m.status === "failed" && !NEEDS.includes(trouble ?? ""))) && (
+            <button type="button" className="row" style={{ gap: 5 }} disabled={busy || locked} onClick={onRetry}>
+              <Icon name="redo" size={14} />
+              {t("다시 묻기", "Ask again")}
+            </button>
+          )}
           <span className="sub">
             {[
               m.ended_at && span(m.created_at, m.ended_at),
@@ -543,10 +545,19 @@ function One({ p, live }: { p: Part; live: boolean }) {
   );
 }
 
+/** What an agent offers, as words that can be handed to whoever carries it out. */
 const taskOf = (m: Message): string =>
   m.proposal?.task ??
-  m.proposal?.edits?.map((e: Json) => `“${e.find.trim()}” → “${e.replace.trim()}”`).join("\n") ??
-  "";
+  (m.proposal?.edits ?? [])
+    .map((e: Json) =>
+      e.replace.trim()
+        ? t(
+            `“${e.find.trim()}”을(를) “${e.replace.trim()}”로 바꿔 주세요.`,
+            `Change “${e.find.trim()}” to “${e.replace.trim()}”.`,
+          )
+        : t(`“${e.find.trim()}”을(를) 빼 주세요.`, `Take out “${e.find.trim()}”.`),
+    )
+    .join("\n");
 
 /** A change that an agent offers. It is carried out by a button and never by talking. */
 function Offer({

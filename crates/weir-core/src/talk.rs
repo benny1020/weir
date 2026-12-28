@@ -528,6 +528,7 @@ impl Core {
                 let code = match e.downcast_ref() {
                     Some(Stopped(Trouble::SignIn(_))) => "sign-in",
                     Some(Stopped(Trouble::Model(_))) => "model",
+                    Some(Stopped(Trouble::Quota(_))) => "quota",
                     Some(Stopped(Trouble::Timeout)) => "timeout",
                     _ => "other",
                 };
@@ -788,14 +789,23 @@ fn offer(result: &Value, doc: Option<&Value>, step: &Step, approval: bool) -> Op
     if fits && doc.is_some_and(|a| edit(&a["data"], &edits).is_some()) {
         return Some(json!({"version": version, "edits": edits}));
     }
-    let mut task = text(&result["task"]).trim().to_string();
-    if task.is_empty() && !edits.is_empty() {
+    let task = text(&result["task"]).trim().to_string();
+    if edits.is_empty() && task.is_empty() {
+        return None;
+    }
+    let mut out = json!({"version": version});
+    if approval && task.is_empty() {
         // Too large to apply as it is, so the edits become the task.
         let changes: Vec<String> =
             edits.iter().map(|e| format!("Change \"{}\" to \"{}\"", text(&e["find"]), text(&e["replace"]))).collect();
-        task = changes.join("\n")
+        out["task"] = changes.join("\n").into()
+    } else if !task.is_empty() {
+        out["task"] = task.into()
+    } else {
+        // Shown as what goes and what comes. The window puts it into words when the step is done again.
+        out["edits"] = json!(edits)
     }
-    (!task.is_empty()).then(|| json!({"version": version, "task": task}))
+    Some(out)
 }
 
 /// Replace each passage, which has to appear exactly once across the readable parts.

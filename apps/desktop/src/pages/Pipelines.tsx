@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { call, download, go, inApp, pickFile, pickTarget, refresh, toast, useAction, useCore } from "../lib/core";
 import { useCrew } from "../lib/crew";
 import { freeId, setTop } from "../lib/edit";
-import { startDemo } from "../App";
 import type { Json, Step } from "../lib/types";
 import { pickWord, t } from "../lib/words";
 import { openUrl } from "../lib/core";
@@ -84,7 +83,13 @@ export function PipelinesPage() {
                       {p.standard ? `, ${p.standard}` : ""}
                     </div>
                   </td>
-                  <td>{p.repository}</td>
+                  <td>
+                    {p.repository === "any" ? (
+                      <span className="sub">{t("시작할 때 고름", "Picked at the start")}</span>
+                    ) : (
+                      p.repository
+                    )}
+                  </td>
                   <td>
                     <span className="row wrap" style={{ gap: 5 }}>
                       {(p.triggers ?? []).map((x: string, i: number) => (
@@ -317,16 +322,6 @@ function New({ taken, onClose }: { taken: string[]; onClose: () => void }) {
                 ) : (
                   <Button kind="pri" busy={busy} onClick={make}>
                     {t("이 방식으로 만들기", "Use this")}
-                  </Button>
-                )}
-                {x.example && (
-                  <Button
-                    icon="play"
-                    busy={busy}
-                    title={t("준비된 답으로 돌아가서 비용이 들지 않습니다", "Plays prepared answers and costs nothing")}
-                    onClick={() => run(() => startDemo(x.example))}
-                  >
-                    {t("예시 돌려 보기", "Play an example")}
                   </Button>
                 )}
               </div>

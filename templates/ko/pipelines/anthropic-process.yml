@@ -31,6 +31,7 @@ steps:
     save_as: docs/changes/${{ run.id }}/plan.md
     instructions: |
       코드를 쓰기 전에 바뀔 파일, 일하는 순서, 위험, 끝났다는 증거를 적으세요. files에 바뀔 파일을 모두 적습니다.
+      사람이 정할 것이 명세의 decisions에 이미 있으면 다시 묻지 않습니다. 계획을 세우다 새로 생긴 것만 decisions에 넣습니다.
   - id: plan-approval
     name: 계획 승인
     group: 계획
@@ -84,13 +85,15 @@ steps:
     agents: [code-reviewer@1, architecture-reviewer@1]
     instructions: |
       저마다 맡은 관점 하나만 깊게 보세요. 문체나 취향은 적지 않습니다. 지적마다 어떤 입력에서 무엇이 잘못되는지 적습니다.
+      동작이 깨지거나 데이터가 새는 것만 must입니다. 고친 뒤 다시 볼 때는 새로 바뀐 부분만 봅니다.
   - id: confirm
     name: 지적 검증
     group: 검사
     use: core/agent
     agents: [investigator@1]
     instructions: |
-      앞 리뷰의 지적을 하나씩 코드에서 직접 확인하세요. 실제로 일어난다는 증거를 찾은 것만 findings에 must로 남기고, 증명하지 못한 것은 버린 이유와 함께 body에 적습니다.
+      앞 리뷰가 must로 낸 지적을 하나씩 코드에서 직접 확인하세요. 실제로 쓰다가 만날 수 있는 입력에서 일어난다는 증거를 찾은 것만 findings에 must로 남깁니다. 현실에 없는 값이나 코드를 일부러 잘못 부르는 경우는 증거가 아닙니다.
+      증명하지 못한 것과 should는 막지 않습니다. 이유와 함께 body에 적어 사람이 볼 수 있게 합니다.
       files에는 직접 확인한 파일을 적습니다. 이번 변경으로 생긴 문제만 셉니다. 남은 must가 있으면 verdict는 fail, 없으면 pass입니다.
     on_fail: { back_to: implement, max: 3 }     # 세 번 고쳐도 남으면 사람이 방향을 다시 정합니다
   - id: security

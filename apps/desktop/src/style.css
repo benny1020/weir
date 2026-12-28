@@ -1013,7 +1013,7 @@ input[type="radio"] {
   flex-direction: column;
 }
 .node .who b {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 550;
 }
 .node .who small {
@@ -1756,9 +1756,21 @@ input[type="radio"] {
   gap: 10px;
   padding: 14px 16px 10px;
 }
+.pane-top > .row:first-child {
+  flex-wrap: wrap;
+}
 .pane-top h2 {
+  flex: 1 1 130px;
   font-size: 16px;
   font-weight: 600;
+}
+.map {
+  container-type: size;
+}
+@container (max-width: 560px) {
+  .map-tools.right {
+    display: none;
+  }
 }
 .pane .tabs button {
   padding: 0 10px;

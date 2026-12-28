@@ -165,7 +165,7 @@ pub fn preview(ws: &Workspace, body: &[u8]) -> Result<Value> {
     let steps: Vec<Value> = full.steps.iter().map(|s| json!({"id": s.id, "name": s.title(), "use": s.uses})).collect();
     let repository = match &full.repository {
         None => "none",
-        Some(r) if ws.repository(r).is_ok() => "here",
+        Some(r) if r == crate::ws::ANY || ws.repository(r).is_ok() => "here",
         Some(_) => "missing",
     };
     let rules: Vec<Value> = files

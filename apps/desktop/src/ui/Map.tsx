@@ -141,8 +141,10 @@ export function PipelineMap({
   v.current = view;
   const touched = useRef(false);
   // In a run the names have to stay readable. What does not fit then follows the step that is looked at.
-  const eye = run && !whole ? l.nodes.find((n) => n.id === focus) : undefined,
-    least = still ? 0.25 : run && !whole ? 0.72 : 0.42;
+  const [reached, setReached] = useState<string>();
+  useEffect(() => setReached(undefined), [focus]);
+  const eye = run && !whole ? l.nodes.find((n) => n.id === (reached ?? focus)) : undefined,
+    least = still ? 0.25 : run && !whole ? 0.76 : 0.42;
   const fit = useCallback(() => {
     const b = box.current;
     if (!b || !b.clientWidth) return;
@@ -152,10 +154,12 @@ export function PipelineMap({
     // In the middle when it fits, and otherwise as far as it takes to have this step in sight.
     const along = (size: number, room: number, from: number, long: number, now: number, first: number) => {
       if (size * k <= room) return first;
-      if (!long) return 8;
       const [low, high] = [room - size * k - 8, 8],
-        clear = now + from * k > 16 && now + (from + long) * k < room - 16 && now >= low && now <= high;
-      return clear ? now : Math.min(high, Math.max(low, room / 2 - (from + long / 2) * k));
+        inside = now >= low && now <= high;
+      // With nothing to follow it stays where it is, so that no step moves away from under the pointer.
+      if (!long) return inside ? now : high;
+      const clear = now + from * k > 16 && now + (from + long) * k < room - 16;
+      return inside && clear ? now : Math.min(high, Math.max(low, room / 2 - (from + long / 2) * k));
     };
     const same = Math.abs(v.current.k - k) < 0.001;
     setView({
@@ -232,7 +236,20 @@ export function PipelineMap({
     return n;
   }, [l]);
   return (
-    <div ref={box} className="map" onPointerDown={drag}>
+    <div
+      ref={box}
+      className="map"
+      onPointerDown={drag}
+      onFocus={(e) => {
+        // Somebody walks through the steps with the keyboard: the map moves along, and not the page inside it.
+        e.currentTarget.scrollTo(0, 0);
+        const id = (e.target as HTMLElement).closest<HTMLElement>("[data-step]")?.dataset.step;
+        if (id && e.target.matches(":focus-visible")) {
+          touched.current = false;
+          setReached(id);
+        }
+      }}
+    >
       <div
         ref={world}
         className={`world ${glide ? "glide" : ""}`}
@@ -464,6 +481,7 @@ const NodeBox = memo(function NodeBox({
     <div
       className={`node ${n.kind} ${on ? "on" : ""} ${status ? `st-${status}` : ""}`}
       style={{ left: n.x, top: n.y, width: n.w, minHeight: n.h }}
+      data-step={n.id}
     >
       {/* Lies over the whole step, and under its agents. */}
       <button

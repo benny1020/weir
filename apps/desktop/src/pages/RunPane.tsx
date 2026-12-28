@@ -67,6 +67,12 @@ export function RunPane({ v, pick }: { v: RunView; pick: (step: string, agent?: 
         <h3>{t("요청", "Request")}</h3>
         <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 160, overflow: "auto" }}>{request}</p>
       </section>
+      {v.run.error && (
+        <div className={`note ${v.run.status === "rejected" ? "" : "bad"}`} style={{ whiteSpace: "pre-wrap" }}>
+          {v.run.status === "rejected" && t("반려 이유: ", "Rejected: ")}
+          {v.run.error}
+        </div>
+      )}
       {v.wait && (
         <div className="note wait col" style={{ gap: 10 }}>
           <span>
@@ -202,7 +208,7 @@ export function StepPane({
       <div className="pane-top">
         <div className="row">
           <h2 className="grow cut">{step.name || step.id}</h2>
-          {cur && !["running", "sleeping", "waiting"].includes(status) && (
+          {cur && step.use !== "core/approval" && !["running", "sleeping", "waiting"].includes(status) && (
             <Button small icon="undo" onClick={again}>
               {t("여기로 돌아가기", "Go back here")}
             </Button>

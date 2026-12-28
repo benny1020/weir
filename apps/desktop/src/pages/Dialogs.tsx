@@ -103,7 +103,8 @@ export function Again({
               {t(
                 `이미 밖에 반영된 일은 되돌리지 않습니다: ${names(out)}`,
                 `What already happened outside is not undone: ${names(out)}`,
-              )}
+              )}{" "}
+              {t("이미 병합했다면 새 업무로 시작하는 편이 안전합니다.", "If it was merged, new work is the safer way.")}
             </>
           )}
         </div>
@@ -128,30 +129,41 @@ export function Need({ p, busy, onRetry, retry }: { p: Json; busy: boolean; onRe
     "sign-in": claude ? "claude auth login" : "codex login",
     model: p.update ?? (claude ? "claude update" : "npm install -g @openai/codex@latest"),
   }[p.need as "sign-in" | "model"];
+  const quota = p.need === "quota";
   return (
     <>
       <p style={{ fontSize: 15 }}>
-        {p.connection
-          ? p.need === "sign-in"
-            ? t(
-                `연결 "${p.connection}"의 키를 받아 주지 않습니다.`,
-                `The connection "${p.connection}" refuses its key.`,
-              )
-            : t(
-                `연결 "${p.connection}"에서 ${p.model} 모델을 쓸 수 없습니다.`,
-                `The connection "${p.connection}" does not have ${p.model}.`,
-              )
-          : p.need === "sign-in"
-            ? t(
-                `${tool} 로그인이 없거나 만료됐습니다. 터미널에서 다시 로그인한 뒤 이어 가세요.`,
-                `${tool} is not signed in, or its sign-in has expired. Sign in again in a terminal, then go on.`,
-              )
-            : t(
-                `${tool}에서 ${p.model} 모델을 쓸 수 없습니다. 도구가 오래됐다면 올린 뒤 이어 가고, 아니면 에이전트의 모델을 바꾸세요.`,
-                `${tool} cannot use ${p.model}. Update the tool if it is old, or give the agent another model.`,
-              )}
+        {quota
+          ? t(
+              `${p.connection ? `연결 "${p.connection}"` : tool}의 사용 한도를 다 썼습니다. 풀리는 시간이 지난 뒤 이어 가거나, 에이전트를 다른 모델로 바꾸세요. 한 일은 그대로 있습니다.`,
+              `${p.connection ? `The connection "${p.connection}"` : tool} has used up its limit. Go on when it is available again, or give the agent another model. Nothing that was done is lost.`,
+            )
+          : p.connection
+            ? p.need === "sign-in"
+              ? t(
+                  `연결 "${p.connection}"의 키를 받아 주지 않습니다.`,
+                  `The connection "${p.connection}" refuses its key.`,
+                )
+              : t(
+                  `연결 "${p.connection}"에서 ${p.model} 모델을 쓸 수 없습니다.`,
+                  `The connection "${p.connection}" does not have ${p.model}.`,
+                )
+            : p.need === "sign-in"
+              ? t(
+                  `${tool} 로그인이 없거나 만료됐습니다. 터미널에서 다시 로그인한 뒤 이어 가세요.`,
+                  `${tool} is not signed in, or its sign-in has expired. Sign in again in a terminal, then go on.`,
+                )
+              : t(
+                  `${tool}에서 ${p.model} 모델을 쓸 수 없습니다. 도구가 오래됐다면 올린 뒤 이어 가고, 아니면 에이전트의 모델을 바꾸세요.`,
+                  `${tool} cannot use ${p.model}. Update the tool if it is old, or give the agent another model.`,
+                )}
       </p>
-      {!p.connection && (
+      {quota && (
+        <p className="note" style={{ margin: 0 }}>
+          {p.message}
+        </p>
+      )}
+      {!p.connection && !quota && (
         <div className="row card" style={{ padding: "8px 8px 8px 14px" }}>
           <code className="mono grow">{command}</code>
           <Button

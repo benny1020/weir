@@ -31,6 +31,7 @@ steps:
     save_as: docs/changes/${{ run.id }}/plan.md
     instructions: |
       Before any code is written, list the files that change, the order of the work, the risks and what will prove that it is done. Put every file that changes into files.
+      Do not ask again what the spec already has in its decisions. Only put questions there that came up while planning.
   - id: plan-approval
     name: Plan approval
     group: Plan
@@ -84,13 +85,15 @@ steps:
     agents: [code-reviewer@1, architecture-reviewer@1]
     instructions: |
       Look at your own angle only, and look deeply. Leave style and taste out. For each finding say which input makes what go wrong.
+      Only broken behaviour or leaked data is a must. After a fix, look only at what is new.
   - id: confirm
     name: Confirm findings
     group: Check
     use: core/agent
     agents: [investigator@1]
     instructions: |
-      Check every finding of the reviews in the code yourself. Keep only what you can show to happen, as must in findings. Put what you could not prove into body, with the reason for dropping it.
+      Check in the code yourself every finding that a review calls a must. Keep one as must in findings only if you can show it with an input that people will really meet. Values that do not occur, or calling the code wrongly on purpose, prove nothing.
+      What you could not prove, and every should, does not stop the change. Put it into body with the reason, so that a person can see it.
       Put the files you checked into files. Count only problems that this change brings in. If a must remains the verdict is fail, otherwise pass.
     on_fail: { back_to: implement, max: 3 }     # after three rounds a person has to rethink the approach
   - id: security

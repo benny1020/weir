@@ -103,6 +103,14 @@ pub fn artifact(name: &str, a: &Value) -> String {
             s += &format!("\n- [{}] {}", text(&r["level"]), text(&r["text"]))
         }
     }
+    if !list("decisions").is_empty() {
+        // Whoever comes next would otherwise ask the same person the same thing again.
+        s += "\n\nAlready asked of people here, so do not ask it again:";
+        for d in list("decisions") {
+            let ways: Vec<String> = d["options"].as_array().into_iter().flatten().map(|o| text(&o["label"])).collect();
+            s += &format!("\n- {} ({})", text(&d["question"]), ways.join(" / "))
+        }
+    }
     if !list("findings").is_empty() {
         s += "\n\nFindings:";
         for f in list("findings") {

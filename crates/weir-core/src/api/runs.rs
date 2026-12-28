@@ -214,7 +214,10 @@ impl Core {
     pub(super) fn start(&self, p: &P) -> Result<Value> {
         let id = p.s("pipeline")?;
         let test = p.b("test");
-        let (snap, number) = self.snapshot_to_run(p, id, test)?;
+        let (mut snap, number) = self.snapshot_to_run(p, id, test)?;
+        if snap.pipeline.repository.as_deref() == Some(crate::ws::ANY) {
+            self.ws.bind(&mut snap, p.o("repository").context("say which repository this work is for")?)?
+        }
         let request = p.s("request")?.trim();
         if request.is_empty() {
             bail!("say what should change")

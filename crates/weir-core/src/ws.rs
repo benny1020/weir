@@ -165,6 +165,9 @@ impl Workspace {
         parse(&self.repository_text(r)?).map_err(|i| say(i, &format!("repositories/{r}.yml")))
     }
     pub fn save_repository(&self, r: &str, text: &str) -> Result<()> {
+        if r == ANY {
+            bail!("`{ANY}` means every repository. Choose another name")
+        }
         write(&self.home.join("repositories").join(format!("{}.yml", id(r)?)), text)
     }
 
@@ -296,32 +299,18 @@ impl Workspace {
             },
         };
         issues.extend(check::check(&p, text, &self.known()));
-        if let Some(r) = &p.repository {
+        if p.repository.as_deref() == Some(ANY) {
+            // Nobody is there to say which one when it starts by itself.
+            if let Some(t) = p.triggers.iter().find(|t| t.uses != "core/manual") {
+                issues.push(Issue {
+                    line: None,
+                    ..plain(format!("`{}` starts work by itself, so say which `repository:` it is for", t.uses))
+                })
+            }
+        } else if let Some(r) = &p.repository {
             match self.repository(r) {
                 Err(e) => issues.push(Issue { line: None, ..plain(e.to_string()) }),
-                // An empty command would look like a test that passed.
-                Ok(repo) => {
-                    for s in p.steps.iter().filter(|s| s.uses == "core/command") {
-                        for q in crate::expr::paths(s.with.get("run").and_then(|v| v.as_str()).unwrap_or(""))
-                            .unwrap_or_default()
-                        {
-                            if q.len() == 3
-                                && q[1] == "commands"
-                                && repo.commands.get(&q[2]).is_none_or(|c| c.trim().is_empty())
-                            {
-                                issues.push(Issue {
-                                    error: true,
-                                    line: None,
-                                    step: Some(s.id.clone()),
-                                    message: format!(
-                                        "repository `{r}` has no `{}` command. Add it in the repository settings",
-                                        q[2]
-                                    ),
-                                });
-                            }
-                        }
-                    }
-                }
+                Ok(repo) => issues.extend(lacks(&p, &repo, r)),
             }
         } else if p.steps.iter().any(|s| s.writes_code()) {
             issues.push(Issue {
@@ -360,7 +349,7 @@ impl Workspace {
             names.push(agent.runner.clone());
             agents.insert(u.uses.clone(), agent);
         }
-        let repository = p.repository.as_deref().map(|r| self.repository(r)).transpose()?;
+        let repository = p.repository.as_deref().filter(|r| *r != ANY).map(|r| self.repository(r)).transpose()?;
         files.extend(repository.iter().flat_map(|r| r.context.clone()));
         for f in files.iter().filter_map(|c| c.file.as_deref()) {
             if let Some(t) = self.doc(f) {
@@ -387,6 +376,44 @@ impl Workspace {
             yaml: text.into(),
         })
     }
+
+    /// Ties a pipeline for any repository to the one that this piece of work is for.
+    pub fn bind(&self, snap: &mut Snapshot, repository: &str) -> Result<()> {
+        let repo = self.repository(repository)?;
+        if let Some(i) = lacks(&snap.pipeline, &repo, repository).into_iter().next() {
+            bail!("{}", i.message)
+        }
+        for f in repo.context.iter().filter_map(|c| c.file.as_deref()) {
+            if let Some(t) = self.doc(f) {
+                snap.docs.insert(f.to_string(), t);
+            }
+        }
+        snap.pipeline.repository = Some(repository.into());
+        snap.repository_id = repository.into();
+        snap.repository = Some(repo);
+        Ok(())
+    }
+}
+
+/// A pipeline for any repository. Which one is said when work starts.
+pub const ANY: &str = "any";
+
+/// Commands that a pipeline calls and a repository does not have. An empty one would look like a test that passed.
+fn lacks(p: &Pipeline, repo: &Repository, id: &str) -> Vec<Issue> {
+    let mut out = vec![];
+    for s in p.steps.iter().filter(|s| s.uses == "core/command") {
+        for q in crate::expr::paths(s.with.get("run").and_then(|v| v.as_str()).unwrap_or("")).unwrap_or_default() {
+            if q.len() == 3 && q[1] == "commands" && repo.commands.get(&q[2]).is_none_or(|c| c.trim().is_empty()) {
+                out.push(Issue {
+                    error: true,
+                    line: None,
+                    step: Some(s.id.clone()),
+                    message: format!("repository `{id}` has no `{}` command. Add it in the repository settings", q[2]),
+                })
+            }
+        }
+    }
+    out
 }
 
 /// Files of a folder with their content, links and junk left out.

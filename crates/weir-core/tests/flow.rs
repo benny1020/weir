@@ -169,6 +169,16 @@ async fn running_again_from_a_step_undoes_what_came_after() {
 }
 
 #[tokio::test]
+async fn nobody_is_asked_the_same_thing_by_two_agents() {
+    let l = Lab::new(DEV, script()).await;
+    let id = l.start("Ask why");
+    l.asked(id, "approval").await;
+    let p = l.core.db.row("SELECT prompt FROM agent_runs WHERE step = 'review' ORDER BY id DESC", []).unwrap().unwrap();
+    let p = p["prompt"].as_str().unwrap();
+    assert!(p.contains("do not ask it again:\n- Where is it stored? (New column / History table)"), "{p}");
+}
+
+#[tokio::test]
 async fn an_agent_can_ask_first() {
     let mut s = script();
     let questions = json!([{"question": "Required?", "options": ["yes", "no"]}]);

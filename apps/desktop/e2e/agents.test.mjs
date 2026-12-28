@@ -32,7 +32,7 @@ test("a harness is set in the form, saved as a new version and moved into the pi
 
     // Pipelines keep the old version until someone moves them.
     const dialog = p.getByRole("dialog");
-    await dialog.getByText("v1 → v2").waitFor();
+    await dialog.getByText("v1 → v2").first().waitFor();
     assert.ok((await call("pipelines.get", { id: "own" })).text.includes("developer@1"));
     await dialog.getByRole("button", { name: "올리기" }).click();
     await until("the pipeline moved", async () =>

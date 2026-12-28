@@ -6,6 +6,72 @@ import { useCrew } from "../lib/crew";
 import { PipelineMap } from "../ui/Map";
 import { Button, Empty, Labelled, Loading } from "../ui/parts";
 
+/** Which repository, for a pipeline that works in any of them. */
+export function PickRepository({
+  value,
+  onChange,
+  needs = [],
+}: {
+  value: string;
+  onChange: (id: string) => void;
+  /** Commands that the pipeline calls. */
+  needs?: string[];
+}) {
+  const { data } = useCore<Json[]>("repositories.list"),
+    list = data ?? [],
+    now = list.find((r) => r.id === value);
+  useEffect(() => {
+    // The one that was used last, or the first of the person's own.
+    if (list.length && !now) onChange((list.find((r) => r.id !== "demo-shop") ?? list[0]).id);
+  }, [data, now]);
+  const lacks = now ? needs.filter((c) => !now.repository?.commands?.[c]?.trim()) : [];
+  if (data && !list.length)
+    return (
+      <div className="note wait row">
+        <span className="grow">{t("먼저 일할 레포지토리를 더해 주세요.", "Add the repository to work in first.")}</span>
+        <Button small onClick={() => go("repositories")}>
+          {t("레포지토리 추가", "Add a repository")}
+        </Button>
+      </div>
+    );
+  return (
+    <>
+      <Labelled label={t("어느 레포지토리에서 할까요?", "In which repository?")}>
+        <select value={value} onChange={(e) => onChange(e.target.value)}>
+          {list.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.repository?.name ?? r.id}
+            </option>
+          ))}
+        </select>
+      </Labelled>
+      {lacks.length > 0 && (
+        <div className="note wait row">
+          <span className="grow">
+            {t(
+              `이 레포지토리에 ${lacks.join(", ")} 명령이 없습니다. 더해야 시작할 수 있습니다.`,
+              `This repository has no ${lacks.join(", ")} command yet. Add it to start.`,
+            )}
+          </span>
+          <Button small onClick={() => go("repositories", value)}>
+            {t("더하기", "Add it")}
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}
+/** `repository.commands.test` and the like, as far as the steps call them. */
+const calls = (p?: Pipeline) => [
+  ...new Set(
+    (p?.steps ?? []).flatMap((s) =>
+      s.use === "core/command"
+        ? [...String(s.with?.run ?? "").matchAll(/repository\.commands\.(\w+)/g)].map((m) => m[1])
+        : [],
+    ),
+  ),
+];
+
 export function StartPage({ pipeline }: { pipeline?: string }) {
   const { data } = useCore<Json[]>("pipelines.list"),
     crew = useCrew(),
@@ -14,15 +80,21 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
   const [id, setId] = useState(pipeline ?? ""),
     [request, setRequest] = useKept("start request", ""),
     [done, setDone] = useState(""),
-    [link, setLink] = useState("");
+    [link, setLink] = useState(""),
+    [repository, setRepository] = useKept("start repository", "");
   useEffect(() => {
-    if (!ready.some((p) => p.id === id) && ready.length) setId(ready.find((p) => p.id !== "demo")?.id ?? ready[0].id);
+    if (!ready.some((p) => p.id === id) && ready.length)
+      setId(ready.find((p) => !p.id.startsWith("demo"))?.id ?? ready[0].id);
   }, [ready]);
   const { data: full } = useCore<{ pipeline: Pipeline }>(id ? "pipelines.get" : null, { id });
+  const any = full?.pipeline?.repository === "any",
+    needs = useMemo(() => calls(full?.pipeline), [full]);
+  const able = !!request.trim() && (!any || !!repository);
   const begin = () =>
     run(async () => {
       const r = await call("runs.start", {
         pipeline: id,
+        repository: any ? repository : undefined,
         request: done.trim() ? `${request.trim()}\n\n${t("끝났다고 볼 기준", "Done when")}:\n${done.trim()}` : request,
         title: request.trim().split("\n")[0],
         inputs: link.trim() ? { link: link.trim() } : {},
@@ -63,16 +135,17 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
       <div className="split">
         <div className="scroll" style={{ flex: "1 1 460px", padding: "24px 26px 40px" }}>
           <div style={{ maxWidth: 560, margin: "0 auto", display: "flex", flexDirection: "column", gap: 20 }}>
-            <Labelled label={t("어디에서 할까요?", "Where?")}>
+            <Labelled label={t("어떤 방식으로 할까요?", "Which pipeline?")}>
               <select value={id} onChange={(e) => setId(e.target.value)}>
                 {ready.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.repository ? `${p.repository}: ` : ""}
+                    {p.repository && p.repository !== "any" ? `${p.repository}: ` : ""}
                     {p.name}
                   </option>
                 ))}
               </select>
             </Labelled>
+            {any && <PickRepository value={repository} onChange={setRepository} needs={needs} />}
             <Labelled label={t("무엇이 바뀌면 좋겠나요?", "What should change?")}>
               <textarea
                 rows={request.length > 300 ? 12 : 6}
@@ -84,7 +157,7 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
                 )}
                 onChange={(e) => setRequest(e.target.value)}
                 onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && request.trim()) void begin();
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && able) void begin();
                 }}
               />
             </Labelled>
@@ -109,7 +182,7 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
               <input type="text" value={link} placeholder="https://" onChange={(e) => setLink(e.target.value)} />
             </Labelled>
             <div className="row">
-              <Button kind="pri" busy={busy} disabled={!request.trim()} onClick={begin}>
+              <Button kind="pri" busy={busy} disabled={!able} onClick={begin}>
                 {t("시작", "Start")}
               </Button>
               <span className="sub">⌘ Enter</span>

@@ -160,9 +160,13 @@ impl Core {
                 Ok(v) => ok.push((name, v)),
                 Err(Trouble::Cancelled) => return Ok(Outcome::Cancelled),
                 Err(Trouble::Budget) => return Ok(Outcome::Limit("the cost limit of this step was reached".into())),
-                Err(t @ (Trouble::SignIn(_) | Trouble::Model(_))) => {
+                Err(t @ (Trouble::SignIn(_) | Trouble::Model(_) | Trouble::Quota(_))) => {
                     let a = &snap.agents[&u];
-                    let need = if matches!(t, Trouble::SignIn(_)) { "sign-in" } else { "model" };
+                    let need = match t {
+                        Trouble::SignIn(_) => "sign-in",
+                        Trouble::Quota(_) => "quota",
+                        _ => "model",
+                    };
                     return Ok(Outcome::Fix(json!({
                         "message": format!("{name}: {t}"),
                         "need": need,

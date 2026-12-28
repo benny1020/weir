@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { call, forget, go, keep, recall, refresh, saveText, toast, useAction, useCore } from "../lib/core";
+import { call, forget, go, keep, recall, refresh, saveText, toast, useAction, useCore, useKept } from "../lib/core";
 import { useCrew } from "../lib/crew";
 import { addStep, freeId, hasStep, moveStep, removeStep, setStep, setTop } from "../lib/edit";
 import { kindOf } from "../lib/map";
+import { PickRepository } from "./Start";
 import type { AgentInfo, Entry, Extension, Issue, Json, Pipeline, Step } from "../lib/types";
 import { t, with_ } from "../lib/words";
 import { Icon } from "../ui/icons";
@@ -200,7 +201,10 @@ function Editor({ id, data }: { id: string; data: Json }) {
           <div className="grow" style={{ minWidth: 150 }}>
             <h1 className="cut">{p?.name ?? id}</h1>
             <div className="sub cut">
-              {[p?.repository, p?.extends && t(`팀 표준 ${p.extends} 기반`, `based on the standard ${p.extends}`)]
+              {[
+                p?.repository === "any" ? t("모든 레포지토리", "Any repository") : p?.repository,
+                p?.extends && t(`팀 표준 ${p.extends} 기반`, `based on the standard ${p.extends}`),
+              ]
                 .filter(Boolean)
                 .join(", ")}
             </div>
@@ -1291,6 +1295,7 @@ function Whole({
       <Labelled label={t("레포지토리", "Repository")}>
         <select value={p.repository ?? ""} onChange={(e) => set("repository", e.target.value)}>
           <option value="">{t("없음", "None")}</option>
+          <option value="any">{t("모든 레포지토리 (시작할 때 고름)", "Any repository (picked at the start)")}</option>
           {repos.map((r) => (
             <option key={r.id} value={r.id}>
               {r.repository?.name ?? r.id}
@@ -1490,7 +1495,9 @@ function Whole({
 
 function TestRun({ id, text, onClose }: { id: string; text: string; onClose: () => void }) {
   const [request, setRequest] = useState(""),
+    [repository, setRepository] = useKept("start repository", ""),
     [busy, run] = useAction();
+  const any = /^repository:\s*any\s*$/m.test(text);
   return (
     <Dialog title={t("시험 실행", "Test run")} onClose={onClose}>
       <p className="sub">
@@ -1502,14 +1509,15 @@ function TestRun({ id, text, onClose }: { id: string; text: string; onClose: () 
       <Labelled label={t("시험할 요청", "Request to try")}>
         <textarea rows={4} value={request} onChange={(e) => setRequest(e.target.value)} />
       </Labelled>
+      {any && <PickRepository value={repository} onChange={setRepository} />}
       <div>
         <Button
           kind="pri"
           busy={busy}
-          disabled={!request.trim()}
+          disabled={!request.trim() || (any && !repository)}
           onClick={() =>
             run(async () => {
-              const r = await call("runs.start", { pipeline: id, test: true, text, request });
+              const r = await call("runs.start", { pipeline: id, test: true, text, request, repository });
               go("runs", r.run);
             })
           }

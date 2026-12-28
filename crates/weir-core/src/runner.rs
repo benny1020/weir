@@ -97,6 +97,8 @@ pub struct Done {
 pub enum Trouble {
     SignIn(String),
     Model(String),
+    /// The account has used what it may use for now.
+    Quota(String),
     SessionGone,
     Budget,
     Cancelled,
@@ -108,6 +110,7 @@ impl std::fmt::Display for Trouble {
         match self {
             Trouble::SignIn(s) => write!(f, "sign-in needed: {s}"),
             Trouble::Model(s) => write!(f, "this model cannot be used: {s}"),
+            Trouble::Quota(s) => write!(f, "the usage limit was reached: {s}"),
             Trouble::SessionGone => f.write_str("the earlier conversation is no longer available"),
             Trouble::Budget => f.write_str("the cost limit was reached"),
             Trouble::Cancelled => f.write_str("stopped"),
@@ -196,6 +199,9 @@ fn classify(message: &str, status: Option<i64>) -> Trouble {
                 .any(|x| m.contains(x)))
     {
         return Trouble::Model(brief(message, 300));
+    }
+    if m.contains("usage limit") || m.contains("hit your limit") || m.contains("insufficient_quota") {
+        return Trouble::Quota(brief(message, 300));
     }
     if m.contains("max_budget") || m.contains("maximum budget") {
         return Trouble::Budget;
@@ -535,8 +541,11 @@ async fn codex(job: AgentJob<'_>) -> Result<Done, Trouble> {
         job.cancel,
         |stream, line| {
             let Some(d) = (stream == Stream::Out).then(|| serde_json::from_str::<Value>(line).ok()).flatten() else {
-                keep(&mut tail, line);
-                on(Note::Log(line.into()));
+                // Older versions only know the setting, newer ones warn about it.
+                if !line.contains("model_reasoning_effort is deprecated") {
+                    keep(&mut tail, line);
+                    on(Note::Log(line.into()));
+                }
                 return false;
             };
             let i = &d["item"];
@@ -736,7 +745,13 @@ fn short<'a>(path: &'a str, tree: &str) -> &'a str {
     path.strip_prefix(tree).map_or(path, |p| p.trim_start_matches('/'))
 }
 fn shell_line(item: &Value) -> String {
-    format!("$ {}", brief(item["command"].as_str().unwrap_or("").trim_start_matches("/bin/zsh -lc "), 200))
+    let all = item["command"].as_str().unwrap_or("");
+    // Codex wraps every command in a shell, which says nothing to a reader.
+    let bare =
+        ["/bin/zsh -lc ", "/bin/zsh -c ", "/bin/bash -lc ", "/bin/bash -c "].iter().find_map(|p| all.strip_prefix(p));
+    let line = bare.unwrap_or(all);
+    let quote = bare.and_then(|b| ["'", "\""].into_iter().find(|q| b.len() > 1 && b.starts_with(q) && b.ends_with(q)));
+    format!("$ {}", brief(quote.map_or(line, |_| &line[1..line.len() - 1]), 200))
 }
 fn tool_line(name: &str, input: &Value, tree: &str) -> String {
     let what = ["command", "file_path", "path", "pattern", "url", "query", "description"]
@@ -906,8 +921,19 @@ mod tests {
             Trouble::Model(_)
         ));
         assert_eq!(classify("No conversation found with session ID: x", None), Trouble::SessionGone);
+        let used = "You\u{2019}ve hit your usage limit. Upgrade to Pro or try again at 11:44 AM.";
+        assert!(matches!(classify(used, None), Trouble::Quota(m) if m.contains("11:44 AM")));
         assert_eq!(classify("error_max_budget_usd ", None), Trouble::Budget);
         assert!(matches!(classify("boom", None), Trouble::Other(_)));
+    }
+
+    #[test]
+    fn a_command_is_shown_without_the_shell_around_it() {
+        let line = |c: &str| shell_line(&json!({"command": c}));
+        assert_eq!(line("/bin/zsh -lc 'ls -a; cat x'"), "$ ls -a; cat x");
+        assert_eq!(line("/bin/zsh -lc \"echo 'a'\""), "$ echo 'a'");
+        assert_eq!(line("/bin/zsh -lc ls"), "$ ls");
+        assert_eq!(line("'a' and 'b'"), "$ 'a' and 'b'");
     }
 
     #[test]

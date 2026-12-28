@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { call, go, recall, refresh, useAction, useCore, useTick } from "../lib/core";
+import { call, go, refresh, useAction, useCore, useTick } from "../lib/core";
 import { modelWord } from "../lib/crew";
 import type { Crew } from "../lib/map";
 import { marksOf, stepStatus } from "../lib/standing";
@@ -45,8 +45,17 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
   useEffect(() => {
     // Esc closes what is open: first the wide talk, then the step.
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open], [role=dialog]") || !step)
+      if (
+        e.key !== "Escape" ||
+        e.isComposing ||
+        e.defaultPrevented ||
+        document.querySelector("dialog[open], [role=dialog]") ||
+        !step
+      )
         return;
+      const box = e.target as HTMLElement;
+      // From a message the first Esc only leaves the box: it also ends the choice of a character in some languages.
+      if (box.matches("textarea, input")) return box.blur();
       if (wide) setWide(false);
       else go("runs", id);
     };
@@ -67,7 +76,7 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
     );
   const r = v.run,
     picked = steps.find((s) => s.id === step),
-    from = recall("runs back") === v.pipeline.id ? ["history", v.pipeline.id] : ["runs"],
+    from = localStorage.getItem("weir-back") === v.pipeline.id ? ["history", v.pipeline.id] : ["runs"],
     talk = picked && (tab || "talk") === "talk";
   // What was pressed stays open, whatever the run does meanwhile.
   const pick = (s: string, a?: string) => {
@@ -160,17 +169,6 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
         <span>
           <span className="sub">{t("비용", "Cost")}</span> <b className="figure">{paid(r)}</b>
         </span>
-        {r.error && r.status !== "rejected" && (
-          <span className="cut grow" style={{ color: "var(--red-ink)" }}>
-            {r.error}
-          </span>
-        )}
-        {r.status === "rejected" && (
-          <span className="cut grow">
-            {t("반려 이유: ", "Rejected: ")}
-            {r.error}
-          </span>
-        )}
       </div>
       {mode === "code" ? (
         <CodeView run={id} total={{ lines: `${v.change?.lines ?? ""}${r.status}` }} />

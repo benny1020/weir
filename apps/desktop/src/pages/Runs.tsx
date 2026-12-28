@@ -1,5 +1,5 @@
 import { useDeferredValue, useRef } from "react";
-import { go, keep, useCore, useKept, useTick } from "../lib/core";
+import { go, useCore, useKept, useTick } from "../lib/core";
 import { rowSteps } from "../lib/standing";
 import type { RunRow, Tally } from "../lib/types";
 import { ago, money, span, statusKind, statusWord, t } from "../lib/words";
@@ -111,7 +111,10 @@ export function RunsPage({ pipeline }: { pipeline?: string }) {
           {pipeline && !!all?.runs && (
             <div className="facts">
               {[
-                [t(`최근 ${stats!.days}일`, `Last ${stats!.days} days`), t(`${all.runs}건`, `${all.runs} runs`)],
+                [
+                  t(`최근 ${stats!.days}일`, `Last ${stats!.days} days`),
+                  t(`${all.runs}건`, `${all.runs} run${all.runs > 1 ? "s" : ""}`),
+                ],
                 [t("끝까지 간 비율", "Completion rate"), part(all.done, all.done + all.bad)],
                 [t("사람이 되돌린 비율", "Sent back by people"), part(all.back, all.judged)],
                 [t("보통 걸린 시간", "Typical time"), minutes(all.minutes)],
@@ -168,7 +171,8 @@ export function RunsPage({ pipeline }: { pipeline?: string }) {
                   r={r}
                   own={!!pipeline}
                   open={() => {
-                    keep("runs back", pipeline);
+                    // Also after the window was closed and opened again.
+                    localStorage.setItem("weir-back", pipeline ?? "");
                     go("runs", r.id);
                   }}
                 />

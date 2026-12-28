@@ -84,7 +84,20 @@ impl Core {
             self.ws.save_standard("development", start.standard)?;
         }
         self.install_bundled()?;
+        if self.ws.pipelines().is_empty() {
+            self.ready_pipelines(start)?
+        }
         self.overview()
+    }
+
+    /// Pipelines that work from the first day, for any repository: only the work has to be said.
+    fn ready_pipelines(&self, start: &Starter) -> Result<()> {
+        for id in ["development", "anthropic-process", "claude-code-team", "openai-harness"] {
+            let Some((_, text)) = start.pipelines.iter().find(|x| x.0 == id) else { continue };
+            self.ws.save_pipeline(id, &text.replacen("\ntriggers:", "\nrepository: any\ntriggers:", 1))?;
+            self.deploy(id)?;
+        }
+        Ok(())
     }
 
     pub fn install_bundled(&self) -> Result<()> {

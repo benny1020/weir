@@ -117,6 +117,7 @@ impl Core {
                 let kind = match &t {
                     runner::Trouble::SignIn(_) => "sign-in",
                     runner::Trouble::Model(_) => "model",
+                    runner::Trouble::Quota(_) => "quota",
                     _ => "other",
                 };
                 json!({"ok": false, "kind": kind, "error": t.to_string()})

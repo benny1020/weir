@@ -34,6 +34,14 @@ test("someone asks an agent about a run that ended long ago", async () => {
     await p.getByText("에이전트를 누르면 대화합니다").waitFor();
     await p.getByRole("button", { name: "설계자와 대화" }).click();
     await p.getByRole("region", { name: "설계자와 대화" }).waitFor();
+    // What it would change in a document is shown as it is, in the language of the window.
+    await p.getByRole("button", { name: "다른 방법은 없었나요?" }).click();
+    await p.getByText("+ 관리자 통계는 다음 작업으로 남깁니다.").waitFor();
+    assert.equal(await p.getByText(/Change "/).count(), 0);
+    // An approval cannot be gone back to on its own.
+    await p.getByRole("button", { name: /최종 승인, 사람/ }).click();
+    await p.getByRole("complementary", { name: "최종 승인" }).waitFor();
+    assert.equal(await p.getByRole("button", { name: "여기로 돌아가기" }).count(), 0);
     await p.getByRole("button", { name: "개발자와 대화" }).click();
     const talk = p.getByRole("region", { name: "개발자와 대화" });
     // The map stays, and is large enough to read and to press.
@@ -50,6 +58,10 @@ test("someone asks an agent about a run that ended long ago", async () => {
     await p.getByRole("button", { name: "대화 넓게 보기" }).click();
     assert.equal(await p.locator(".map").isVisible(), false);
     assert.equal(await p.getByLabel("에이전트에게 말하기").inputValue(), "쓰던 말");
+    // The first Esc leaves the message, the second one the wide page.
+    await p.getByLabel("에이전트에게 말하기").click();
+    await p.keyboard.press("Escape");
+    assert.equal(await p.locator(".map").isVisible(), false);
     await p.keyboard.press("Escape");
     await p.locator(".map").waitFor();
     await talk.getByText("고객센터가 모아서 볼 수 있고").waitFor();
@@ -168,10 +180,8 @@ test("the example of the Anthropic process can be played and talked about", asyn
   const w = await open();
   try {
     const { page: p, call } = w;
-    await w.go("#/pipelines");
-    await w.button("새 파이프라인").click();
-    await p.getByRole("button", { name: /Anthropic 개발 프로세스/ }).click();
-    await w.button("예시 돌려 보기").click();
+    await w.go("#/inbox");
+    await w.button("Anthropic 방식 시연").click();
     const get = () => call("runs.get", { id: 1 });
     const plan = await until("the plan", async () => (await get()).wait);
     await call("waits.decide", { id: plan.id, decision: { action: "approve", choices: { "plan/0": "no" } } });

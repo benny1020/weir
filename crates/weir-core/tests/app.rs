@@ -81,6 +81,47 @@ async fn the_demo_runs_to_the_end() {
 }
 
 #[tokio::test]
+async fn pipelines_are_there_and_work_from_the_first_day() {
+    let (d, c) = open();
+    c.call("setup", json!({"name": "Team", "provider": "both"})).await.unwrap();
+    let list = c.call("pipelines.list", json!({})).await.unwrap();
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 4);
+    for p in list {
+        assert_eq!((&p["number"], &p["active"], &p["errors"]), (&json!(1), &json!(true), &json!(0)), "{p:#}");
+        assert_eq!(p["repository"], "any");
+    }
+    // The work says which repository it is for, and that one has to have what the pipeline calls.
+    let start = |more: Value| {
+        let mut p = json!({"pipeline": "anthropic-process", "request": "Do it"});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        c.call("runs.start", p)
+    };
+    assert!(start(json!({})).await.unwrap_err().to_string().contains("which repository"));
+    let dir = d.path().join("shop");
+    std::fs::create_dir_all(&dir).unwrap();
+    weir_core::git::git(&dir, &["init", "-q", "-b", "main"]).unwrap();
+    std::fs::write(dir.join("a.txt"), "a").unwrap();
+    weir_core::git::commit_all(&dir, "init").unwrap();
+    let mut r = json!({"name": "Shop", "path": dir, "base": "main", "commands": {}});
+    c.call("repositories.save", json!({"id": "shop", "repository": r})).await.unwrap();
+    assert!(start(json!({"repository": "shop"})).await.unwrap_err().to_string().contains("no `test` command"));
+    assert!(c.call("repositories.save", json!({"id": "any", "repository": r})).await.is_err());
+    r["commands"] = json!({"test": "true"});
+    c.call("repositories.save", json!({"id": "shop", "repository": r})).await.unwrap();
+    let id = start(json!({"repository": "shop"})).await.unwrap()["run"].as_i64().unwrap();
+    let v = c.call("runs.get", json!({"id": id})).await.unwrap();
+    assert_eq!((v["run"]["repository"].as_str(), v["repository"]["name"].as_str()), (Some("shop"), Some("Shop")));
+    c.call("runs.stop", json!({"id": id})).await.unwrap();
+    // By itself it cannot start, because nobody would say where.
+    let text =
+        c.call("pipelines.get", json!({"id": "development"})).await.unwrap()["text"].as_str().unwrap().to_string();
+    let text = text.replace("- use: core/manual", "- use: core/schedule\n    with: { cron: \"0 9 * * *\" }");
+    let v = c.call("pipelines.check", json!({"text": text})).await.unwrap();
+    assert!(v["issues"].to_string().contains("starts work by itself"), "{v:#}");
+}
+
+#[tokio::test]
 async fn the_example_of_the_anthropic_process_runs_to_the_end() {
     unsafe { std::env::set_var("WEIR_DEMO_FAST", "1") };
     let (_d, c) = open();
@@ -134,21 +175,23 @@ async fn every_template_is_valid_and_can_be_deployed() {
     c.call("repositories.save", json!({"id": "shop", "repository": found["repository"]})).await.unwrap();
     for t in c.call("templates.list", json!({})).await.unwrap().as_array().unwrap() {
         let id = t["id"].as_str().unwrap();
+        // The names of the ready ones are taken.
+        let own = format!("my-{id}");
         assert!(!t["steps"].as_array().unwrap().is_empty(), "{id}");
         let p = c
-            .call("pipelines.create", json!({"id": id, "template": id, "repository": "shop", "name": "시험: 이름"}))
+            .call("pipelines.create", json!({"id": own, "template": id, "repository": "shop", "name": "시험: 이름"}))
             .await
             .unwrap();
         assert_eq!((p["issues"].clone(), p["pipeline"]["name"].as_str()), (json!([]), Some("시험: 이름")), "{id}");
-        assert_eq!(c.call("pipelines.deploy", json!({"id": id})).await.unwrap()["number"], 1);
-        assert_eq!(c.call("pipelines.deploy", json!({"id": id})).await.unwrap()["number"], 1, "nothing changed");
+        assert_eq!(c.call("pipelines.deploy", json!({"id": own})).await.unwrap()["number"], 1);
+        assert_eq!(c.call("pipelines.deploy", json!({"id": own})).await.unwrap()["number"], 1, "nothing changed");
     }
     // A repository without a test command must not look like one whose tests pass.
     let mut r = found["repository"].clone();
     r["commands"] = json!({});
     c.call("repositories.save", json!({"id": "shop", "repository": r})).await.unwrap();
     assert!(
-        c.call("pipelines.deploy", json!({"id": "development"}))
+        c.call("pipelines.deploy", json!({"id": "my-development"}))
             .await
             .unwrap_err()
             .to_string()
