@@ -109,10 +109,14 @@ pub fn choice<'a>(agent: &'a Agent, settings: &'a Settings) -> Option<&'a str> {
 /// The one place where a way is picked.
 pub fn of(agent: &Agent, settings: &Settings, secrets: &dyn Secrets) -> Result<Box<dyn Access>, String> {
     let Some(id) = choice(agent, settings) else { return Ok(Box::new(AppLogin)) };
-    match settings.connections.iter().find(|c| c.id == id) {
-        Some(c) => Ok(Box::new(ApiKey::saved(c, secrets))),
-        None => Err(format!("there is no connection called `{id}`")),
+    let Some(c) = settings.connections.iter().find(|c| c.id == id) else {
+        return Err(format!("there is no connection called `{id}`"));
+    };
+    // `weir.yml` can be written by hand. A key never goes to the other company's tool.
+    if tools::find(&agent.runner).is_some_and(|t| t.provider != c.provider) {
+        return Err(format!("the connection `{}` is for the other provider", c.name));
     }
+    Ok(Box::new(ApiKey::saved(c, secrets)))
 }
 
 /// What people call the connection of an agent.
@@ -157,6 +161,9 @@ mod tests {
         // The other tool, and those that bring their own way, are left alone.
         assert_eq!(goes(&team, &agent("codex", None)).unwrap(), LOGIN);
         assert_eq!(goes(&team, &agent("acme/run@1", None)).unwrap(), LOGIN);
+
+        team.access.insert(Provider::Openai, "gate".into());
+        assert!(goes(&team, &agent("codex", None)).unwrap_err().contains("other provider"));
 
         team.connections.clear();
         assert!(goes(&team, &plain).unwrap_err().contains("gate"));

@@ -165,6 +165,14 @@ harness:
 
 Always on, whatever the file says: existing tests cannot be deleted, keys and tokens cannot end up in the change, and nothing outside the checkout can be written.
 
+The way to a model is in `weir.yml`. Keys are not written here. The app puts them into the keychain.
+
+```yaml
+connections:
+  - { id: company-gateway, name: Company gateway, provider: claude, base_url: https://llm.example.com/anthropic, monthly_usd: 200 }
+access: { claude: company-gateway }  # every agent on Claude Code. Left out: the app's sign-in. For OpenAI: openai
+```
+
 ## Team standards
 
 A standard is a pipeline that others build on with `extends`. In your pipeline, use the same `id` to add settings to one of its steps, or `after: <id>` to put in a step of your own.

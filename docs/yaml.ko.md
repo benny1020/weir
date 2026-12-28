@@ -165,6 +165,14 @@ harness:
 
 파일에 무엇을 적든 늘 지키는 것: 있던 테스트를 지울 수 없고, 키나 토큰이 변경에 섞일 수 없고, 복사본 밖에 쓸 수 없습니다.
 
+모델에 가는 길은 `weir.yml`에 있습니다. 키는 여기 적지 않고 앱이 키체인에 넣습니다.
+
+```yaml
+connections:
+  - { id: company-gateway, name: 사내 게이트웨이, provider: claude, base_url: https://llm.example.com/anthropic, monthly_usd: 200 }
+access: { claude: company-gateway }  # Claude Code 에이전트 모두. 생략하면 앱 로그인. OpenAI 쪽은 openai
+```
+
 ## 팀 표준
 
 표준은 다른 파이프라인이 `extends`로 바탕을 삼는 파이프라인입니다. 여러분의 파이프라인에서 같은 `id`를 쓰면 표준의 스텝에 설정을 더하고, `after: <id>`를 쓰면 그 뒤에 새 스텝을 끼웁니다.
