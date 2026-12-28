@@ -122,10 +122,12 @@ extension({
     if (dry_run) return { output: {} };
     const pr = await find(r.dir, r.branch);
     if (!pr) throw new Error("there is no pull request for this branch yet");
-    const { statusCheckRollup: all } = JSON.parse(
-      await gh(["pr", "view", String(pr.number), "--json", "statusCheckRollup"], r.dir),
+    const { statusCheckRollup: all, updatedAt } = JSON.parse(
+      await gh(["pr", "view", String(pr.number), "--json", "statusCheckRollup,updatedAt"], r.dir),
     );
     if (!all.length) {
+      // GitHub needs a moment after a push before the first check shows up.
+      if (Date.now() - Date.parse(updatedAt) < 90_000) return new Wait(20, "Giving the checks time to start");
       if (config.none_ok) return { output: { passed: 0 } };
       return new Wait(60, "No checks have started yet");
     }
@@ -137,6 +139,11 @@ extension({
       );
     const open = all.filter((c) => !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(state(c)));
     if (open.length) return new Wait(30, `${open.length} of ${all.length} checks are still running`);
+    // A job that waits for another one is not listed before its turn, but its workflow is still running.
+    const runs = await gh(["run", "list", "--commit", pr.headRefOid, "--limit", "50", "--json", "status"], r.dir)
+      .then(JSON.parse)
+      .catch(() => []);
+    if (runs.some((x) => x.status !== "completed")) return new Wait(20, "A workflow has more jobs to start");
     return { output: { passed: all.length } };
   },
 

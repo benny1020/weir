@@ -751,10 +751,11 @@ impl Core {
                 "decisions" => ("정할 것", "choices"),
                 x => (x, x),
             };
-            add(
-                say(&format!("{ko} 항목을 채움"), &format!("The {en} part is filled in")),
-                empty.then(|| format!("`{r}` is empty. This agent always has to fill it in.")),
-            );
+            let detail =
+                if empty { format!("`{r}` is empty. This agent always has to fill it in.") } else { "".into() };
+            let name = say(&format!("{ko} 항목을 채움"), &format!("The {en} part is filled in"));
+            // Marked, because a pull request is no place to say that a form was filled in.
+            out.push(json!({"name": name, "ok": !empty, "detail": detail, "part": true}));
         }
         if !h.checks.is_empty() && out.iter().all(|c| c["ok"] == true) {
             // Checks can read what was handed in, so a reviewer can have checks as well.

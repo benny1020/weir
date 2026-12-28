@@ -13,6 +13,7 @@ part binary cargo build -q -p weir-cli
 part unit cargo test -q -p weir-core --lib &
 for t in app flow harness outside; do part "$t" cargo test -q -p weir-core --test "$t" & done
 part crash cargo test -q -p weir-cli &
+part extensions node --test extensions/tests/*.test.mjs &
 (
   cd apps/desktop || exit 1
   part types npx tsc --noEmit

@@ -393,3 +393,34 @@ async fn nobody_has_to_wait_for_an_answer_that_does_not_come() {
     let choices = json!({"design/0": "b"});
     l.approve(&w, choices).await.expect("the approval is still held up");
 }
+
+#[tokio::test]
+async fn a_pull_request_says_each_thing_once() {
+    let mut s = script();
+    let mut dev = writes(json!({"src/order.txt": "cancel(reason)\n"}));
+    let risk = |t: &str| json!([{"text": t, "level": "low"}]);
+    dev["result"]["risks"] = risk("Old apps send no reason");
+    s["dev"] = json!([dev]);
+    s["design"][0]["result"]["risks"] = risk("Worry from the plan");
+    let l = Lab::new(
+        &DEV.replace(
+            "writes: code, agents: [developer@1]",
+            "writes: code, agents: [{ use: developer@1, add: { harness: { require: [body], max_files: 5 } } }]",
+        ),
+        s,
+    )
+    .await;
+    let id = l.start("Add a reason");
+    let w = l.asked(id, "approval").await;
+    l.approve(&w, json!({"design/0": "b"})).await.unwrap();
+    for _ in 0..500 {
+        if l.core.current_wait(id).unwrap().is_some_and(|n| n["id"] != w["id"]) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await
+    }
+    let (run, snap, st) = l.core.run(id).unwrap();
+    let r = l.core.report(&run, &snap, &st).unwrap();
+    assert_eq!(r.matches("Old apps send no reason").count(), 1, "{r}");
+    assert!(!r.contains("Worry from the plan") && r.contains("파일 5개 이하") && !r.contains("항목을 채움"), "{r}");
+}

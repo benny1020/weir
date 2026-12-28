@@ -1,0 +1,79 @@
+// The GitHub extension against a stand-in `gh` that answers from a script and writes down what it was asked.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import test from "node:test";
+
+const main = new URL("../github/main.mjs", import.meta.url).pathname;
+const PR = { number: 7, url: "https://github.com/a/b/pull/7", state: "OPEN", isDraft: false, headRefOid: "aaa" };
+
+function ask(method, answers, { config = {}, run = {} } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "weir-gh-"));
+  try {
+    const gh = join(dir, "gh");
+    writeFileSync(
+      gh,
+      `#!${process.execPath}
+const { appendFileSync } = require("node:fs"), args = process.argv.slice(2), said = ${JSON.stringify(answers)};
+appendFileSync(${JSON.stringify(join(dir, "asked"))}, args.join(" ") + "\\n");
+const hit = Object.keys(said).find((k) => args.join(" ").startsWith(k));
+if (hit === undefined) { console.error("unexpected: " + args.join(" ")); process.exit(1); }
+console.log(typeof said[hit] === "string" ? said[hit] : JSON.stringify(said[hit]));`,
+    );
+    chmodSync(gh, 0o755);
+    const params = { config, dry_run: false, run: { dir, branch: "weir/1", sha: "aaa", ...run }, context: {} };
+    const { stdout } = spawnSync(process.execPath, [main], {
+      input: JSON.stringify({ id: 1, method, params }) + "\n",
+      env: { ...process.env, PATH: dir + delimiter + process.env.PATH },
+      encoding: "utf8",
+    });
+    const said = stdout
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    const events = said.flatMap((s) => s.emit ?? []);
+    return { ...said.at(-1), events, asked: readFileSync(join(dir, "asked"), "utf8").trim().split("\n") };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+const checks = (list, seconds = 600, runs = []) => ({
+  "pr list": [PR],
+  "pr view": { statusCheckRollup: list, updatedAt: new Date(Date.now() - seconds * 1000).toISOString() },
+  "run list": runs,
+});
+const ok = { name: "test", conclusion: "SUCCESS" };
+
+test("checks that have not shown up yet are waited for", () => {
+  assert.equal(ask("run:checks", checks([], 3), { config: { none_ok: true } }).wait.seconds, 20);
+  assert.deepEqual(ask("run:checks", checks([], 200), { config: { none_ok: true } }).result.output, { passed: 0 });
+  assert.equal(ask("run:checks", checks([], 200), { config: { none_ok: false } }).wait.seconds, 60);
+});
+test("every check has to pass, those that start later as well", () => {
+  assert.equal(ask("run:checks", checks([ok, { name: "lint", status: "IN_PROGRESS" }])).wait.seconds, 30);
+  assert.equal(ask("run:checks", checks([ok], 600, [{ status: "in_progress" }])).wait.seconds, 20);
+  assert.deepEqual(ask("run:checks", checks([ok], 600, [{ status: "completed" }])).result.output, { passed: 1 });
+  assert.match(ask("run:checks", checks([ok, { name: "lint", conclusion: "FAILURE" }])).error.message, /lint/);
+});
+test("only the approved commit is merged", () => {
+  const said = { "pr list": [PR], "pr merge": "", "pr view": { state: "MERGED" } };
+  const config = { method: "squash" };
+  const merged = ask("run:merge", said, { config, run: { sha: "bbb", approved: "aaa" } });
+  assert.ok(
+    merged.asked.some((a) => a.includes("pr merge 7 --squash --match-head-commit aaa")),
+    merged.asked.join("\n"),
+  );
+  const moved = ask("run:merge", said, { config, run: { sha: "aaa", approved: "ccc" } });
+  assert.match(moved.error.message, /not approved/);
+  assert.ok(!moved.asked.some((a) => a.startsWith("pr merge")));
+});
+test("an issue has the same id however often it is edited", () => {
+  const config = { repo: "a/b", label: "weir" };
+  const seen = ["first", "edited"].map((title) => {
+    const r = ask("poll:issue", { "issue list": [{ number: 3, title, body: "", url: "u" }] }, { config });
+    return r.events.map((e) => [e.id, e.data.title]);
+  });
+  assert.deepEqual(seen, [[["a/b#3", "first"]], [["a/b#3", "edited"]]]);
+});

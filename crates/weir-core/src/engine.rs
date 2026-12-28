@@ -1120,7 +1120,7 @@ impl Core {
         if !checks.is_empty() {
             s += &format!("\n## {}\n\n", h("통과한 검사", "Checks that passed"));
             let mut seen = vec![];
-            for c in checks.iter().filter(|c| c["ok"] == true) {
+            for c in checks.iter().filter(|c| c["ok"] == true && c["part"] != true) {
                 let n = text(&c["name"]);
                 if !seen.contains(&n) {
                     s += &format!("- [x] {n}\n");
@@ -1128,11 +1128,16 @@ impl Core {
                 }
             }
         }
-        let risks: Vec<String> = arts
-            .iter()
-            .flat_map(|a| a["data"]["risks"].as_array().cloned().unwrap_or_default())
-            .map(|r| text(&r["text"]))
-            .collect();
+        // Of the change itself. What the plan worried about has been dealt with or comes up again here.
+        let writes = |s: &str| snap.pipeline.steps.iter().any(|x| x.id == s && x.writes_code());
+        let from = arts.iter().rposition(|a| writes(a["step"].as_str().unwrap_or(""))).unwrap_or(0);
+        let mut risks: Vec<String> = vec![];
+        for r in arts[from..].iter().flat_map(|a| a["data"]["risks"].as_array().into_iter().flatten()) {
+            let r = text(&r["text"]);
+            if !risks.contains(&r) {
+                risks.push(r)
+            }
+        }
         if !risks.is_empty() {
             s += &format!("\n## {}\n\n", h("남은 위험", "Remaining risks"));
             for r in risks {
