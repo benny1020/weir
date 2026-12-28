@@ -111,7 +111,7 @@ Keys that every step has:
       X-API-Key: api_key
 ```
 
-With `X-API-Key: api_key` under `with.secrets`, `core/http` sends the secret saved as `api_key` in the `X-API-Key` header. If the step uses any secrets, it does not follow redirects.
+In `with.secrets`, use the header name (`X-API-Key`) as the key and the name of a saved secret (`api_key`) as the value. If `core/http` sends any secrets in headers, it does not follow redirects.
 
 ## Values
 

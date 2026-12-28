@@ -111,7 +111,7 @@ steps: []
       X-API-Key: api_key
 ```
 
-`with.secrets` 아래에 `X-API-Key: api_key`를 적으면 `core/http`는 `api_key`라는 이름으로 미리 저장한 비밀값을 `X-API-Key` 헤더로 보냅니다. 비밀값을 하나라도 사용하면 리다이렉트를 따라가지 않습니다.
+`with.secrets`의 키에는 헤더 이름(`X-API-Key`)을, 값에는 미리 저장한 비밀값의 이름(`api_key`)을 적습니다. `core/http`는 비밀값을 하나라도 헤더로 보내면 리다이렉트를 따라가지 않습니다.
 
 ## 값
 
