@@ -60,6 +60,19 @@ pub fn queue(t: &Transaction, n: &NewRun) -> Result<i64> {
 }
 
 impl Core {
+    /// Settings of the type `secret` hold a name. The extension gets the value.
+    pub(crate) fn with_secrets(&self, cfg: Obj, fields: &std::collections::BTreeMap<String, Field>) -> Value {
+        let mut config = Value::Object(cfg);
+        for (k, f) in fields {
+            if f.kind == "secret"
+                && let Some(v) = config[k].as_str().and_then(|n| self.secrets.get(n))
+            {
+                config[k] = v.into()
+            }
+        }
+        config
+    }
+
     pub fn deployed(&self) -> Result<Vec<(Snapshot, i64)>> {
         self.db
             .rows(
@@ -72,10 +85,11 @@ impl Core {
             .collect()
     }
 
-    pub(crate) async fn triggers(self: &Arc<Self>) -> Result<()> {
+    /// Ask whatever is due. Each one on its own, so that a slow service holds nothing else up.
+    pub(crate) fn triggers(self: &Arc<Self>) -> Result<()> {
         for (snap, number) in self.deployed()? {
             for t in &snap.pipeline.triggers {
-                if t.uses == "core/manual" || t.uses == "core/webhook" {
+                if t.uses == "core/manual" {
                     continue;
                 }
                 let k = key(t);
@@ -84,20 +98,29 @@ impl Core {
                 if row.as_ref().and_then(|r| r["next_at"].as_str()).is_some_and(|n| n > now().as_str()) {
                     continue;
                 }
-                let r = if t.uses == "core/schedule" {
-                    self.scheduled(&snap, number, t, &k, row.as_ref())
-                } else {
-                    self.poll(&snap, number, t, &k, row.as_ref()).await
-                };
-                if let Err(e) = r {
-                    // Keep trying, but not every second.
-                    self.db.exec(
-                        "INSERT INTO triggers(pipeline, trigger, error, next_at, last_at) VALUES(?1, ?2, ?3, ?4, \
-                         ?5) ON CONFLICT(pipeline, trigger) DO UPDATE SET error = ?3, next_at = ?4, last_at = ?5",
-                        params![snap.id, k, format!("{e:#}"), after(chrono::Duration::minutes(2)), now()],
-                    )?;
-                    self.say(json!({"type": "trigger", "pipeline": snap.id}));
+                let me = format!("{}\n{k}", snap.id);
+                if !self.asking.lock().unwrap_or_else(|e| e.into_inner()).insert(me.clone()) {
+                    continue;
                 }
+                let (core, snap, t) = (self.clone(), snap.clone(), t.clone());
+                tokio::spawn(async move {
+                    let r = if t.uses == "core/schedule" {
+                        core.scheduled(&snap, number, &t, &k, row.as_ref())
+                    } else {
+                        core.poll(&snap, number, &t, &k, row.as_ref()).await
+                    };
+                    if let Err(e) = r {
+                        // Keep trying, but not every second.
+                        let _ = core.db.exec(
+                            "INSERT INTO triggers(pipeline, trigger, error, next_at, last_at) \
+                             VALUES(?1, ?2, ?3, ?4, ?5) ON CONFLICT(pipeline, trigger) \
+                             DO UPDATE SET error = ?3, next_at = ?4, last_at = ?5",
+                            params![snap.id, k, format!("{e:#}"), after(chrono::Duration::minutes(2)), now()],
+                        );
+                        core.say(json!({"type": "trigger", "pipeline": snap.id}));
+                    }
+                    core.asking.lock().unwrap_or_else(|e| e.into_inner()).remove(&me);
+                });
             }
         }
         Ok(())
@@ -137,9 +160,6 @@ impl Core {
         let (name, id) = split(&t.uses).context("bad trigger")?;
         let x = self.ws.extension(name, snap.ext.get(name).context("extension")?)?;
         let (_, e) = x.entry(id).with_context(|| format!("`{name}` has no trigger `{id}`"))?;
-        if e.mode == "webhook" {
-            return Ok(());
-        }
         let cfg = with_defaults(&t.with, &e.config);
         let every = cfg
             .get("every")
@@ -153,7 +173,7 @@ impl Core {
         let none = CancellationToken::new();
         let cursor = row.map_or(Value::Null, |r| r["cursor"].clone());
         let params = json!({
-            "config": cfg,
+            "config": self.with_secrets(cfg, &e.config),
             "cursor": cursor,
             "dry_run": false,
             "context": {"run_id": null, "step_id": null, "attempt": 1, "idempotency_key": k},
@@ -264,14 +284,10 @@ impl Core {
                 let (_, e) = x.entry(entry).context("entry")?;
                 let cfg = with_defaults(&w.with, &e.config);
                 let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
-                let mut config = Value::Object(cfg);
-                for (k, f) in &e.config {
-                    if f.kind == "secret"
-                        && let Some(v) = config[k].as_str().and_then(|n| self.secrets.get(n))
-                    {
-                        config[k] = v.into()
-                    }
-                }
+                let config = self.with_secrets(cfg, &e.config);
+                // An address with a token in it must not end up in the message about a failed delivery.
+                let hide =
+                    Redact::new(e.config.iter().filter(|(_, f)| f.kind == "secret").map(|(k, _)| text(&config[k])));
                 let none = CancellationToken::new();
                 let idempotency_key = format!("weir-{id}-{}-{}", text(&n["kind"]), n["wait"]);
                 let params = json!({
@@ -300,7 +316,7 @@ impl Core {
                     },
                 )
                 .await
-                .map_err(|e| anyhow::anyhow!(e.message))
+                .map_err(|e| anyhow::anyhow!(hide.text(&e.message)))
             }
             .await;
             if let Err(e) = sent {

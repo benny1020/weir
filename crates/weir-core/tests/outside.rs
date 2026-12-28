@@ -372,3 +372,113 @@ async fn a_key_only_goes_to_a_safe_address() {
         save(good).await.unwrap_or_else(|e| panic!("{good}: {e}"));
     }
 }
+
+#[tokio::test]
+async fn work_from_outside_is_never_waved_through() {
+    let body = "read l; echo '{\"emit\":{\"id\":\"1\",\"data\":{\"key\":\"T-1\",\"text\":\"do it\"}}}'; echo '{\"id\":1,\"result\":{}}'";
+    let pipeline = POLL.replace("    inputs:", "    start_from: existing\n    inputs:")
+        + "  - { id: ok, use: core/approval, seats: risk }\n";
+    let mut seen = says("Seen", "");
+    seen["result"]["files"] = json!([{"path": "src/a.txt", "change": "modify", "why": ""}]);
+    let l = Lab::with(&pipeline, json!({"look": [seen]}), |h| {
+        ext(h, "triggers:\n  - { id: ticket, mode: poll, every: 10s }\n", body)
+    })
+    .await;
+    l.deploy();
+    while runs(&l).is_empty() {
+        tokio::time::sleep(Duration::from_millis(20)).await
+    }
+    l.asked(1, "approval").await;
+    // The same small work started by hand needs nobody.
+    let id = l.start("by hand");
+    l.until(id, "done").await;
+}
+
+#[tokio::test]
+async fn a_slow_trigger_holds_nothing_up() {
+    let l = Lab::with(POLL, json!({"look": [says("Seen", "")]}), |h| {
+        ext(h, "triggers:\n  - { id: ticket, mode: poll, every: 10s }\n", "sleep 30")
+    })
+    .await;
+    l.deploy();
+    settle().await;
+    let id = l.start("by hand");
+    tokio::time::timeout(Duration::from_secs(5), l.until(id, "done")).await.expect("the engine stood still");
+}
+
+#[tokio::test]
+async fn another_weir_takes_over_when_the_first_one_ends() {
+    let l = Lab::new(SEND, json!({})).await;
+    let open = |dir: &std::path::Path| {
+        weir_core::engine::Core::open(weir_core::engine::Options {
+            home: dir.join("home"),
+            data: dir.join("data"),
+            secrets: std::sync::Arc::new(weir_core::secrets::Memory::default()),
+            demo: Value::Null,
+            tick: Duration::from_millis(20),
+        })
+        .unwrap()
+    };
+    let second = open(l.dir.path());
+    settle().await;
+    assert!(l.core.leads() && !second.leads());
+    let Lab { dir, core } = l;
+    drop(core);
+    for _ in 0..200 {
+        if second.leads() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await
+    }
+    assert!(second.leads(), "nobody moves the runs");
+    drop(dir);
+}
+
+#[tokio::test]
+async fn a_secret_does_not_follow_a_redirect() {
+    use std::io::{Read, Write};
+    let (first, second) =
+        (std::net::TcpListener::bind("127.0.0.1:0").unwrap(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+    let (a, b) = (first.local_addr().unwrap(), second.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for c in first.incoming() {
+            let mut c = c.unwrap();
+            let _ = c.read(&mut [0; 4096]);
+            let _ = write!(c, "HTTP/1.1 302 Found\r\nLocation: http://{b}/\r\nContent-Length: 0\r\n\r\n");
+        }
+    });
+    second.set_nonblocking(true).unwrap();
+    let pipeline = format!(
+        "version: 1\nname: Call\nsteps:\n  - {{ id: call, use: core/http, with: {{ url: \"http://{a}/\", secrets: {{ Authorization: KEY }} }} }}\n"
+    );
+    let l = Lab::new(&pipeline, json!({})).await;
+    l.core.secrets.set("KEY", "Bearer very-secret-value").unwrap();
+    let id = l.start("go");
+    let w = l.asked(id, "failed").await;
+    assert!(w["payload"]["message"].as_str().unwrap().contains("302"), "{w:#}");
+    assert!(second.accept().is_err(), "the secret went on to another address");
+}
+
+#[tokio::test]
+async fn a_merge_is_told_which_commit_was_approved() {
+    let out = tempfile::NamedTempFile::new().unwrap();
+    let body = format!("read l; echo \"$l\" >> {}; echo '{{\"id\":1,\"result\":{{}}}}'", out.path().display());
+    let pipeline = "version: 1\nname: Ship\nrepository: shop\nsteps:\n  \
+        - { id: dev, use: core/agent, writes: code, agents: [developer@1] }\n  \
+        - { id: early, use: x/tell@1 }\n  \
+        - { id: ok, use: core/approval }\n  \
+        - { id: late, use: x/tell@1 }\n";
+    let l = Lab::with(pipeline, json!({"dev": [writes(json!({"src/order.txt": "reason\n"}))]}), |h| {
+        ext(h, "steps:\n  - { id: tell }\n", &body)
+    })
+    .await;
+    let id = l.start("go");
+    let w = l.asked(id, "approval").await;
+    l.approve(&w, json!({})).await.unwrap();
+    l.until(id, "done").await;
+    let told: Vec<Value> =
+        std::fs::read_to_string(out.path()).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(told[0]["params"]["run"]["approved"], Value::Null);
+    assert_eq!(told[1]["params"]["run"]["approved"], w["payload"]["sha"]);
+    assert!(w["payload"]["sha"].is_string());
+}

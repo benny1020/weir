@@ -17,7 +17,7 @@ part crash cargo test -q -p weir-cli &
   cd apps/desktop || exit 1
   part types npx tsc --noEmit
   part words npm test
-  part style npx prettier --check src e2e
+  part style npx prettier --check src e2e "../../extensions/**/*.mjs" "../../templates/scaffold/**/*.mjs"
   part window npx vite build
 )
 wait

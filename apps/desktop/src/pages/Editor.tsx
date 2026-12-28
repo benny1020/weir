@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { call, saveText, go, refresh, toast, useAction, useCore } from "../lib/core";
+import { call, forget, go, keep, recall, refresh, saveText, toast, useAction, useCore } from "../lib/core";
 import { useCrew } from "../lib/crew";
 import { addStep, freeId, hasStep, moveStep, removeStep, setStep, setTop } from "../lib/edit";
 import { kindOf } from "../lib/map";
@@ -28,7 +28,7 @@ export function EditorPage({ id }: { id: string }) {
 }
 
 function Editor({ id, data }: { id: string; data: Json }) {
-  const [text, setText] = useState<string>(data.text),
+  const [text, setText] = useState<string>(recall(`pipeline ${id}`) ?? data.text),
     [checked, setChecked] = useState<{ pipeline: Pipeline | null; issues: Issue[] }>({
       pipeline: data.pipeline,
       issues: data.issues,
@@ -65,7 +65,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
           if (r.pipeline) {
             await call("pipelines.save", { id, text });
             last.current = text;
-            refresh("pipelines.list");
+            refresh("pipelines.");
           }
         } catch (e) {
           toast((e as Error).message, "bad");
@@ -73,6 +73,32 @@ function Editor({ id, data }: { id: string; data: Json }) {
       }, 220);
     return () => clearTimeout(timer);
   }, [text]);
+  // Leaving the page: save what the timer had not come to, and keep what is not a pipeline yet.
+  const latest = useRef(text);
+  latest.current = text;
+  useEffect(() => {
+    forget(`pipeline ${id}`);
+    return () => {
+      const left = latest.current;
+      if (left === last.current) return;
+      keep(`pipeline ${id}`, left);
+      call("pipelines.check", { text: left })
+        .then(async (r) => {
+          if (!r.pipeline)
+            return toast(
+              t(
+                "아직 형식이 맞지 않아 저장하지 않았습니다. 돌아오면 그대로 있습니다.",
+                "Not saved, because it is not a valid pipeline yet. It is still there when you come back.",
+              ),
+              "bad",
+            );
+          await call("pipelines.save", { id, text: left });
+          if (recall(`pipeline ${id}`) === left) forget(`pipeline ${id}`);
+          refresh("pipelines.");
+        })
+        .catch((e) => toast((e as Error).message, "bad"));
+    };
+  }, [id]);
   const change = useCallback(
     (fn: (t: string) => string) => {
       try {

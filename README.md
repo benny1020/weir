@@ -97,7 +97,11 @@ git clone https://github.com/benny1020/weir && cd weir/apps/desktop
 npm ci && npm run app
 ```
 
-Then open `target/release/bundle/macos/Weir.app`. **See a demo first** plays the whole flow with prepared answers. It calls no model and costs nothing.
+```bash
+open ../../target/release/bundle/macos/Weir.app
+```
+
+Move it to your Applications folder if you want to keep it. **See a demo first** plays the whole flow with prepared answers. It calls no model and costs nothing.
 
 For your own work: add a repository (a Git folder you already have), look at the pipeline Weir made for it, press **Deploy**, then **New work**. [A first change, step by step →](docs/first-change.md)
 
@@ -130,7 +134,7 @@ It lives in `~/Weir` with your agents and rules. Put that folder into Git to sha
 
 Approvals hold back agents and pipelines. They do not hold back other programs on your computer. Agents write only to their own checkout and never commit, push or merge themselves, but they are not in a virtual machine. To be sure about merges, protect your base branch on GitHub. [What is enforced, and how it was tested →](docs/security.md)
 
-This is a first version for one person on one Mac. It has no webhooks, team server or signed builds yet, and Windows and Linux are untested.
+This is a first version for one person on one Mac. Codex has taken real work through a whole pipeline. Claude Code has only been checked against a stand-in model so far, so expect rough edges there. It has no webhooks, team server or signed builds yet, and Windows and Linux are untested.
 
 ## Under the hood
 

@@ -27,15 +27,10 @@ extension({
       });
       return {};
     }
-    if (!secrets.JIRA_TOKEN)
-      throw new Error("save JIRA_TOKEN for this extension first");
+    if (!secrets.JIRA_TOKEN) throw new Error("save JIRA_TOKEN for this extension first");
     const site = config.site.replace(/\/+$/, "");
     const jql =
-      [
-        `project = ${quoted(config.project)}`,
-        `status = ${quoted(config.status)}`,
-        config.jql && `(${config.jql})`,
-      ]
+      [`project = ${quoted(config.project)}`, `status = ${quoted(config.status)}`, config.jql && `(${config.jql})`]
         .filter(Boolean)
         .join(" AND ") + " ORDER BY updated DESC";
     const authorization = config.email
@@ -56,8 +51,7 @@ extension({
         data: {
           key: issue.key,
           summary: issue.fields.summary,
-          description:
-            plain(issue.fields.description).trim() || issue.fields.summary,
+          description: plain(issue.fields.description).trim() || issue.fields.summary,
           url: `${site}/browse/${issue.key}`,
         },
       });

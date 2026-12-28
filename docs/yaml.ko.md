@@ -33,7 +33,7 @@ triggers:
   - use: core/schedule
     with: { cron: "0 9 * * 1-5" }
   - use: jira-ticket/ticket@1      # 확장/id@주 버전
-    with: { project: ORDER, status: 개발 준비 }
+    with: { site: https://your-team.atlassian.net, project: ORDER, status: 개발 준비 }
     inputs: { title: "${{ event.summary }}", request: "${{ event.description }}" }
     start_from: now                # existing이면 이미 있던 것도 시작
 notify:
@@ -112,7 +112,7 @@ steps: []
 | `event.*` | 트리거가 보낸 값. 에이전트에게는 지시가 아닌 자료로 전달됩니다 |
 | `run.id`, `run.title`, `run.branch`, `run.triggered` | 이 실행 |
 | `change.small` | 파일 3개 이하(`weir.yml`의 `small_files`), 200줄 이하, 보호 경로 없음, 사람이 직접 시작함 |
-| `change.risk` | `low`, `medium`, `high` |
+| `change.risk` | `low`, `medium`, `high`. `seats: risk`여도 트리거로 시작한 일은 늘 사람이 봅니다 |
 | `change.files`, `change.lines`, `change.protected` | 처음에는 조사한 목록으로, 코드를 쓴 뒤에는 실제 변경으로 계산합니다 |
 | `repository.commands.*`, `repository.github` | 레포지토리 설정 |
 

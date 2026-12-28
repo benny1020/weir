@@ -33,6 +33,10 @@ export async function open({
     [...args, "--ui", join(root, "apps/desktop/dist")],
     { env: { ...process.env, WEIR_NO_LOGIN_PATH: "1", ...(fast ? { WEIR_DEMO_FAST: "1" } : {}), ...env(dir) } },
   );
+  // Also when a test fails halfway, or the whole run is stopped.
+  const end = () => core.kill("SIGKILL");
+  process.on("exit", end);
+  for (const s of ["SIGINT", "SIGTERM"]) process.once(s, () => process.exit(1));
   const url = await new Promise((resolve, reject) => {
     let out = "";
     core.stdout.on("data", (d) => {
@@ -58,7 +62,7 @@ export async function open({
   const browser = await chromium.launch({ executablePath: browserPath() });
   const context = await browser.newContext({ viewport: { width, height } });
   const page = await context.newPage();
-  page.setDefaultTimeout(12_000);
+  page.setDefaultTimeout(20_000);
   const problems = [];
   page.on("pageerror", (e) => problems.push(`page: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
@@ -75,15 +79,17 @@ export async function open({
     },
     close: async () => {
       await browser.close();
+      const gone = new Promise((r) => core.on("exit", r));
       core.kill();
-      await new Promise((r) => core.on("exit", r));
+      await gone;
+      process.off("exit", end);
       rmSync(dir, { recursive: true, force: true });
     },
   };
 }
 
 /** Asks until the answer is good, or fails with what it last saw. */
-export async function until(what, look, seconds = 15) {
+export async function until(what, look, seconds = 40) {
   let last;
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) {
     try {

@@ -114,7 +114,7 @@ extension({
 - `context.idempotency_key` is the same when the same step is called again.
 - Not ready yet? `return new Wait(60, "waiting for the checks")` calls it again in 60 seconds, also after a restart.
 - `throw retry("…")` for passing trouble: three more tries, further and further apart. Any other error fails the step.
-- In a run with a repository, `context.repo` has the checkout, the branch and the base branch.
+- `run` says what this is about: `title`, `request`, `event`, and with a repository `dir` (the checkout), `branch`, `base`, `sha` and `approved` (the commit a person approved last). `report` is the text Weir puts into a pull request.
 
 ## Notifiers
 

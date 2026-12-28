@@ -22,28 +22,46 @@ pub struct Walls {
     pub writable: Vec<PathBuf>,
 }
 
-const CACHES: [&str; 16] = [
-    ".npm",
+/// Where package managers keep downloads. Never a folder with programs or start-up scripts in it: what
+/// a test writes there would later run outside the sandbox.
+const CACHES: [&str; 28] = [
+    ".npm/_cacache",
+    ".npm/_logs",
+    ".npm/_npx",
     ".cache",
-    ".cargo",
-    ".rustup",
-    ".gradle",
-    ".m2",
+    ".cargo/registry",
+    ".cargo/git",
+    ".cargo/.package-cache",
+    ".cargo/.package-cache-mutate",
+    ".cargo/.global-cache",
+    ".cargo/.global-cache-journal",
+    ".gradle/caches",
+    ".gradle/daemon",
+    ".gradle/native",
+    ".gradle/notifications",
+    ".gradle/workers",
+    ".gradle/wrapper",
+    ".gradle/.tmp",
+    ".m2/repository",
+    ".m2/wrapper",
+    ".ivy2/cache",
+    ".sbt/boot",
     ".pnpm-store",
-    ".yarn",
-    ".bun",
-    ".deno",
-    ".ivy2",
-    ".sbt",
-    "go",
+    ".yarn/berry",
+    ".bun/install/cache",
+    "go/pkg",
     "Library/Caches",
-    "Library/pnpm",
-    ".local/share/uv",
+    "Library/pnpm/store",
+    ".local/share/pnpm/store",
 ];
-const PRIVATE: [&str; 9] = [
+const PRIVATE: [&str; 13] = [
     ".config/gh",
+    ".config/gcloud",
+    ".config/op",
     ".ssh",
     ".aws",
+    ".azure",
+    ".kube",
     ".gnupg",
     ".netrc",
     ".git-credentials",
@@ -68,8 +86,20 @@ pub fn tilde(p: &Path) -> String {
         Err(_) => p.display().to_string(),
     }
 }
+/// Without links, as far as the path exists.
 fn real(p: &Path) -> PathBuf {
-    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+    if let Ok(r) = p.canonicalize() {
+        return r;
+    }
+    match (p.parent(), p.file_name()) {
+        (Some(up), Some(name)) => real(up).join(name),
+        _ => p.to_path_buf(),
+    }
+}
+/// Every folder that programs are started from. Weir runs `git` and `gh` outside the sandbox, so nothing
+/// inside it may put another `git` there.
+fn programs() -> Vec<PathBuf> {
+    crate::proc::path_var().split(':').map(|d| real(Path::new(d))).collect()
 }
 /// A path as a Seatbelt string. Anything that could end the string is refused.
 fn quoted(p: &Path) -> Option<String> {
@@ -78,23 +108,30 @@ fn quoted(p: &Path) -> Option<String> {
 }
 
 impl Walls {
+    /// Caches and extra folders that commands may write to, without those that hold programs.
+    pub fn open_folders(&self) -> Vec<PathBuf> {
+        let programs = programs();
+        let all = CACHES.iter().map(|c| home().join(c)).chain(self.writable.clone()).map(|p| real(&p));
+        all.filter(|p| !programs.iter().any(|d| d.starts_with(p) || p.starts_with(d))).collect()
+    }
+
     fn profile(&self) -> String {
         let h = home();
         let sub = |list: Vec<PathBuf>| {
             list.iter().filter_map(|p| quoted(p)).map(|q| format!("(subpath {q})")).collect::<Vec<_>>().join(" ")
         };
         let mut write = vec![self.tree.clone(), std::env::temp_dir(), "/private/tmp".into(), "/dev".into()];
-        write.extend(CACHES.iter().map(|c| h.join(c)));
-        write.extend(self.writable.clone());
+        write.extend(self.open_folders());
         let mut hide: Vec<PathBuf> = PRIVATE.iter().map(|c| h.join(c)).collect();
         hide.extend(self.hidden.clone());
         // Later rules win, so the walls come after the openings.
         format!(
             "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* {})\n\
-             (deny file-write* (literal {git}) (subpath {git}))\n(deny file-read* file-write* {})\n\
+             (deny file-write* (literal {git}) (subpath {git}) {})\n(deny file-read* file-write* {})\n\
              (deny mach-lookup (global-name \"com.apple.SecurityServer\") \
              (global-name \"com.apple.securityd.xpc\") (global-name \"com.apple.secd\"))\n",
             sub(write),
+            sub(programs()),
             sub(hide),
             git = quoted(&self.tree.join(".git")).unwrap_or_else(|| "\"/dev/null/none\"".into())
         )
@@ -120,15 +157,19 @@ impl Walls {
         for p in &hidden {
             deny.extend([format!("Read(/{p})"), format!("Read(/{p}/**)"), format!("Edit(/{p}/**)")])
         }
-        let writable: Vec<String> =
-            CACHES.iter().map(|c| home().join(c)).chain(self.writable.clone()).map(|p| abs(&p)).collect();
+        let writable: Vec<String> = self.open_folders().iter().map(|p| abs(p)).collect();
+        let mut fixed = vec![format!("{tree}/.git")];
+        for p in programs() {
+            deny.push(format!("Edit(/{}/**)", p.display()));
+            fixed.push(p.to_string_lossy().into_owned())
+        }
         json!({
             "sandbox": {
                 "enabled": true,
                 "failIfUnavailable": true,
                 "autoAllowBashIfSandboxed": write,
                 "allowUnsandboxedCommands": false,
-                "filesystem": { "denyRead": hidden, "denyWrite": [format!("{tree}/.git")], "allowWrite": writable },
+                "filesystem": { "denyRead": hidden, "denyWrite": fixed, "allowWrite": writable },
                 "network": { "allowedDomains": if network { vec!["*"] } else { vec![] } }
             },
             "permissions": { "deny": deny }
@@ -216,6 +257,28 @@ mod tests {
             assert_ne!(end, End::Exit(0), "it could {what}: {out}");
         }
         assert_eq!(std::fs::read_to_string(data.join("weir.db")).unwrap(), "approvals");
+        // A `git` of its own in a folder on the PATH would be the next `git` that Weir starts.
+        for d in programs() {
+            let (end, _) = sh(&w, &format!("echo x > '{0}/weir-test' && rm '{0}/weir-test'", d.display())).await;
+            assert_ne!(end, End::Exit(0), "it could write to {}", d.display());
+        }
+        assert_ne!(sh(&w, "mkdir -p ~/.cargo/bin && echo x > ~/.cargo/bin/weir-test").await.0, End::Exit(0));
+        assert_ne!(sh(&w, "mkdir -p ~/.gradle/init.d && echo x > ~/.gradle/init.d/weir.gradle").await.0, End::Exit(0));
+        let mine = Walls { writable: programs(), ..w.clone() };
+        assert!(mine.open_folders().iter().all(|p| !programs().contains(p)), "settings opened a folder of programs");
+    }
+
+    /// The same list goes to Claude Code and Codex, which bring their own sandbox.
+    #[test]
+    fn no_folder_that_agents_may_write_to_holds_programs() {
+        let w = Walls { tree: "/x/tree".into(), hidden: vec![], writable: vec!["/usr".into(), home()] };
+        for p in w.open_folders() {
+            assert!(programs().iter().all(|d| !d.starts_with(&p) && !p.starts_with(d)), "{}", p.display());
+            assert!(!p.ends_with("bin"), "{}", p.display());
+        }
+        let c = w.claude(true, false);
+        let denied = c["sandbox"]["filesystem"]["denyWrite"].to_string();
+        assert!(denied.contains("/usr/bin") && denied.contains("/x/tree/.git"), "{denied}");
     }
 
     #[test]

@@ -98,6 +98,8 @@ function load(key: string): Promise<void> {
         s.snap = { data };
       },
       (error) => {
+        // A page that could not be filled must not just keep turning.
+        if (!s.snap.data && s.snap.error !== error.message) toast(error.message, "bad");
         s.snap = { ...s.snap, error: error.message };
       },
     )
@@ -156,6 +158,23 @@ export function useCore<T = Json>(method: string | null, params: Json = {}): { d
   return useSyncExternalStore(subscribe, read);
 }
 const EMPTY = {};
+
+/** Something typed but not saved yet. It is still there when the person comes back to the page. */
+const kept = new Map<string, Json>();
+export const keep = (key: string, value: Json) => void kept.set(key, value);
+export const forget = (key: string) => void kept.delete(key);
+export const recall = (key: string) => kept.get(key);
+export function useKept<T>(key: string, start: T): [T, (value: T) => void] {
+  const [value, set] = useState<T>(() => kept.get(key) ?? start);
+  const change = useCallback(
+    (next: T) => {
+      keep(key, next);
+      set(next);
+    },
+    [key],
+  );
+  return [value, change];
+}
 
 /** Runs an action, holds the button while it works and shows what went wrong. */
 export function useAction() {

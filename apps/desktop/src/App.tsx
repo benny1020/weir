@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect } from "react";
 import { call, go, inApp, listen, toast, useCore, useRoute } from "./lib/core";
 import type { Json } from "./lib/types";
-import { setLanguage, t, useLanguage } from "./lib/words";
+import { setLanguage, t, useLanguage, statusWord } from "./lib/words";
 import { AgentsPage } from "./pages/Agents";
 import { EditorPage } from "./pages/Editor";
 import { ExtensionsPage } from "./pages/Extensions";
@@ -161,7 +161,7 @@ export function App() {
               aria-current={page === "repositories" && id === r.id ? "page" : undefined}
               title={r.name}
             >
-              <i className={`dot ${colors[r.status] ?? ""}`} />
+              <i className={`dot ${colors[r.status] ?? ""}`} title={r.status && statusWord(r.status)} />
               <span className="cut">{r.name ?? r.id}</span>
             </a>
           ))}

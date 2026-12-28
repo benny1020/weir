@@ -318,7 +318,7 @@ impl Core {
             out += &format!("\n\n{}", prompt::material("inputs", &serde_json::to_string_pretty(&extra)?))
         }
         if !s.st.choices.is_empty() {
-            out += "\n\n# Decided by people. Follow these.\n";
+            out += "\n\n# Decided by people. Follow these. Where two differ, the later one counts.\n";
             for c in &s.st.choices {
                 out += &format!("\n- {} → **{}** {}", text(&c["question"]), text(&c["label"]), text(&c["note"]))
             }
@@ -347,16 +347,14 @@ impl Core {
             out += &format!("\n\n# Result of {n} in this step\n\n{}", prompt::artifact(n, v))
         }
         if let (Some(w), Some(b)) = (s.run["worktree"].as_str(), s.run["base_sha"].as_str()) {
-            let c = git::changed(w.as_ref(), b)?;
+            let look = git::Look::at(w.as_ref())?;
+            let c = look.changed(b)?;
             if !c.is_empty() {
                 out += &format!("\n\n# Code changed so far, against {}\n", &b[..b.len().min(10)]);
                 for f in c.iter().take(300) {
                     out += &format!("\n- {} ({}, +{} -{})", f.path, f.kind, f.added, f.removed)
                 }
-                out += &format!(
-                    "\n\n```diff\n{}\n```",
-                    prompt::cut(&git::git(w.as_ref(), &["diff", "--no-renames", "--no-color", b])?, 120_000)
-                );
+                out += &format!("\n\n```diff\n{}\n```", prompt::cut(&look.diff(b, None)?, 120_000));
             }
         }
         let mine = self.db.row(
@@ -665,7 +663,8 @@ impl Core {
         let tree = self.tree(s.run);
         let mut paths = vec![];
         if let Some(sha) = start {
-            let changed = git::changed(&tree, sha)?;
+            let look = git::Look::at(&tree)?;
+            let changed = look.changed(sha)?;
             if !s.step.writes_code() {
                 // A reader that wrote something: drop it and go on.
                 if !changed.is_empty() {
@@ -721,7 +720,7 @@ impl Core {
                 let mut leaks = vec![];
                 for c in changed.iter().filter(|c| c.added > 0 && !bad.contains(&c.path)) {
                     for l in
-                        git::diff(&tree, sha, &c.path)?.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++"))
+                        look.diff(sha, Some(&c.path))?.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++"))
                     {
                         if let Some(what) = leaked(l) {
                             leaks.push(format!("{}: {what}", c.path));

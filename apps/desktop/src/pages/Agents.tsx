@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { call, saveText, go, refresh, toast, useAction, useCore } from "../lib/core";
+import { call, forget, go, refresh, saveText, toast, useAction, useCore, useKept } from "../lib/core";
 import { modelWord } from "../lib/crew";
 import { freeId, setPath } from "../lib/edit";
 import type { Agent, AgentInfo, Issue, Json } from "../lib/types";
@@ -138,7 +138,8 @@ function Form({
   onVersion: (v: number) => void;
   onSaved: (s: Saved) => void;
 }) {
-  const [text, setText] = useState(text0),
+  const draft = `agent ${info.id}@${version}`;
+  const [text, setText] = useKept(draft, text0),
     [look, setLook] = useState<{ agent: Agent | null; issues: Issue[] }>({
       agent: info.version === version ? info.agent : null,
       issues: [],
@@ -160,7 +161,7 @@ function Form({
   const a = look.agent;
   const set = (path: string | string[], v: Json) => {
     try {
-      setText((x) => setPath(x, Array.isArray(path) ? path : [path], v));
+      setText(setPath(text, Array.isArray(path) ? path : [path], v));
     } catch (e) {
       toast((e as Error).message, "bad");
     }
@@ -170,6 +171,7 @@ function Form({
   const save = () =>
     run(async () => {
       const r = await call("agents.save", { id: info.id, text });
+      forget(draft);
       refresh("agents.", "pipelines.");
       if (info.used.length && r.version !== version) onSaved({ info, version: r.version });
       else toast(t(`v${r.version}으로 저장했습니다`, `Saved as v${r.version}`));

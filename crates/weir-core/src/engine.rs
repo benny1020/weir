@@ -82,9 +82,13 @@ pub struct Core {
     pub demo: Mutex<Value>,
     pub(crate) agents: Semaphore,
     live: Mutex<HashMap<i64, CancellationToken>>,
+    /// Chats with an agent that is still answering, by run.
+    talks: Mutex<HashMap<i64, CancellationToken>>,
+    /// Triggers that are being asked right now.
+    pub(crate) asking: Mutex<std::collections::HashSet<String>>,
     logs: mpsc::UnboundedSender<(i64, i64, String, String)>,
     /// Held for as long as this process is the one that moves runs.
-    lock: Option<std::fs::File>,
+    lock: Mutex<Option<std::fs::File>>,
     max_runs: usize,
     me: std::sync::Weak<Core>,
     awake: Mutex<Option<std::process::Child>>,
@@ -121,27 +125,30 @@ impl Core {
             bus: broadcast::channel(4096).0,
             agents: Semaphore::new(s.max_agents.unwrap_or(4).clamp(1, 32)),
             live: Default::default(),
+            talks: Default::default(),
+            asking: Default::default(),
             logs: tx,
-            lock: claim(&data.join("engine.lock")),
+            lock: Mutex::new(claim(&data.join("engine.lock"))),
             max_runs: s.max_runs.unwrap_or(4).clamp(1, 32),
             data,
         });
         tokio::spawn(write_logs(Arc::downgrade(&core), rx));
         if core.leads() {
             core.recover()?;
-            let c = Arc::downgrade(&core);
-            tokio::spawn(async move {
-                loop {
-                    tokio::time::sleep(o.tick).await;
-                    let Some(c) = c.upgrade() else { return };
-                    if let Err(e) = c.tick().await {
-                        c.say(json!({"type": "problem", "text": format!("{e:#}")}))
-                    }
-                    let busy = !c.live().is_empty();
-                    c.keep_awake(busy);
-                }
-            });
         }
+        let c = Arc::downgrade(&core);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(o.tick).await;
+                let Some(c) = c.upgrade() else { return };
+                match c.take_over().and_then(|leads| if leads { c.tick() } else { Ok(()) }) {
+                    Ok(()) => {}
+                    Err(e) => c.say(json!({"type": "problem", "text": format!("{e:#}")})),
+                }
+                let busy = !c.live().is_empty();
+                c.keep_awake(busy);
+            }
+        });
         Ok(core)
     }
 
@@ -170,7 +177,18 @@ impl Core {
 
     /// Whether this process moves runs. Another one only adds to the queue.
     pub fn leads(&self) -> bool {
-        self.lock.is_some()
+        self.lock.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+    /// Takes the place of another Weir that moved the runs and is gone now.
+    fn take_over(&self) -> Result<bool> {
+        if self.leads() {
+            return Ok(true);
+        }
+        let Some(f) = claim(&self.data.join("engine.lock")) else { return Ok(false) };
+        *self.lock.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+        self.recover()?;
+        self.say(json!({"type": "all"}));
+        Ok(true)
     }
     pub fn say(&self, v: Value) {
         let _ = self.bus.send(v);
@@ -180,6 +198,10 @@ impl Core {
     }
     fn live(&self) -> std::sync::MutexGuard<'_, HashMap<i64, CancellationToken>> {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn talks(&self) -> std::sync::MutexGuard<'_, HashMap<i64, CancellationToken>> {
+        self.talks.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Remember each child process, so that the next start can end what a crash left behind.
@@ -251,7 +273,7 @@ impl Core {
         Ok(())
     }
 
-    pub async fn tick(self: &Arc<Self>) -> Result<()> {
+    pub fn tick(self: &Arc<Self>) -> Result<()> {
         // Runs marked running that nobody is moving: after a restart, or a decision that came in late.
         let mut busy = 0;
         for r in self.db.rows("SELECT id FROM runs WHERE status = 'running'", [])? {
@@ -287,7 +309,7 @@ impl Core {
             self.db.exec("UPDATE waits SET reminded = 1 WHERE id = ?1", [w["id"].as_i64()])?;
             self.notify("waiting", &w["title"], w["run_id"].as_i64().unwrap(), w["id"].as_i64(), "due");
         }
-        self.triggers().await
+        self.triggers()
     }
 
     /// Start moving a run in the background, once.
@@ -838,11 +860,15 @@ impl Core {
             |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace(['\n', '\r'], " "));
         // Through a config on stdin: arguments are visible to every program on the computer.
         let mut conf = format!(
-            "url = {}\nrequest = {}\nsilent\nshow-error\nlocation\nproto-redir = \"=https\"\nmax-time = 60\n\
+            "url = {}\nrequest = {}\nsilent\nshow-error\nmax-time = 60\n\
              max-filesize = 5000000\nwrite-out = \"\\n%{{http_code}}\"\n",
             quote(&url),
             quote(&method)
         );
+        // A redirect would hand the secrets to whatever address the answer names.
+        if hide.is_empty() {
+            conf += "location\nproto-redir = \"=https\"\n"
+        }
         for (k, v) in &headers {
             conf += &format!("header = {}\n", quote(&format!("{k}: {v}")))
         }
@@ -890,6 +916,19 @@ impl Core {
     }
 
     #[allow(clippy::too_many_arguments)] // one step of one run, with everything it needs
+    /// The commit a person approved last, unless code was written after that.
+    fn approved(&self, run: i64) -> Result<Value> {
+        let row = self.db.row(
+            "SELECT json_extract(a.output, '$.sha') AS sha FROM step_runs a WHERE a.run_id = ?1 AND a.stale = 0 \
+             AND a.status = 'done' AND json_extract(a.output, '$.sha') IS NOT NULL AND NOT EXISTS ( \
+             SELECT 1 FROM step_runs c WHERE c.run_id = a.run_id AND c.id > a.id AND c.stale = 0 \
+             AND c.status = 'done' AND c.start_sha != c.end_sha) ORDER BY a.id DESC LIMIT 1",
+            [run],
+        )?;
+        Ok(row.map_or(Value::Null, |r| r["sha"].clone()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn extension_step(
         self: &Arc<Self>,
         run: &Value,
@@ -909,14 +948,7 @@ impl Core {
             with_defaults(expr::fill_all(&Value::Object(step.with.clone()), ctx)?.as_object().unwrap(), &e.config);
         let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
         let hide = Redact::new(secrets.values().cloned());
-        let mut config = Value::Object(cfg);
-        for (k, f) in &e.config {
-            if f.kind == "secret"
-                && let Some(v) = config[k].as_str().and_then(|n| self.secrets.get(n))
-            {
-                config[k] = v.into()
-            }
-        }
+        let config = self.with_secrets(cfg, &e.config);
         let attempt = self
             .db
             .row("SELECT attempt FROM step_runs WHERE id = ?1", [sr])?
@@ -946,6 +978,7 @@ impl Core {
                 "branch": run["branch"],
                 "base": ctx["run"]["base"],
                 "sha": ctx["run"]["sha"],
+                "approved": self.approved(id)?,
                 "dir": run["worktree"],
                 "event": st.event,
             },
@@ -1100,6 +1133,11 @@ impl Core {
                     params![sr, status, output.map(Value::to_string), error, sha, now()],
                 )
             };
+            // Stopped or paused in the same moment: only a finished step still counts.
+            if run["status"] != "running" && !matches!(out, Outcome::Done { failed: None, .. }) {
+                close("cancelled", None, None)?;
+                return Ok(false);
+            }
             match out {
                 Outcome::Cancelled => {
                     close("cancelled", None, None)?;
@@ -1215,15 +1253,16 @@ impl Core {
 
     /// Stop whatever is running for this run and wait until it has let go.
     pub async fn halt(&self, run: i64) {
-        let t = self.live().get(&run).cloned();
-        if let Some(t) = t {
-            t.cancel();
-            for _ in 0..200 {
-                if !self.live().contains_key(&run) {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await
+        // The chat as well: when its answer comes in, the checkout may already belong to the next step.
+        let both = [self.live().get(&run).cloned(), self.talks().get(&run).cloned()];
+        if both.iter().flatten().map(CancellationToken::cancel).count() == 0 {
+            return;
+        }
+        for _ in 0..200 {
+            if !self.live().contains_key(&run) && !self.talks().contains_key(&run) {
+                return;
             }
+            tokio::time::sleep(Duration::from_millis(50)).await
         }
     }
 }
@@ -1275,7 +1314,10 @@ pub(crate) fn open_wait(
         params![run, step.id, kind, payload.to_string(), now(), due],
     )?;
     let w = t.last_insert_rowid();
-    t.execute("UPDATE runs SET status = 'waiting' WHERE id = ?1", [run])?;
+    if t.execute("UPDATE runs SET status = 'waiting' WHERE id = ?1 AND status = 'running'", [run])? == 0 {
+        // Somebody stopped it. A question nobody can answer must not stay behind.
+        t.execute("UPDATE waits SET status = 'void' WHERE id = ?1", [w])?;
+    }
     Ok(w)
 }
 

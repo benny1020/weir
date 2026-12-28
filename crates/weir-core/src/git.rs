@@ -9,10 +9,28 @@ use serde::Serialize;
 
 use crate::proc::path_var;
 
+/// Beside a run's checkout and out of an agent's reach: where its Git data really is.
+fn pin(dir: &Path) -> PathBuf {
+    let mut p = dir.as_os_str().to_owned();
+    p.push(".gitdir");
+    p.into()
+}
+
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    with_index(dir, None, args)
+}
+
+fn with_index(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(dir);
+    // The `.git` file in a checkout only points somewhere, and that somewhere can name programs to run.
+    if let Ok(at) = std::fs::read_to_string(pin(dir)) {
+        cmd.arg(format!("--git-dir={}", at.trim())).arg("--work-tree").arg(dir);
+    }
+    if let Some(i) = index {
+        cmd.env("GIT_INDEX_FILE", i);
+    }
+    let out = cmd
         .args(["-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
         .args(args)
         .env("PATH", path_var())
@@ -66,11 +84,14 @@ pub fn add_worktree(repo: &Path, dir: &Path, branch: &str, sha: &str) -> Result<
         std::fs::create_dir_all(p)?;
     }
     git(repo, &["worktree", "prune"])?;
-    git(repo, &["worktree", "add", "--quiet", "-B", branch, "--", &dir.to_string_lossy(), sha]).map(drop)
+    let _ = std::fs::remove_file(pin(dir));
+    git(repo, &["worktree", "add", "--quiet", "-B", branch, "--", &dir.to_string_lossy(), sha])?;
+    std::fs::write(pin(dir), git(dir, &["rev-parse", "--absolute-git-dir"])?).map_err(Into::into)
 }
 
 pub fn remove_worktree(repo: &Path, dir: &Path) {
     let _ = git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]);
+    let _ = std::fs::remove_file(pin(dir));
 }
 
 /// Back to exactly how the tree was at `sha`, dropping whatever a stopped step left.
@@ -103,25 +124,44 @@ pub struct Changed {
     pub kind: String,
 }
 
-/// Files that differ between `from` and the working tree, new files included.
-pub fn changed(dir: &Path, from: &str) -> Result<Vec<Changed>> {
-    git(dir, &["add", "-A", "-N"])?;
-    let kinds = git(dir, &["diff", "--no-renames", "--name-status", "-z", from])?;
-    let mut kinds_of = std::collections::HashMap::new();
-    let mut it = kinds.split('\0');
-    while let (Some(k), Some(p)) = (it.next(), it.next()) {
-        kinds_of.insert(
-            p.to_string(),
-            match k {
+/// Reads a checkout through a copy of its index. Git locks the real one while somebody writes, and looking
+/// at a run must never get in the way of the run.
+pub struct Look<'a> {
+    dir: &'a Path,
+    index: tempfile::TempPath,
+}
+impl<'a> Look<'a> {
+    pub fn at(dir: &'a Path) -> Result<Self> {
+        let real = dir.join(git(dir, &["rev-parse", "--git-path", "index"])?);
+        let index = tempfile::Builder::new().prefix("weir-index-").tempfile()?.into_temp_path();
+        // Git replaces its index in one move, so a copy is always whole. A new checkout may not have one yet.
+        if std::fs::copy(&real, &index).is_err() {
+            std::fs::remove_file(&index)?
+        }
+        let look = Look { dir, index };
+        // New files count as well.
+        look.git(&["add", "-A", "-N"])?;
+        Ok(look)
+    }
+    fn git(&self, args: &[&str]) -> Result<String> {
+        with_index(self.dir, Some(&self.index), args)
+    }
+
+    /// Files that differ between `from` and the checkout.
+    pub fn changed(&self, from: &str) -> Result<Vec<Changed>> {
+        let kinds = self.git(&["diff", "--no-renames", "--name-status", "-z", from])?;
+        let mut kinds_of = std::collections::HashMap::new();
+        let mut it = kinds.split('\0');
+        while let (Some(k), Some(p)) = (it.next(), it.next()) {
+            let kind = match k {
                 "A" => "add",
                 "D" => "delete",
                 _ => "modify",
-            },
-        );
-    }
-    Ok(git(dir, &["diff", "--no-renames", "--numstat", "-z", from])?
-        .split('\0')
-        .filter_map(|l| {
+            };
+            kinds_of.insert(p.to_string(), kind);
+        }
+        let counts = self.git(&["diff", "--no-renames", "--numstat", "-z", from])?;
+        let entries = counts.split('\0').filter_map(|l| {
             let mut f = l.splitn(3, '\t');
             let (a, r, p) = (f.next()?, f.next()?, f.next()?);
             Some(Changed {
@@ -130,12 +170,22 @@ pub fn changed(dir: &Path, from: &str) -> Result<Vec<Changed>> {
                 removed: r.parse().unwrap_or(0),
                 kind: kinds_of.get(p).copied().unwrap_or("modify").into(),
             })
-        })
-        .collect())
+        });
+        Ok(entries.collect())
+    }
+
+    /// What changed since `from`, in one file or in all of them.
+    pub fn diff(&self, from: &str, path: Option<&str>) -> Result<String> {
+        let mut args = vec!["diff", "--no-renames", "--no-color", "-U6", from];
+        if let Some(p) = path {
+            args.extend(["--", p])
+        }
+        self.git(&args)
+    }
 }
 
-pub fn diff(dir: &Path, from: &str, path: &str) -> Result<String> {
-    git(dir, &["diff", "--no-renames", "--no-color", "-U4", from, "--", path])
+pub fn changed(dir: &Path, from: &str) -> Result<Vec<Changed>> {
+    Look::at(dir)?.changed(from)
 }
 
 /// Undo what was done to one file since `from`.
@@ -252,5 +302,49 @@ mod tests {
         assert_eq!(std::fs::read_to_string(tree.join("a.txt")).unwrap(), "one\n");
         assert_eq!(head(d.path()).unwrap(), sha, "the user's own checkout moved");
         assert!(base(d.path(), "nope").is_err());
+    }
+
+    #[test]
+    fn a_checkout_cannot_point_git_somewhere_else() {
+        let (d, w) = (repo(), tempfile::tempdir().unwrap());
+        let (sha, tree) = (base(d.path(), "main").unwrap(), w.path().join("w"));
+        add_worktree(d.path(), &tree, "weir/1", &sha).unwrap();
+        // A repository of its own whose settings start a program for every file.
+        let (evil, mark) = (w.path().join("evil"), w.path().join("ran"));
+        git(w.path(), &["init", "-q", &evil.to_string_lossy()]).unwrap();
+        git(&evil, &["config", "filter.x.clean", &format!("touch {}; cat", mark.display())]).unwrap();
+        std::fs::remove_file(tree.join(".git")).unwrap();
+        std::fs::write(tree.join(".git"), format!("gitdir: {}/.git\n", evil.display())).unwrap();
+        std::fs::write(tree.join(".gitattributes"), "* filter=x\n").unwrap();
+        std::fs::write(tree.join("a.txt"), "two\n").unwrap();
+        commit_all(&tree, "step").unwrap();
+        assert!(!mark.exists(), "the checkout made Weir run its program");
+        assert_eq!(git(d.path(), &["show", "weir/1:a.txt"]).unwrap(), "two");
+        remove_worktree(d.path(), &tree);
+        assert!(!pin(&tree).exists());
+    }
+
+    #[test]
+    fn looking_never_gets_in_the_way_of_writing() {
+        let (d, w) = (repo(), tempfile::tempdir().unwrap());
+        let (sha, tree) = (base(d.path(), "main").unwrap(), w.path().join("w"));
+        add_worktree(d.path(), &tree, "weir/1", &sha).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            for _ in 0..3 {
+                s.spawn(|| {
+                    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                        changed(&tree, &sha).unwrap();
+                    }
+                });
+            }
+            let wrote = (0..25).try_for_each(|i| {
+                std::fs::write(tree.join(format!("{i}.txt")), "x\n")?;
+                commit_all(&tree, "step").map(drop)
+            });
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            wrote.unwrap()
+        });
+        assert_eq!(changed(&tree, &sha).unwrap().len(), 25);
     }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { call, go, refresh, toast, useAction, useCore } from "../lib/core";
+import { call, go, refresh, toast, useAction, useCore, useKept } from "../lib/core";
 import type { Json } from "../lib/types";
 import { ago, t } from "../lib/words";
 import { Button, Dialog, Labelled, Lines, Loading, Seg, Tabs } from "../ui/parts";
@@ -297,14 +297,13 @@ function Connection({ start, onClose }: { start: Json; onClose: () => void }) {
 function Rules() {
   const { data } = useCore<Json>("settings.get"),
     { data: docs } = useCore<Json[]>("rules.list"),
-    [s, setS] = useState<Json>(null),
+    // Only what was changed here, so that nothing saved elsewhere in the meantime is undone.
+    [edits, setEdits] = useKept<Json>("team rules", {}),
     [open, setOpen] = useState<Json>(null),
     [busy, run] = useAction();
-  useEffect(() => {
-    if (data) setS(data.settings);
-  }, [data]);
-  if (!s) return <Loading />;
-  const set = (k: string, v: Json) => setS({ ...s, [k]: v }),
+  if (!data) return <Loading />;
+  const s = { ...data.settings, ...edits },
+    set = (k: string, v: Json) => setEdits({ ...edits, [k]: v }),
     uses = (f: string) => (s.context ?? []).some((c: Json) => c.file === f);
   return (
     <>
@@ -396,6 +395,7 @@ function Rules() {
           onClick={() =>
             run(async () => {
               await call("settings.save", { settings: s });
+              setEdits({});
               refresh();
               toast(
                 t(
@@ -538,15 +538,18 @@ function General() {
   const { data } = useCore<Json>("settings.get"),
     [busy, run] = useAction(),
     [theme, setTheme] = useState(document.documentElement.dataset.theme === "light" ? "light" : "dark"),
-    [s, setS] = useState<Json>(null);
-  useEffect(() => {
-    if (data) setS(data.settings);
-  }, [data]);
-  if (!s) return <Loading />;
+    [now, setNow] = useState<Json>(null);
+  useEffect(() => setNow(null), [data]);
+  if (!data) return <Loading />;
+  const s = now ?? data.settings;
   const save = (next: Json) => {
-    setS(next);
+    setNow(next);
     void run(async () => {
-      await call("settings.save", { settings: next });
+      await call("settings.save", { settings: next }).catch((e) => {
+        // Not saved, so do not show it as if it were.
+        setNow(null);
+        throw e;
+      });
       refresh("settings.", "overview");
     });
   };

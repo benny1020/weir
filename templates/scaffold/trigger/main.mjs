@@ -5,6 +5,6 @@ extension({
   async "poll:item"({ config, secrets, cursor, emit, log }) {
     log(`Looking at ${config.list}`);
     emit({ id: "example-1", data: { title: "Example", text: "What should be done" } });
-    return { cursor };   // comes back as `cursor` the next time
+    return { cursor }; // comes back as `cursor` the next time
   },
 });

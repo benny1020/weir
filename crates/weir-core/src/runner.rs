@@ -388,7 +388,7 @@ async fn codex(job: AgentJob<'_>) -> Result<Done, Trouble> {
     if !model.is_empty() {
         argv.extend(["-m".into(), model])
     }
-    let roots: Vec<String> = job.walls.writable.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+    let roots: Vec<String> = job.walls.open_folders().iter().map(|p| p.to_string_lossy().into_owned()).collect();
     let mut set = vec![
         format!("sandbox_mode={}", if job.write { "\"workspace-write\"" } else { "\"read-only\"" }),
         "approval_policy=\"never\"".into(),

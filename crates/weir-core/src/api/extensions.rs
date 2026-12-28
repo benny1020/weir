@@ -139,14 +139,7 @@ impl Core {
         let (kind, e) = x.entry(id).context("no such part")?;
         let cfg = with_defaults(p.0["config"].as_object().unwrap_or(&Obj::new()), &e.config);
         let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
-        let mut config = Value::Object(cfg);
-        for (k, f) in &e.config {
-            if f.kind == "secret"
-                && let Some(v) = config[k].as_str().and_then(|n| self.secrets.get(n))
-            {
-                config[k] = v.into()
-            }
-        }
+        let config = self.with_secrets(cfg, &e.config);
         let hide = crate::proc::Redact::new(secrets.values().cloned());
         let none = CancellationToken::new();
         let mut said = vec![];

@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { call, go, refresh, toast, useAction, useCore, useTick } from "../lib/core";
+import { call, go, refresh, toast, useAction, useCore, useKept, useTick } from "../lib/core";
 import { modelWord } from "../lib/crew";
 import type { Artifact, Json, Message, RunView, Step, Wait } from "../lib/types";
 import { ago, t } from "../lib/words";
@@ -158,8 +158,8 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
   const main = docs.find((a) => a.step === p.chat_with) ?? docs[docs.length - 1] ?? arts[0];
   const code = !!(view.change?.actual && view.change.files.length);
   const [tab, setTab] = useState<string>(main?.step ?? "code"),
-    [picked, setPicked] = useState<Record<string, Json>>({}),
-    [viewed, setViewed] = useState<string[]>([]),
+    [picked, setPicked] = useKept<Record<string, Json>>(`choices ${wait.id}`, {}),
+    [viewed, setViewed] = useKept<string[]>(`seen ${wait.id}`, []),
     [dialog, setDialog] = useState<"" | "reject" | "again">(""),
     [quote, setQuote] = useState("");
   const [busy, run] = useAction();
@@ -169,7 +169,8 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
   };
   const open = p.decisions.filter((d: Json) => !chosen(d)).length,
     unseen = p.must_view.filter((m: Json) => !viewed.includes(m.path));
-  const approved = wait.status === "approved";
+  const approved = wait.status === "approved",
+    answering = view.messages.some((m) => m.status === "pending");
   const decide = (decision: Json) =>
     run(async () => {
       await call("waits.decide", { id: wait.id, decision });
@@ -178,13 +179,18 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
     });
   const approve = () =>
     decide({ action: "approve", choices: picked, viewed, versions: p.artifacts.map((a: Json) => [a.step, a.version]) });
-  const label = open
-    ? t(`고를 것 ${open}개 남음`, `${open} left to choose`)
-    : unseen.length
-      ? t(`꼭 볼 파일 ${unseen.length}개 남음`, `${unseen.length} file${unseen.length > 1 ? "s" : ""} left to look at`)
-      : p.next
-        ? t("승인", "Approve")
-        : t("승인하고 마치기", "Approve and finish");
+  const label = answering
+    ? t("답을 기다리는 중", "Waiting for the answer")
+    : open
+      ? t(`고를 것 ${open}개 남음`, `${open} left to choose`)
+      : unseen.length
+        ? t(
+            `꼭 볼 파일 ${unseen.length}개 남음`,
+            `${unseen.length} file${unseen.length > 1 ? "s" : ""} left to look at`,
+          )
+        : p.next
+          ? t("승인", "Approve")
+          : t("승인하고 마치기", "Approve and finish");
   const tabs: [string, string][] = [
     ...(main ? [[main.step, docs.length ? nameOf(main.step) : t("내용", "Contents")] as [string, string]] : []),
     ...(code
@@ -235,7 +241,13 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
               <Button kind="ghost" onClick={() => setDialog("reject")}>
                 {t("반려", "Reject")}
               </Button>
-              <Button kind="go" icon="check" busy={busy} disabled={open > 0 || unseen.length > 0} onClick={approve}>
+              <Button
+                kind="go"
+                icon="check"
+                busy={busy}
+                disabled={answering || open > 0 || unseen.length > 0}
+                onClick={approve}
+              >
                 {label}
               </Button>
             </>
@@ -259,7 +271,7 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
               run={r.id}
               must={p.must_view}
               viewed={viewed}
-              onView={(f) => setViewed((v) => (v.includes(f) ? v : [...v, f]))}
+              onView={(f) => !viewed.includes(f) && setViewed([...viewed, f])}
               total={view.change}
             />
           ) : (
@@ -338,6 +350,12 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
 
 function Undo({ wait }: { wait: Wait }) {
   useTick(500);
+  // These buttons appear where "Approve" was. The second half of a double click must not press them.
+  const [early, setEarly] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setEarly(false), 900);
+    return () => clearTimeout(timer);
+  }, []);
   const [busy, run] = useAction(),
     left = Math.max(0, Math.ceil((Date.parse(wait.effective_at!) - Date.now()) / 1000));
   const act = (m: string) =>
@@ -351,10 +369,10 @@ function Undo({ wait }: { wait: Wait }) {
         <Icon name="check" size={13} width={2.5} />
         {t(`승인함, ${left}초 뒤 진행`, `Approved, goes on in ${left} s`)}
       </span>
-      <Button busy={busy} onClick={() => act("waits.undo")}>
+      <Button busy={busy} disabled={early} onClick={() => act("waits.undo")}>
         {t("승인 취소", "Take it back")}
       </Button>
-      <Button kind="ghost" busy={busy} onClick={() => act("waits.now")}>
+      <Button kind="ghost" busy={busy} disabled={early} onClick={() => act("waits.now")}>
         {t("바로 시작", "Go now")}
       </Button>
     </>
@@ -396,6 +414,7 @@ export function Document({
                 <Icon name="alert" size={16} />
               </span>
               <span className="grow">
+                {r.level === "high" && <b style={{ fontWeight: 600 }}>{t("큰 위험: ", "Serious: ")}</b>}
                 {r.text}
                 {r.by && <span className="sub"> {r.by}</span>}
               </span>
@@ -740,7 +759,7 @@ function Chat({
   clear: () => void;
   locked: boolean;
 }) {
-  const [text, setText] = useState(""),
+  const [text, setText] = useKept(`message ${wait.id}`, ""),
     [busy, run] = useAction(),
     end = useRef<HTMLDivElement>(null),
     box = useRef<HTMLTextAreaElement>(null);
@@ -754,7 +773,7 @@ function Chat({
     if (quote) box.current?.focus();
   }, [quote]);
   const send = (body: string) => {
-    if (!body.trim() || waiting || locked) return;
+    if (!body.trim() || waiting || busy || locked) return;
     void run(async () => {
       await call("chat.send", { wait: wait.id, text: body, quote: quote || undefined });
       setText("");
@@ -893,7 +912,7 @@ function Chat({
             placeholder={t("고쳤으면 하는 점을 말해 주세요", "Say what you would change")}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault();
                 send(text);
               }
@@ -1107,7 +1126,9 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
       await call("waits.decide", { id: wait.id, decision });
       refresh("waits.", "runs.", "overview");
     });
-  const name = step.name || step.id;
+  const name = step.name || step.id,
+    // The step whose work was turned down.
+    maker = view.pipeline.steps.find((s) => s.id === step.on_fail?.back_to);
   const title = {
     question: t(`${name}: 답이 필요합니다`, `${name} needs an answer`),
     failed: t(`${name}에서 멈췄습니다`, `Stuck at ${name}`),
@@ -1177,7 +1198,11 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
             <>
               {!p.need && (
                 <div className="card" style={{ padding: 16 }}>
-                  <Markdown text={p.message ?? ""} />
+                  <Markdown
+                    text={(p.message ?? "")
+                      .replaceAll("[must]", `**${t("꼭 고침", "Must")}**`)
+                      .replaceAll("[should]", `**${t("고치면 좋음", "Should")}**`)}
+                  />
                 </div>
               )}
               {p.need ? (
@@ -1217,7 +1242,13 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
                 </>
               ) : (
                 <>
-                  <Labelled label={t("에이전트에게 전할 말", "Tell the agent something")}>
+                  <Labelled
+                    label={t("정해 줄 것이나 전할 말", "What you decide, or want to say")}
+                    help={t(
+                      "뒤의 모든 에이전트가 사람의 결정으로 따릅니다.",
+                      "Every later agent follows it as a person's decision.",
+                    )}
+                  >
                     <textarea
                       rows={3}
                       value={note}
@@ -1229,7 +1260,20 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
                     />
                   </Labelled>
                   <div className="row wrap">
-                    <Button kind="pri" busy={busy} onClick={() => decide({ action: "retry", note })}>
+                    {maker && (
+                      <Button
+                        kind="pri"
+                        busy={busy}
+                        onClick={() => decide({ action: "restart", step: maker.id, note, clean: false })}
+                      >
+                        {t(`${maker.name || maker.id}부터 다시 하기`, `Go back to ${maker.name || maker.id}`)}
+                      </Button>
+                    )}
+                    <Button
+                      kind={maker ? undefined : "pri"}
+                      busy={busy}
+                      onClick={() => decide({ action: "retry", note })}
+                    >
                       {t("이 스텝 다시 하기", "Try this step again")}
                     </Button>
                     <Button onClick={() => setAgain(true)}>{t("앞 스텝부터", "From an earlier step")}</Button>

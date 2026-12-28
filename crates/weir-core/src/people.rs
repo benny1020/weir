@@ -25,6 +25,18 @@ pub fn me() -> String {
     std::env::var("USER").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "me".into())
 }
 
+/// What a person says holds for every later agent as well, or a reviewer would send it back as unfounded.
+fn said(snap: &Snapshot, st: &mut State, step: &Step, words: &str) {
+    let about = if snap.settings.language == "en" {
+        format!("What a person said about {}", step.title())
+    } else {
+        format!("{}에 대해 사람이 한 말", step.title())
+    };
+    let words = crate::prompt::cut(words.trim(), 4000);
+    // No step: it still holds when that step is done again.
+    st.choices.push(json!({"question": about, "label": words, "step": ""}))
+}
+
 /// Whether this step is left out whatever happens, such as a merge in a repository without GitHub.
 fn never(s: &Step, ctx: &Value) -> bool {
     let Some(w) = s.when.as_deref() else { return false };
@@ -45,7 +57,8 @@ impl Core {
         let change = self.change(run, snap)?;
         let free = match step.seats {
             Some(Seats::Count(0)) => true,
-            Some(Seats::Risk) => change["risk"] == "low",
+            // Work that came from outside always gets a person, however small it is.
+            Some(Seats::Risk) => change["risk"] == "low" && run["source"] == "manual",
             _ => false,
         };
         if free {
@@ -163,6 +176,9 @@ impl Core {
         };
         match (w["kind"].as_str().unwrap_or(""), act) {
             ("approval", "approve") => {
+                if self.db.row("SELECT id FROM messages WHERE run_id = ?1 AND status = 'pending'", [id])?.is_some() {
+                    bail!("the agent is still answering. Read the answer first")
+                }
                 let p = &w["payload"];
                 let latest = self.artifacts(id)?;
                 for a in p["artifacts"].as_array().into_iter().flatten() {
@@ -289,7 +305,8 @@ impl Core {
             }
             ("failed" | "unclear" | "limit", "retry") => {
                 if let Some(n) = d["note"].as_str().filter(|n| !n.trim().is_empty()) {
-                    st.feedback.entry(step.id.clone()).or_default().push(format!("From a person: {n}"))
+                    st.feedback.entry(step.id.clone()).or_default().push(format!("From a person: {n}"));
+                    said(&snap, &mut st, &step, n)
                 }
                 st.loops.remove(&step.id);
                 let more = d["add_usd"].as_f64().unwrap_or(0.0).clamp(0.0, 1000.0);
@@ -470,8 +487,11 @@ impl Core {
 
     /// Run again from a step. Approvals and results from there on no longer count.
     pub async fn restart(self: &Arc<Self>, run: i64, from: &str, note: &str, clean: bool) -> Result<Value> {
-        if !self.run(run)?.1.pipeline.steps.iter().any(|s| s.id == from) {
-            bail!("no such step")
+        let (_, snap, st) = self.run(run)?;
+        let to = snap.pipeline.steps.iter().position(|s| s.id == from).context("no such step")?;
+        if to > st.at {
+            // Or going "back" would be a way past an approval.
+            bail!("the run has not come to this step yet")
         }
         self.db.exec("UPDATE runs SET status = 'paused' WHERE id = ?1", [run])?;
         self.halt(run).await;
@@ -512,7 +532,12 @@ impl Core {
             st.feedback.remove(&s.id);
         }
         if !note.trim().is_empty() {
-            st.feedback.entry(snap.pipeline.steps[i].id.clone()).or_default().push(format!("From a person: {note}"))
+            let step = &snap.pipeline.steps[i];
+            st.feedback.entry(step.id.clone()).or_default().push(format!("From a person: {note}"));
+            if clean {
+                st.choices.clear()
+            }
+            said(&snap, &mut st, step, note)
         }
         self.db.tx(|t| {
             t.execute("UPDATE waits SET status = 'void' WHERE run_id = ?1 AND status IN ('open', 'approved')", [run])?;
@@ -566,8 +591,10 @@ impl Core {
             Ok(t.last_insert_rowid())
         })?;
         let (core, body, quote) = (self.clone(), body.to_string(), quote.map(str::to_string));
+        let token = CancellationToken::new();
+        self.talks().insert(id, token.clone());
         tokio::spawn(async move {
-            let r = core.answer(id, &with, &body, quote.as_deref()).await;
+            let r = core.answer(id, &with, &body, quote.as_deref(), &token).await;
             let (status, text, proposal) = match r {
                 Ok((t, p)) => ("ready", t, p),
                 Err(e) => ("failed", format!("{e:#}"), None),
@@ -576,6 +603,7 @@ impl Core {
                 "UPDATE messages SET status = ?2, body = ?3, proposal = ?4 WHERE id = ?1",
                 params![m, status, text, proposal.map(|p| p.to_string())],
             );
+            core.talks().remove(&id);
             core.say(json!({"type": "chat", "run": id}));
         });
         self.say(json!({"type": "chat", "run": id}));
@@ -588,6 +616,7 @@ impl Core {
         with: &str,
         body: &str,
         quote: Option<&str>,
+        token: &CancellationToken,
     ) -> Result<(String, Option<Value>)> {
         let (run, snap, st) = self.run(id)?;
         let step = snap.pipeline.steps.iter().find(|s| s.id == with).context("step")?;
@@ -603,9 +632,8 @@ impl Core {
             .context("that agent has not run yet")?;
         let art = self.artifacts(id)?.into_iter().find(|a| a["step"] == with).context("there is no document yet")?;
         let ctx = self.values(&run, &snap, &st)?;
-        let token = CancellationToken::new();
         let sr = last["step_run_id"].as_i64().unwrap();
-        let s = Scene { run: &run, snap: &snap, st: &st, step, ctx: &ctx, sr, token: &token };
+        let s = Scene { run: &run, snap: &snap, st: &st, step, ctx: &ctx, sr, token };
         let code = step.writes_code();
         let how = if code {
             "You cannot change files during this conversation. When a change is wanted, describe it in \
@@ -728,6 +756,13 @@ impl Core {
         let p = &m["proposal"];
         if p["version"] != art["version"] {
             bail!("the document changed since this was proposed")
+        }
+        let asked = self.db.row(
+            "SELECT body FROM messages WHERE run_id = ?1 AND role = 'person' AND id < ?2 ORDER BY id DESC LIMIT 1",
+            params![id, message],
+        )?;
+        if let Some(words) = asked.as_ref().and_then(|m| m["body"].as_str()) {
+            said(&snap, &mut st, &snap.pipeline.steps[a], words)
         }
         let checks = &snap.pipeline.steps[a + 1..=b];
         if let Some(edits) = p["edits"].as_array() {

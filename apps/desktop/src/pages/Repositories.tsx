@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { call, go, pickFolder, refresh, toast, useAction, useCore } from "../lib/core";
+import { call, forget, go, pickFolder, refresh, toast, useAction, useCore, useKept } from "../lib/core";
 import type { Json, RunRow } from "../lib/types";
 import { ago, statusKind, statusWord, t } from "../lib/words";
 import { Icon } from "../ui/icons";
@@ -85,7 +85,8 @@ function Edit({
   github?: string | null;
   onBack?: () => void;
 }) {
-  const [r, setR] = useState<Json>(start),
+  const draft = `repository ${id}`;
+  const [r, setR] = useKept<Json>(draft, start),
     [name, setName] = useState(id),
     [busy, run] = useAction(),
     set = (k: string, v: Json) => setR({ ...r, [k]: v });
@@ -103,6 +104,7 @@ function Edit({
   const save = () =>
     run(async () => {
       await call("repositories.save", { id: name, repository: r });
+      forget(draft);
       refresh();
       if (!fresh) {
         toast(

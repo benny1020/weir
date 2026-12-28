@@ -141,24 +141,27 @@ impl Core {
         let (run, snap, _) = self.run(id)?;
         let base = run["base_sha"].as_str().context("this run has no code")?;
         let tree = run["worktree"].as_str().map(PathBuf::from).filter(|w| w.exists());
-        let repo = snap.repository.as_ref().map(|r| expand(&r.path)).context("no repository")?;
-        let (dir, to) = match &tree {
-            Some(t) => (t.clone(), vec![base.to_string()]),
-            None => (repo, vec![base.to_string(), format!("refs/heads/{}", text(&run["branch"]))]),
-        };
-        let mut args = vec!["diff", "--no-renames", "--no-color", "-U6"];
-        args.extend(to.iter().map(String::as_str));
-        match path {
-            Some(f) => {
-                args.extend(["--", f]);
-                Ok(json!({"path": f, "diff": prompt::cut(&git::git(&dir, &args)?, 600_000)}))
-            }
-            None => {
-                args[3] = "--numstat";
-                args.insert(4, "-z");
-                Ok(git::git(&dir, &args)?.split('\0').filter_map(numstat).collect())
-            }
+        if let Some(tree) = &tree {
+            let look = git::Look::at(tree)?;
+            return Ok(match path {
+                Some(f) => json!({"path": f, "diff": prompt::cut(&look.diff(base, Some(f))?, 600_000)}),
+                None => json!(look.changed(base)?),
+            });
         }
+        // The checkout is gone once a run has ended, but its branch has every commit.
+        let repo = snap.repository.as_ref().map(|r| expand(&r.path)).context("no repository")?;
+        let branch = format!("refs/heads/{}", text(&run["branch"]));
+        let plain = ["diff", "--no-renames", "--no-color"];
+        Ok(match path {
+            Some(f) => {
+                let d = git::git(&repo, &[&plain[..], &["-U6", base, &branch, "--", f]].concat())?;
+                json!({"path": f, "diff": prompt::cut(&d, 600_000)})
+            }
+            None => git::git(&repo, &[&plain[..], &["--numstat", "-z", base, &branch]].concat())?
+                .split('\0')
+                .filter_map(numstat)
+                .collect(),
+        })
     }
 
     pub(super) fn start(&self, p: &P) -> Result<Value> {
