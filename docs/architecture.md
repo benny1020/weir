@@ -45,17 +45,20 @@ The core commits. Agents cannot write to `.git`.
 `talk.rs` lets people talk with any agent that has worked on a run, whatever became of the run. A conversation belongs to one agent in one step.
 
 - It resumes the agent's own session. When the command line tool has forgotten that session, the agent is told everything again from the database.
-- It only reads. The checkout of a finished run is put back in the same place on a detached head, because Claude Code finds a session by its folder, and is taken away ten minutes after the last answer. No branch is made or moved.
-- It can only propose. Beside an open approval, a proposal makes a new version of the document and the steps in between run again. Anywhere else it becomes the note for doing the step again, or new work. A person presses the button either way.
+- It only reads, with none of the agent's own tools or MCP servers. The checkout of a finished run is put back in the same place on a detached head, because Claude Code finds a session by its folder, and is taken away ten minutes after the last answer. No branch is made or moved.
+- It can only propose. Beside an open approval, a proposal makes a new version of the document and the steps in between run again. Anywhere else it goes back to the step (`Redo::OnTop`): the code stays, and the agent goes on in the same session. A person presses the button either way.
 - Only the agent of the document on screen holds up an approval while it answers.
+- Its cost is kept with its messages and not with the run, so that asking about a run does not change its history.
 
-The window gets the answer as the events of [AG-UI](https://docs.ag-ui.com/concepts/events), wrapped as `{"type": "talk", "run", "message", "event"}`: `RUN_STARTED`, `TEXT_MESSAGE_*`, `REASONING_MESSAGE_CHUNK`, `TOOL_CALL_*`, then `RUN_FINISHED` or `RUN_ERROR`. A proposal is an `interrupt` outcome with the reason `weir:change`. `metadata.at` says where a piece belongs, so a window that opens in the middle or hears something twice still ends up with the right text. `apps/desktop/src/lib/agui.ts` adds the events up.
+The window gets the answer as the events of [AG-UI](https://docs.ag-ui.com/concepts/events), wrapped as `{"type": "talk", "run", "message", "event"}`: `RUN_STARTED`, `TEXT_MESSAGE_*`, `REASONING_MESSAGE_CHUNK`, `TOOL_CALL_*`, then `RUN_FINISHED` or `RUN_ERROR`. A proposal is an `interrupt` outcome with the reason `weir:change`. `metadata.at` says where a piece belongs, so a window that opens in the middle or hears something twice still ends up with the right text. `apps/desktop/src/lib/agui.ts` adds the events up. Two things differ from plain AG-UI: the arguments of a tool are one line to show, `{"text": …}`, and an answer that starts over sends its text again from `at: 0`. Claude Code writes its answer word by word. Codex hands it over in one piece, so there the text appears at once.
 
 ## Extensions
 
 `ext.rs` starts a program for each call and speaks JSON lines with it. [Writing extensions](extensions.md) is the whole contract. The bundled ones have no private way in.
 
 ## The map
+
+Where each step of a run stands is decided once, in `apps/desktop/src/lib/standing.ts`. The bar, the map and the list of runs all go by it.
 
 `apps/desktop/src/lib/map.ts` is a pure function from steps to positions and lines. The editor, a run, the templates and the exported picture all draw what it returns. A long pipeline is folded into lines, and of all the ways to fold it the window takes the one it can draw largest.
 

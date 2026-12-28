@@ -48,6 +48,28 @@ When you are told, open **For you**.
 
 With a GitHub repository, the pull request is open and its checks have passed before you are asked. Sixty seconds after you approve, exactly that commit is merged. To merge by hand, take the **Merge** step out of the pipeline.
 
+## 6. Ask and adjust afterwards
+
+**History** in the list of pipelines shows every run of one pipeline. Open a run and you see its pipeline, with colours and a bar that tell how far it has come.
+
+Press an agent on the map to talk with it.
+
+- Ask freely, such as "Why did you do it this way?". The agent goes on in the session it had, and reads the code again when it needs to. While you talk it cannot change files, run commands or use MCP servers.
+- When something should change, the answer comes with **A change it offers**. **Change it in this step** goes back to the same run. **Start as new work** opens a new request that is already filled in.
+- An agent that failed can tell you why.
+
+To go back without talking, press a step and choose **Go back here**. There are three ways.
+
+| Way | Code | Agent |
+| --- | --- | --- |
+| Change the work that is there | stays | goes on in its conversation |
+| Take this step back and do it again | what changed from this step on is thrown away | starts afresh |
+| Throw everything away and start over | the branch is emptied | everyone starts afresh |
+
+Either way the checks and approvals after it happen again. What was merged or changed outside is not undone, so start new work in that case.
+
+Talking costs model time as well. It is shown apart from the cost of the run.
+
 ## When it gets stuck
 
 | What you see | What to do |

@@ -23,6 +23,8 @@ Tests and harness checks are started by Weir itself, inside macOS `sandbox-exec`
 
 An approval names the versions and the commit that were on screen, and is refused if either has moved. Open choices and files that must be looked at are checked by the core, not only by the window. A merge names the approved commit, so GitHub refuses it when somebody has pushed since. The record of decisions can be added to but not changed.
 
+Talking never approves anything, and talking alone changes nothing. An agent you talk with can only read and search files. The tools and MCP servers it has for its work are left out, so a question cannot change a ticket or a pull request. The code of a run that has ended is read from a copy that belongs to no branch.
+
 ## Tested
 
 - Ways out of the sandbox: writing to the home folder, changing `.git/hooks`, following a link outwards, reading the GitHub sign-in, asking the keychain, putting a `git` of its own on the `PATH`, and pointing the checkout at another Git folder. All were blocked. They run with `cargo test`.

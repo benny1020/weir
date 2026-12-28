@@ -4,13 +4,13 @@ import { modelWord } from "../lib/crew";
 import type { Crew } from "../lib/map";
 import { marksOf, stepStatus } from "../lib/standing";
 import type { Json, RunView, Step } from "../lib/types";
-import { clock, count, money, span, statusKind, statusWord, t } from "../lib/words";
+import { clock, span, statusKind, statusWord, t } from "../lib/words";
 import { PipelineMap } from "../ui/Map";
 import { Button, Empty, Loading, Problem, Seg, providerOf } from "../ui/parts";
 import { Legend, Progress } from "../ui/Progress";
 import { Again } from "./Dialogs";
 import { CodeView } from "./Review";
-import { RunPane, StepPane, type Tab } from "./RunPane";
+import { paid, RunPane, StepPane, type Tab } from "./RunPane";
 
 /** What the map needs to show a run. Nothing changes here while only the clock moves. */
 export function useRunMap(v?: RunView) {
@@ -82,8 +82,6 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
   const line = steps.map((s) => ({ id: s.id, name: s.name, state: status[s.id] }));
   const pr = v.steps.map((s) => s.output?.url).find((u) => typeof u === "string" && u.startsWith("https://"));
   const ended = ["done", "failed", "rejected", "stopped"].includes(r.status);
-  const human = v.steps.length ? waited(v) : 0,
-    total = (Date.parse(r.ended_at ?? "") || Date.now()) - Date.parse(r.created_at);
   return (
     <div className="sheet">
       <div data-tauri-drag-region className="bar">
@@ -155,41 +153,13 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
         style={{ padding: "10px 18px", gap: "8px 30px", borderBottom: "1px solid var(--line)", flexWrap: "wrap" }}
       >
         <Progress steps={line} status={r.status} />
-        {[
-          [t("지금까지", "So far"), span(r.created_at, r.ended_at)],
-          [
-            t("사람을 기다린 시간", "Waiting for people"),
-            human ? span(new Date(Date.now() - human).toISOString()) : t("없음", "none"),
-          ],
-          [t("일한 시간", "Working"), span(new Date(Date.now() - Math.max(0, total - human)).toISOString())],
-          [
-            t("비용", "Cost"),
-            [
-              r.cost_usd > 0 || !r.tokens ? money(r.cost_usd) : "",
-              r.tokens ? t(`토큰 ${count(r.tokens)}`, `${count(r.tokens)} tokens`) : "",
-            ]
-              .filter(Boolean)
-              .join(", "),
-          ],
-          ...(v.talk.n
-            ? [
-                [
-                  t("대화", "Talks"),
-                  [
-                    money(v.talk.cost_usd),
-                    v.talk.tokens && t(`토큰 ${count(v.talk.tokens)}`, `${count(v.talk.tokens)} tokens`),
-                  ]
-                    .slice(v.talk.cost_usd || !v.talk.tokens ? 0 : 1)
-                    .filter(Boolean)
-                    .join(", "),
-                ],
-              ]
-            : []),
-        ].map(([k, x]) => (
-          <span key={k}>
-            <span className="sub">{k}</span> <b style={{ fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{x}</b>
-          </span>
-        ))}
+        <span>
+          <span className="sub">{t("지금까지", "So far")}</span>{" "}
+          <b className="figure">{span(r.created_at, r.ended_at)}</b>
+        </span>
+        <span>
+          <span className="sub">{t("비용", "Cost")}</span> <b className="figure">{paid(r)}</b>
+        </span>
         {r.error && r.status !== "rejected" && (
           <span className="cut grow" style={{ color: "var(--red-ink)" }}>
             {r.error}
@@ -257,12 +227,6 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
     </div>
   );
 }
-
-const waited = (v: RunView) =>
-  v.steps
-    .filter((s) => v.pipeline.steps.some((x) => x.id === s.step && ["core/approval", "core/ask"].includes(x.use)))
-    .reduce((n, s) => n + (Date.parse(s.ended_at ?? "") - Date.parse(s.started_at) || 0), 0) +
-  (v.wait ? Date.now() - Date.parse(v.wait.created_at) : 0);
 
 const DOT: Record<string, string> = {
   done: "ok",

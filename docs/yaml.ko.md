@@ -85,7 +85,7 @@ steps: []
 - id: approve
   use: core/approval
   show: [design, review]           # 사람에게 보여 줄 산출물
-  chat_with: design                # 채팅에서 답할 에이전트의 스텝
+  chat_with: design                # 옆에서 대화할 에이전트의 스텝
   seats: risk                      # 1(기본), 0, risk(위험한 변경일 때만)
   due: 1d                          # 기한. 한 시간 전에 다시 알립니다
   undo_window: 60                  # 취소할 수 있는 시간(초). 밖을 바꾸는 스텝 앞이면 60, 아니면 0

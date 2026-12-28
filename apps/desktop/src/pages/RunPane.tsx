@@ -34,13 +34,30 @@ const Sign = ({ state }: { state: Standing }) => (
   </span>
 );
 
+/** What something has cost, in dollars where the tool says so and in tokens where it does not. */
+export const paid = (x: { cost_usd: number; tokens: number }) =>
+  [
+    x.cost_usd > 0 || !x.tokens ? money(x.cost_usd) : "",
+    x.tokens ? t(`토큰 ${count(x.tokens)}`, `${count(x.tokens)} tokens`) : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+const waited = (v: RunView) =>
+  v.steps
+    .filter((s) => v.pipeline.steps.some((x) => x.id === s.step && ["core/approval", "core/ask"].includes(x.use)))
+    .reduce((n, s) => n + (Date.parse(s.ended_at ?? "") - Date.parse(s.started_at) || 0), 0) +
+  (v.wait ? Date.now() - Date.parse(v.wait.created_at) : 0);
+
 /** Before a step is picked: what the run was for, where it is, and whom to ask. */
 export function RunPane({ v, pick }: { v: RunView; pick: (step: string, agent?: string) => void }) {
   const steps = v.pipeline.steps.map((s) => ({ s, state: stepStatus(v, s) })),
     now = steps.find((x) => x.state === "running")?.s,
     live = now && v.steps.filter((x) => x.step === now.id).pop(),
     request = String(v.run.inputs?.request ?? v.run.title),
-    worked = v.agent_runs.length > 0;
+    worked = v.agent_runs.length > 0,
+    human = v.steps.length ? waited(v) : 0,
+    total = (Date.parse(v.run.ended_at ?? "") || Date.now()) - Date.parse(v.run.created_at),
+    long = (ms: number) => span(new Date(Date.now() - ms).toISOString());
   return (
     <div
       className="scroll"
@@ -107,6 +124,22 @@ export function RunPane({ v, pick }: { v: RunView; pick: (step: string, agent?: 
             );
           })}
         </div>
+      </section>
+      <section className="sect">
+        <h3>{t("시간과 비용", "Time and cost")}</h3>
+        <dl className="facts-list">
+          {[
+            [t("사람을 기다린 시간", "Waiting for people"), human ? long(human) : t("없음", "none")],
+            [t("일한 시간", "Working"), long(Math.max(0, total - human))],
+            [t("실행 비용", "The run"), paid(v.run as { cost_usd: number; tokens: number })],
+            ...(v.talk.n ? [[t("대화 비용", "Talking"), paid(v.talk)]] : []),
+          ].map(([k, x]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{x}</dd>
+            </div>
+          ))}
+        </dl>
       </section>
       {live && now && (
         <section className="sect">

@@ -158,6 +158,47 @@ const films = {
     });
     await w.close();
   },
+  /** From the history of a pipeline to an agent on the map, and back to work with what it offers. */
+  async talk() {
+    const w = await start();
+    await w.call("demo");
+    const get = () => w.call("runs.get", { id: 1 });
+    const first = await waiting(w);
+    const choices = Object.fromEntries(first.payload.decisions.map((d) => [d.key, d.options[1].id]));
+    await w.call("waits.decide", { id: first.id, decision: { action: "approve", choices } });
+    const last = await until(
+      "the end",
+      async () => (await get()).wait?.step === "final-approval" && (await get()).wait,
+      90,
+    );
+    const viewed = last.payload.must_view.map((m) => m.path);
+    await w.call("waits.decide", { id: last.id, decision: { action: "approve", viewed } });
+    await until("it is done", async () => (await get()).run.status === "done");
+    await w.go("/history/demo");
+    await wait(w, 500);
+    await film("talk", w, async () => {
+      const { page: p } = w;
+      await wait(w, 500);
+      await w.press(p.locator("tbody tr").first());
+      await wait(w, 1100);
+      await w.press(p.getByRole("button", { name: say("개발자와 대화", "Talk with Developer") }));
+      await wait(w, 700);
+      await w.press(p.locator(".idea").first());
+      await p.locator(".you footer .sub").first().waitFor();
+      await wait(w, 1100);
+      await w.press(p.getByLabel(say("에이전트에게 말하기", "Message to the agent")));
+      await w.write(say("고객센터가 사유로 주문을 찾을 수 있나요?", "Can support find orders by reason?"));
+      await p.keyboard.press("Enter");
+      const offer = p.getByRole("group", { name: say("제안하는 변경", "A change it offers") });
+      await offer.waitFor();
+      await wait(w, 1300);
+      await w.press(offer.getByRole("button", { name: say("이 스텝에서 고치기", "Change it in this step") }));
+      await wait(w, 1500);
+      await w.press(p.getByRole("dialog").getByRole("button", { name: say("다시 실행", "Run again") }));
+      await wait(w, 2600);
+    });
+    await w.close();
+  },
   /** The map, a new step, the flow, the file. */
   async edit() {
     const w = await start();

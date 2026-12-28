@@ -250,6 +250,7 @@ export function Talk({
             value={text}
             disabled={off}
             aria-label={t("에이전트에게 말하기", "Message to the agent")}
+            title={t("Enter로 보내고 Shift+Enter로 줄을 바꿉니다", "Enter sends, Shift+Enter starts a new line")}
             placeholder={
               data.silent === "working"
                 ? t("지금 일하는 중입니다. 끝나면 말할 수 있습니다", "It is working. You can talk when it is done")
@@ -296,14 +297,8 @@ export function Talk({
         </div>
         <span className="sub" style={{ textAlign: "center" }}>
           {data.approval
-            ? t(
-                "대화로는 승인되지 않습니다. Shift+Enter로 줄을 바꿉니다",
-                "Talking never approves anything. Shift+Enter for a new line",
-              )
-            : t(
-                "대화만으로는 아무것도 바뀌지 않습니다. Shift+Enter로 줄을 바꿉니다",
-                "Talking alone changes nothing. Shift+Enter for a new line",
-              )}
+            ? t("대화로는 승인되지 않습니다", "Talking never approves anything")
+            : t("대화만으로는 아무것도 바뀌지 않습니다", "Talking alone changes nothing")}
         </span>
       </div>
       {again && (

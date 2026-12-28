@@ -37,14 +37,16 @@ The plan is in front of you and its author beside it. Pick between the options t
 <tr>
 <td valign="middle">
 
-### Ask about work that is long done
+### Press an agent on the map and talk
 
-Every agent that worked on a run has a conversation of its own. Open a run from weeks ago, ask why it was done this way or what was missed, and the agent goes on where it stopped. You see the answer as it is written, and what was read to give it. Talking alone changes nothing. If you like what it offers, a button runs that step again or starts it as new work.
+A run opens as its pipeline. Steps that are done are green and say how long they took, and the bar above tells how far it has come. Press an agent and talk with it right there. Even weeks after the run ended it goes on in the session it had, and shows what it reads to answer you.
+
+Talking alone changes nothing. When something should change, a button goes back to that step. The work stays, the agent changes only what it has to, and the checks and approvals after it happen again.
 
 The history is kept for each pipeline. After you change a pipeline, its versions stand side by side: how often people sent work back, how long it took, what it cost.
 
 </td>
-<td><img src="docs/images/en/talk.gif" alt="Opening a finished run from the history, asking the developer agent, and starting its proposal as new work" width="100%" /></td>
+<td><img src="docs/images/en/talk.gif" alt="Opening a finished run from the history, pressing the developer agent on the map, and changing its step with what it offers" width="100%" /></td>
 </tr>
 <tr>
 <td valign="middle">
@@ -83,7 +85,7 @@ A folder, a small `extension.yml` and a program in any language. Weir draws the 
 
 ### Start from how others work
 
-Templates follow what OpenAI and Anthropic have published about their own development, each with its source: harness engineering, Symphony, the Claude Code team, staged documents. Or start from the team standard, whose locked steps no repository can weaken.
+Templates follow what OpenAI and Anthropic have published about their own development, each with its source: harness engineering, Symphony, Anthropic's development process, the Claude Code team, staged documents. Anthropic's process can be played right away with prepared answers. Or start from the team standard, whose locked steps no repository can weaken.
 
 </td>
 <td><img src="docs/images/en/templates.png" alt="Choosing a template, with its map, what it is for and where it comes from" width="100%" /></td>
@@ -113,7 +115,7 @@ npm ci && npm run app
 open ../../target/release/bundle/macos/Weir.app
 ```
 
-Move it to your Applications folder if you want to keep it. **See a demo first** plays the whole flow with prepared answers. It calls no model and costs nothing.
+Move it to your Applications folder if you want to keep it. **See a demo first** plays the whole flow with prepared answers. It calls no model and costs nothing. An example of how Anthropic works can be played from **For you** or **New pipeline**.
 
 For your own work: add a repository (a Git folder you already have), look at the pipeline Weir made for it, press **Deploy**, then **New work**. [A first change, step by step →](docs/first-change.md)
 
@@ -146,7 +148,7 @@ It lives in `~/Weir` with your agents and rules. Put that folder into Git to sha
 
 Approvals hold back agents and pipelines. They do not hold back other programs on your computer. Agents write only to their own checkout and never commit, push or merge themselves, but they are not in a virtual machine. To be sure about merges, protect your base branch on GitHub. [What is enforced, and how it was tested →](docs/security.md)
 
-This is a first version for one person on one Mac. Codex has taken real work through a whole pipeline. Claude Code has only been checked against a stand-in model so far, so expect rough edges there. It has no webhooks, team server or signed builds yet, and Windows and Linux are untested.
+This is a first version for one person on one Mac. Codex has taken real work through a whole pipeline, and its agents were asked about it afterwards and changed a step. Claude Code has only been checked against a stand-in model so far, so expect rough edges there. It has no webhooks, team server or signed builds yet, and Windows and Linux are untested.
 
 ## Under the hood
 
