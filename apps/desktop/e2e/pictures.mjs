@@ -126,7 +126,6 @@ const films = {
       await w.point(w.button(say("결정하기", "Decide")));
       await wait(w, 500);
     });
-    await picture("run", w);
     await w.close();
   },
   /** Choosing, talking, approving. */
@@ -178,7 +177,6 @@ const films = {
       await w.press(w.button("YAML"));
       await wait(w, 1400);
     });
-    await picture("yaml", w);
     await w.close();
   },
   /** What an agent may do, and what happened when it did not hold. */
@@ -207,7 +205,6 @@ const films = {
       await w.press(p.getByRole("tab", { name: say("하네스", "Harness") }));
       await wait(w, 1500);
     });
-    await picture("harness", w);
     await w.close();
   },
   /** Your own trigger in a minute. */

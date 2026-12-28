@@ -86,10 +86,12 @@ function Edit({
   onBack?: () => void;
 }) {
   const draft = `repository ${id}`;
-  const [r, setR] = useKept<Json>(draft, start),
+  // Only what was changed, so that nothing saved elsewhere in the meantime is undone.
+  const [edits, setEdits] = useKept<Json>(draft, {}),
     [name, setName] = useState(id),
     [busy, run] = useAction(),
-    set = (k: string, v: Json) => setR({ ...r, [k]: v });
+    r: Json = { ...start, ...edits },
+    set = (k: string, v: Json) => setEdits({ ...edits, [k]: v });
   const { data: runs } = useCore<RunRow[]>(fresh ? null : "runs.list", { repository: id, limit: 6 }),
     { data: pipes } = useCore<Json[]>("pipelines.list"),
     mine = pipes?.filter((p) => p.repository === id) ?? [];

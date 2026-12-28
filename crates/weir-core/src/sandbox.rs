@@ -22,13 +22,16 @@ pub struct Walls {
     pub writable: Vec<PathBuf>,
 }
 
-/// Where package managers keep downloads. Never a folder with programs or start-up scripts in it: what
-/// a test writes there would later run outside the sandbox.
-const CACHES: [&str; 28] = [
+/// Where package managers keep downloads, by name. Weir starts `git`, `gh`, the agents and their MCP servers
+/// outside the sandbox, so nothing that those could be started from belongs here: no `bin`, not the packages
+/// that `npx` and `uvx` run, no start-up scripts.
+const CACHES: [&str; 35] = [
     ".npm/_cacache",
     ".npm/_logs",
-    ".npm/_npx",
-    ".cache",
+    ".cache/go-build",
+    ".cache/pip",
+    ".cache/pnpm",
+    ".cache/yarn",
     ".cargo/registry",
     ".cargo/git",
     ".cargo/.package-cache",
@@ -50,7 +53,12 @@ const CACHES: [&str; 28] = [
     ".yarn/berry",
     ".bun/install/cache",
     "go/pkg",
-    "Library/Caches",
+    "Library/Caches/CocoaPods",
+    "Library/Caches/Yarn",
+    "Library/Caches/deno",
+    "Library/Caches/go-build",
+    "Library/Caches/org.swift.swiftpm",
+    "Library/Caches/pip",
     "Library/pnpm/store",
     ".local/share/pnpm/store",
 ];
@@ -264,6 +272,7 @@ mod tests {
         }
         assert_ne!(sh(&w, "mkdir -p ~/.cargo/bin && echo x > ~/.cargo/bin/weir-test").await.0, End::Exit(0));
         assert_ne!(sh(&w, "mkdir -p ~/.gradle/init.d && echo x > ~/.gradle/init.d/weir.gradle").await.0, End::Exit(0));
+        assert_ne!(sh(&w, "mkdir -p ~/.npm/_npx/weir-test").await.0, End::Exit(0));
         let mine = Walls { writable: programs(), ..w.clone() };
         assert!(mine.open_folders().iter().all(|p| !programs().contains(p)), "settings opened a folder of programs");
     }
@@ -275,6 +284,10 @@ mod tests {
         for p in w.open_folders() {
             assert!(programs().iter().all(|d| !d.starts_with(&p) && !p.starts_with(d)), "{}", p.display());
             assert!(!p.ends_with("bin"), "{}", p.display());
+            // What `npx` and `uvx` start MCP servers from, which happens outside the sandbox.
+            for run in [".npm/_npx", ".cache/uv", "Library/Caches/uv", ".local/share/uv", ".cache/node"] {
+                assert!(!home().join(run).starts_with(&p), "{} holds {run}", p.display());
+            }
         }
         let c = w.claude(true, false);
         let denied = c["sandbox"]["filesystem"]["denyWrite"].to_string();
@@ -284,10 +297,10 @@ mod tests {
     #[test]
     fn keys_are_noticed_and_ordinary_code_is_not() {
         for bad in [
-            "token = \"gho_abcdefghijklmnopqrstuvwxyz0123456789\"",
+            concat!("token = \"gho_", "abcdefghijklmnopqrstuvwxyz0123456789\""),
             "KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123",
             "-----BEGIN RSA PRIVATE KEY-----",
-            "AKIAABCDEFGHIJKLMNOP",
+            concat!("AKIA", "ABCDEFGHIJKLMNOP"),
         ] {
             assert!(leaked(bad).is_some(), "{bad}");
         }

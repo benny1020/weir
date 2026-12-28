@@ -135,12 +135,13 @@ impl Core {
             "must_view": look,
             "undo": undo,
             "change": change,
+            "overruled": self.overruled(id, snap)?,
             "chat_with": step.chat_with,
             "next": ahead.first().map(|s| s.title()),
         });
         let due = step.due.as_deref().and_then(duration).map(after);
         let w = self.db.tx(|t| open_wait(t, id, step, "approval", payload, due))?;
-        self.notify("waiting", &run["title"], id, Some(w), "approval");
+        self.asked(&run["title"], id, w, "approval");
         self.say(json!({"type": "run", "run": id}));
         Ok(true)
     }
@@ -329,8 +330,18 @@ impl Core {
             }
             // "It did go through" or "go on without it".
             ("failed" | "unclear", "skip") => {
-                if step.lock && w["kind"] == "failed" {
+                let why = d["note"].as_str().unwrap_or("").trim();
+                let overrule = w["payload"]["overrule"] == 1;
+                if step.lock && w["kind"] == "failed" && !overrule {
                     bail!("the team standard requires this step, so it cannot be skipped")
+                }
+                let mut output = json!({"confirmed_by": me(), "kind": w["kind"]});
+                if overrule {
+                    if why.is_empty() {
+                        bail!("say why you go on although the review says no")
+                    }
+                    said(&snap, &mut st, &step, why);
+                    output["overruled"] = json!({"reason": why, "said": w["payload"]["message"]})
                 }
                 advance(&mut st);
                 self.db.tx(|t| {
@@ -338,14 +349,18 @@ impl Core {
                     t.execute(
                         "INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) \
                          VALUES(?1, ?2, 1, 'done', ?3, ?4, ?4)",
-                        params![id, step.id, json!({"confirmed_by": me(), "kind": w["kind"]}).to_string(), now()],
+                        params![id, step.id, output.to_string(), now()],
                     )?;
                     audit(
                         t,
                         Some(id),
                         &me(),
-                        if w["kind"] == "unclear" { "confirmed" } else { "skipped" },
-                        json!({"step": step.id, "message": w["payload"]["message"]}),
+                        match (overrule, w["kind"] == "unclear") {
+                            (true, _) => "overruled the review",
+                            (_, true) => "confirmed",
+                            _ => "skipped",
+                        },
+                        json!({"step": step.id, "message": w["payload"]["message"], "reason": why}),
                     )?;
                     go(t, &st)
                 })?;
@@ -621,7 +636,9 @@ impl Core {
         let (run, snap, st) = self.run(id)?;
         let step = snap.pipeline.steps.iter().find(|s| s.id == with).context("step")?;
         let u = step.agents.first().context("no agent")?;
-        let agent = self.placed(&snap, u)?;
+        let mut agent = self.placed(&snap, u)?;
+        // The approval waits for this answer, so it may not take as long as real work.
+        agent.limits.get_or_insert_default().minutes = Some(5.0);
         let last = self
             .db
             .row(
@@ -735,6 +752,13 @@ impl Core {
             None
         };
         Ok((text(&d.result["reply"]), proposal))
+    }
+
+    /// Stop waiting for an answer in the chat.
+    pub fn hush(&self, run: i64) {
+        if let Some(t) = self.talks().get(&run) {
+            t.cancel()
+        }
     }
 
     /// Accept a proposed change. The steps that check the document run again before anyone can approve it.

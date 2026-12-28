@@ -359,6 +359,13 @@ impl Core {
         }
     }
 
+    /// Tell people about a request, unless the run was stopped in the same moment.
+    pub(crate) fn asked(&self, title: &Value, run: i64, wait: i64, what: &str) {
+        if self.current_wait(run).is_ok_and(|w| w.is_some_and(|w| w["id"] == wait)) {
+            self.notify("waiting", title, run, Some(wait), what)
+        }
+    }
+
     pub(crate) fn notify(&self, kind: &str, title: &Value, run: i64, wait: Option<i64>, what: &str) {
         let mut news = json!({"type": "notify", "kind": kind, "title": title, "run": run, "wait": wait, "what": what});
         // The window shows the desktop message, and leaves it out where a pipeline has turned that off.
@@ -436,7 +443,7 @@ impl Core {
                     let options = step.with.get("options").cloned().unwrap_or(json!([]));
                     let q = json!([{"question": question, "options": options}]);
                     let w = self.db.tx(|t| open_wait(t, id, step, "question", json!({"questions": q}), None))?;
-                    self.notify("waiting", &run["title"], id, Some(w), "question");
+                    self.asked(&run["title"], id, w, "question");
                     return Ok(());
                 }
                 _ => {
@@ -492,7 +499,7 @@ impl Core {
         let hide = ["weir.db", "weir.db-wal", "weir.db-shm", "engine.lock", "secrets.json", "token", "tmp"]
             .iter()
             .map(|f| self.data.join(f))
-            .chain([self.ws.home.clone()])
+            .chain([self.ws.home.clone(), git::pin(&self.tree(run))])
             .collect();
         Walls {
             tree: self.tree(run),
@@ -1055,6 +1062,23 @@ impl Core {
     }
 
     /// What happened so far, as Markdown. Used for pull requests.
+    /// Reviews that still said no when a person went on, with the reason and what the reviewer had said.
+    pub(crate) fn overruled(&self, run: i64, snap: &Snapshot) -> Result<Vec<Value>> {
+        let rows = self.db.rows(
+            "SELECT step, output FROM step_runs WHERE run_id = ?1 AND stale = 0 AND status = 'done' \
+             AND json_extract(output, '$.overruled') IS NOT NULL ORDER BY id",
+            [run],
+        )?;
+        let name = |s: &Value| snap.pipeline.steps.iter().find(|x| *s == x.id.as_str()).map(|x| x.title().to_string());
+        Ok(rows
+            .iter()
+            .map(|r| {
+                let o = &r["output"]["overruled"];
+                json!({"step": r["step"], "name": name(&r["step"]), "reason": o["reason"], "said": o["said"]})
+            })
+            .collect())
+    }
+
     pub fn report(&self, run: &Value, snap: &Snapshot, st: &State) -> Result<String> {
         let id = run["id"].as_i64().unwrap();
         let ko = snap.settings.language != "en";
@@ -1077,6 +1101,13 @@ impl Core {
             s += &format!("\n## {}\n\n", h("사람이 정한 것", "Decided by people"));
             for c in &st.choices {
                 s += &format!("- {}: **{}**\n", text(&c["question"]), text(&c["label"]))
+            }
+        }
+        let overruled = self.overruled(id, snap)?;
+        if !overruled.is_empty() {
+            s += &format!("\n## {}\n\n", h("사람이 넘긴 리뷰", "Reviews a person overruled"));
+            for o in &overruled {
+                s += &format!("- {}: {}\n", text(&o["name"]), text(&o["reason"]))
             }
         }
         let checks: Vec<Value> = self
@@ -1201,7 +1232,17 @@ impl Core {
                     if let Some(a) = artifact {
                         add_artifact(t, id, &step.id, &a, "agent")?;
                     }
-                    failed_step(t, id, snap, step, idx, &mut st, m, &mut told)
+                    let more = failed_step(t, id, snap, step, idx, &mut st, m, &mut told)?;
+                    // Not an error but a reviewer's "no". Having heard it often enough, a person may overrule it.
+                    let said_no: i64 = t.query_row(
+                        "SELECT count(*) FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status = 'failed'",
+                        params![id, step.id],
+                        |r| r.get(0),
+                    )?;
+                    if let (Some((w, _)), true, true) = (&told, step.is_agent(), said_no > 1) {
+                        t.execute("UPDATE waits SET payload = json_set(payload, '$.overrule', 1) WHERE id = ?1", [w])?;
+                    }
+                    Ok(more)
                 }
                 Outcome::Failed(m) => {
                     close("failed", None, Some(&m))?;
@@ -1215,7 +1256,7 @@ impl Core {
             }
         })?;
         if let Some((w, what)) = told {
-            self.notify("waiting", &run["title"], id, Some(w), what)
+            self.asked(&run["title"], id, w, what)
         }
         self.say(json!({"type": "run", "run": id}));
         // The change turned out bigger than the plan said: the steps that were left out run now.

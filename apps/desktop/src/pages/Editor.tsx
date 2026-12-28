@@ -28,12 +28,15 @@ export function EditorPage({ id }: { id: string }) {
 }
 
 function Editor({ id, data }: { id: string; data: Json }) {
-  const [text, setText] = useState<string>(recall(`pipeline ${id}`) ?? data.text),
+  // An edit left behind here, as long as the file is still the one it was made on. Otherwise ⌘Z brings it back.
+  const [draft] = useState<{ text: string; from: string } | undefined>(() => recall(`pipeline ${id}`)),
+    fits = draft?.from === data.text;
+  const [text, setText] = useState<string>(draft && fits ? draft.text : data.text),
     [checked, setChecked] = useState<{ pipeline: Pipeline | null; issues: Issue[] }>({
       pipeline: data.pipeline,
       issues: data.issues,
     }),
-    [past, setPast] = useState<string[]>([]);
+    [past, setPast] = useState<string[]>(draft && !fits ? [draft.text] : []);
   const [view, setView] = useState<"map" | "yaml">("map"),
     [sel, setSel] = useState(""),
     [adding, setAdding] = useState<{ after: string | null; at: { x: number; y: number } } | null>(null),
@@ -77,11 +80,19 @@ function Editor({ id, data }: { id: string; data: Json }) {
   const latest = useRef(text);
   latest.current = text;
   useEffect(() => {
+    if (draft && !fits)
+      toast(
+        t(
+          "그 사이 파일이 바뀌어 새 내용을 보여 드립니다. 저장하지 않은 편집은 ⌘Z로 볼 수 있습니다.",
+          "The file has changed since, so this is the new one. Press ⌘Z to see the edit you had not saved.",
+        ),
+      );
     forget(`pipeline ${id}`);
     return () => {
       const left = latest.current;
       if (left === last.current) return;
-      keep(`pipeline ${id}`, left);
+      const mine = { text: left, from: last.current };
+      keep(`pipeline ${id}`, mine);
       call("pipelines.check", { text: left })
         .then(async (r) => {
           if (!r.pipeline)
@@ -93,7 +104,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
               "bad",
             );
           await call("pipelines.save", { id, text: left });
-          if (recall(`pipeline ${id}`) === left) forget(`pipeline ${id}`);
+          if (recall(`pipeline ${id}`) === mine) forget(`pipeline ${id}`);
           refresh("pipelines.");
         })
         .catch((e) => toast((e as Error).message, "bad"));

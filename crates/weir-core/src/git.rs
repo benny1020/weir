@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::proc::path_var;
 
 /// Beside a run's checkout and out of an agent's reach: where its Git data really is.
-fn pin(dir: &Path) -> PathBuf {
+pub(crate) fn pin(dir: &Path) -> PathBuf {
     let mut p = dir.as_os_str().to_owned();
     p.push(".gitdir");
     p.into()
@@ -133,7 +133,9 @@ pub struct Look<'a> {
 impl<'a> Look<'a> {
     pub fn at(dir: &'a Path) -> Result<Self> {
         let real = dir.join(git(dir, &["rev-parse", "--git-path", "index"])?);
-        let index = tempfile::Builder::new().prefix("weir-index-").tempfile()?.into_temp_path();
+        // Beside the checkout, where an agent's code cannot swap it.
+        let place = dir.parent().filter(|_| pin(dir).exists()).map_or_else(std::env::temp_dir, Path::to_path_buf);
+        let index = tempfile::Builder::new().prefix(".weir-index-").tempfile_in(place)?.into_temp_path();
         // Git replaces its index in one move, so a copy is always whole. A new checkout may not have one yet.
         if std::fs::copy(&real, &index).is_err() {
             std::fs::remove_file(&index)?

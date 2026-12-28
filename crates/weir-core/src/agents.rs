@@ -539,7 +539,8 @@ impl Core {
             .collect();
         let hide = Redact::new(secrets.values().cloned().chain(connection.iter().filter_map(|c| c.1.clone())));
         let walls = self.walls(s.run, s.snap);
-        let limits = s.step.limits.as_ref().or(agent.limits.as_ref());
+        let chat = key.ends_with(":chat");
+        let limits = s.step.limits.as_ref().filter(|_| !chat).or(agent.limits.as_ref());
         let minutes = limits.and_then(|l| l.minutes).unwrap_or(60.0);
         let source = agent.name.clone();
         let mut on = |n: Note| {

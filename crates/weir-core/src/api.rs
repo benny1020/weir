@@ -76,6 +76,10 @@ impl Core {
             "waits.now" => self.go_now(p.n("id")?).map(done),
             "chat.send" => self.send_chat(&p),
             "chat.apply" => self.apply(p.n("id")?).await,
+            "chat.cancel" => {
+                self.hush(p.n("run")?);
+                Ok(json!({}))
+            }
             "chat.dismiss" => self.dismiss(p.n("id")?).map(done),
 
             "templates.list" => self.list_templates(),

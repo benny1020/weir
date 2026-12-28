@@ -297,6 +297,16 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
                       }
                       onPick={p.chat_with ? setQuote : undefined}
                     >
+                      {shown === main &&
+                        p.overruled?.map((o: Json) => (
+                          <details key={o.step} className="note wait">
+                            <summary style={{ cursor: "pointer" }}>
+                              {t(`넘긴 리뷰: ${o.name}. 이유: `, `Overruled: ${o.name}. Why: `)}
+                              {o.reason}
+                            </summary>
+                            <Markdown text={o.said ?? ""} />
+                          </details>
+                        ))}
                       {shown === main && p.decisions.length > 0 && (
                         <Decisions list={p.decisions} value={picked} onChange={approved ? () => {} : setPicked} />
                       )}
@@ -833,6 +843,9 @@ function Chat({
                 <span className="row sub">
                   <span className="spin" />
                   {t("생각하는 중", "Thinking")}
+                  <button type="button" className="link" onClick={() => void call("chat.cancel", { run: view.run.id })}>
+                    {t("그만 기다리기", "Stop waiting")}
+                  </button>
                 </span>
               ) : (
                 <span style={{ color: m.status === "failed" ? "var(--red-ink)" : undefined }}>{m.body}</span>
@@ -1277,13 +1290,28 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
                       {t("이 스텝 다시 하기", "Try this step again")}
                     </Button>
                     <Button onClick={() => setAgain(true)}>{t("앞 스텝부터", "From an earlier step")}</Button>
-                    {!step.lock && (
-                      <Button kind="ghost" busy={busy} onClick={() => decide({ action: "skip" })}>
-                        {t("건너뛰고 이어 가기", "Go on without it")}
+                    {(!step.lock || p.overrule) && (
+                      <Button
+                        kind="ghost"
+                        busy={busy}
+                        disabled={!!p.overrule && !note.trim()}
+                        onClick={() => decide({ action: "skip", note })}
+                      >
+                        {p.overrule
+                          ? t("리뷰를 넘기고 이어 가기", "Overrule the review and go on")
+                          : t("건너뛰고 이어 가기", "Go on without it")}
                       </Button>
                     )}
                   </div>
-                  {step.lock && (
+                  {!!p.overrule && (
+                    <p className="sub">
+                      {t(
+                        "리뷰를 넘기려면 이유를 적어야 합니다. 이유는 기록과 PR에 남고, 최종 승인 때 지적과 함께 다시 보여 드립니다.",
+                        "To overrule the review, say why. The reason goes on the record and into the pull request, and comes up again at the last approval.",
+                      )}
+                    </p>
+                  )}
+                  {step.lock && !p.overrule && (
                     <p className="sub">
                       {t(
                         "팀 표준이 정한 스텝이라 건너뛸 수 없습니다.",

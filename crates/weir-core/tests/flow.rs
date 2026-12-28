@@ -336,3 +336,60 @@ async fn answered(l: &Lab, id: i64) -> Value {
     }
     panic!("no answer: {:#?}", l.core.messages(id).unwrap())
 }
+
+#[tokio::test]
+async fn a_person_can_overrule_a_reviewer_but_not_a_test() {
+    let mut s = script();
+    s["review"] = json!([votes("fail", "I do not like it")]);
+    let locked =
+        DEV.replace("on_fail: { back_to: design, max: 1 }", "on_fail: { back_to: design, max: 1 }\n    lock: true");
+    let l = Lab::new(&locked, s).await;
+    let id = l.start("Add a reason");
+    let w = l.asked(id, "failed").await;
+    let skip = async |note: &str| {
+        let w = l.core.current_wait(id).unwrap().unwrap();
+        l.core.decide(w["id"].as_i64().unwrap(), &json!({"action": "skip", "note": note})).await
+    };
+    assert_eq!(w["payload"]["overrule"], 1);
+    assert!(skip(" ").await.unwrap_err().to_string().contains("say why"));
+    skip("The rule is settled with finance").await.unwrap();
+    let w = l.asked(id, "approval").await;
+    let o = &w["payload"]["overruled"][0];
+    assert_eq!(o["reason"], "The rule is settled with finance");
+    assert!(o["said"].as_str().unwrap().contains("I do not like it"));
+    let (run, snap, st) = l.core.run(id).unwrap();
+    assert!(l.core.report(&run, &snap, &st).unwrap().contains("The rule is settled with finance"));
+    let who = l.core.db.rows("SELECT what FROM audit WHERE run_id = ?1", [id]).unwrap();
+    assert!(who.iter().any(|a| a["what"] == "overruled the review"));
+
+    // A command that fails has no opinion to overrule.
+    let l = Lab::new(
+        "version: 1\nname: Work\nsteps:\n  - { id: look, use: core/command, with: { run: \"exit 1\" }, on_fail: { max: 2 }, lock: true }\n",
+        json!({}),
+    )
+    .await;
+    let id = l.start("go");
+    let w = l.asked(id, "failed").await;
+    assert!(w["payload"]["overrule"].is_null());
+    let r = l.core.decide(w["id"].as_i64().unwrap(), &json!({"action": "skip", "note": "never mind"})).await;
+    assert!(r.unwrap_err().to_string().contains("team standard"));
+}
+
+#[tokio::test]
+async fn nobody_has_to_wait_for_an_answer_that_does_not_come() {
+    let mut s = script();
+    s["design:chat"] = json!([{"ms": 60000, "result": {"reply": "Yes.", "edits": [], "task": ""}}]);
+    let l = Lab::new(DEV, s).await;
+    let id = l.start("Add a reason");
+    let w = l.asked(id, "approval").await;
+    l.core.chat(w["id"].as_i64().unwrap(), "Is it safe?", None).unwrap();
+    l.core.call("chat.cancel", json!({"run": id})).await.unwrap();
+    for _ in 0..200 {
+        if l.core.messages(id).unwrap().last().unwrap()["status"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await
+    }
+    let choices = json!({"design/0": "b"});
+    l.approve(&w, choices).await.expect("the approval is still held up");
+}

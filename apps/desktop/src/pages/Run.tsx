@@ -429,6 +429,7 @@ export const recordWord = (w: string) =>
       start: t("시작", "started"),
       stop: t("중단", "stopped"),
       deploy: t("배포", "deployed"),
+      "overruled the review": t("리뷰를 넘김", "overruled the review"),
       "no approval needed": t("승인이 필요 없다고 판단", "decided that no approval is needed"),
       "try again": t("다시 하게 함", "tried again"),
       "changed the document": t("채팅으로 문서를 고침", "changed the document by chat"),
