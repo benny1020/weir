@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { call, go, refresh, useAction, useCore, useTick } from "../lib/core";
-import { stepStatus } from "../lib/standing";
+import { stepStatus, tellWhatStays } from "../lib/standing";
 import type { Json, RunView, Step } from "../lib/types";
 import { clock, span, statusKind, statusWord, t } from "../lib/words";
 import { PipelineMap } from "../ui/Map";
@@ -197,8 +197,12 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
           busy={busy}
           onClose={() => setAgain("")}
           onDone={async (s, note, how) => {
-            await act("runs.restart", { step: s, note, how });
-            setAgain("");
+            await run(async () => {
+              tellWhatStays(await call("runs.restart", { id, step: s, note, how }));
+              refresh("runs.", "waits.", "overview");
+              // Not after a failure, or what was written would be lost.
+              setAgain("");
+            });
           }}
         />
       )}

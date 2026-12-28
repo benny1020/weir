@@ -3,8 +3,8 @@ import { call, go, keep, refresh, toast, useAction, useKept } from "../lib/core"
 import { isTrouble } from "../lib/access";
 import { modelWord } from "../lib/crew";
 import type { Writing } from "../lib/agui";
-import { stepStatus } from "../lib/standing";
 import { useTalk } from "../lib/talk";
+import { stepStatus, tellWhatStays } from "../lib/standing";
 import type { Conversation, Json, Message, Part, RunView } from "../lib/types";
 import { clock, count, money, span, t, with_ } from "../lib/words";
 import { Icon, type IconName } from "../ui/icons";
@@ -312,7 +312,7 @@ export function Talk({
           onClose={() => setAgain(null)}
           onDone={async (from, note, how) => {
             await act(async () => {
-              await call("runs.restart", { id: run, step: from, note, how, message: again.id });
+              tellWhatStays(await call("runs.restart", { id: run, step: from, note, how, message: again.id }));
               refresh("runs.", "talk.", "waits.", "overview");
               go("runs", run);
               // Not after a failure, or what was written would be lost.

@@ -38,6 +38,8 @@ pub struct State {
     pub skipped: Vec<String>,
     /// Left-out steps that have to run after all, before `at`.
     pub late: Vec<String>,
+    /// Steps that did so. They looked at a change that a later step had made, so they go with it.
+    pub caught: Vec<String>,
     pub loops: BTreeMap<String, u32>,
     pub feedback: BTreeMap<String, Vec<String>>,
     /// Conversations that go on when a step is done again, by step and agent.
@@ -442,11 +444,7 @@ impl Core {
                 }
                 st.at += 1;
                 self.db.tx(|t| {
-                    t.execute(
-                        "INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) \
-                         VALUES(?1, ?2, 1, 'skipped', ?3, ?4, ?4)",
-                        params![id, step.id, json!({"when": w}).to_string(), now()],
-                    )?;
+                    leave_out(t, id, step)?;
                     save_state(t, id, &st)
                 })?;
                 self.say(json!({"type": "run", "run": id}));
@@ -479,14 +477,18 @@ impl Core {
     }
 
     /// The newest commit of a run. Its branch may have been deleted after a merge, while the commits are still there.
-    pub(crate) fn work_left(&self, run: i64, repo: &std::path::Path, branch: &str) -> Result<Option<String>> {
-        if let Some(sha) = git::find(repo, &format!("refs/heads/{branch}")) {
+    /// Before a step has ended that is where the run began, and there is none when the work is gone.
+    pub(crate) fn work_left(&self, run: &Value, repo: &std::path::Path) -> Result<Option<String>> {
+        if let Some(sha) = git::find(repo, &format!("refs/heads/{}", text(&run["branch"]))) {
             return Ok(Some(sha));
         }
         let ends = self.db.rows(
             "SELECT end_sha FROM step_runs WHERE run_id = ?1 AND end_sha IS NOT NULL ORDER BY stale, id DESC",
-            [run],
+            [run["id"].as_i64()],
         )?;
+        if ends.is_empty() {
+            return Ok(git::find(repo, &text(&run["base_sha"])));
+        }
         Ok(ends.iter().find_map(|r| git::find(repo, r["end_sha"].as_str()?)))
     }
 
@@ -511,7 +513,7 @@ impl Core {
         // A tree that was lost is rebuilt from the branch, which still has every commit.
         let from = match run["base_sha"].is_string() {
             false => base.clone(),
-            true => match self.work_left(id, &path, &branch)? {
+            true => match self.work_left(run, &path)? {
                 Some(sha) => sha,
                 None if afresh => base.clone(),
                 None => bail!("the work of this run is gone from the repository. Start it over, or as new work"),
@@ -1319,6 +1321,7 @@ impl Core {
             let (run, _, mut st) = self.run(id)?;
             if !st.skipped.is_empty() && st.late.is_empty() && self.change(&run, snap)?["small"] == false {
                 st.late = std::mem::take(&mut st.skipped);
+                st.caught = st.late.clone();
                 self.db.tx(|t| {
                     audit(
                         t,
@@ -1414,6 +1417,16 @@ pub(crate) fn open_wait(
     Ok(w)
 }
 
+/// Its condition does not hold.
+pub(crate) fn leave_out(t: &Transaction, run: i64, step: &Step) -> Result<()> {
+    t.execute(
+        "INSERT INTO step_runs(run_id, step, attempt, status, output, started_at, ended_at) \
+         VALUES(?1, ?2, 1, 'skipped', ?3, ?4, ?4)",
+        params![run, step.id, json!({"when": step.when}).to_string(), now()],
+    )?;
+    Ok(())
+}
+
 /// Results from these steps on no longer count. They stay readable in the history.
 pub(crate) fn stale(t: &Transaction, run: i64, steps: &[Step]) -> Result<()> {
     for s in steps {
@@ -1442,6 +1455,8 @@ fn failed_step(
         let b = snap.pipeline.steps.iter().position(|s| s.id == to).context("`back_to` names a missing step")?;
         st.feedback.entry(to).or_default().push(format!("{} ({}):\n{message}", step.title(), step.id));
         stale(t, id, &snap.pipeline.steps[b..=idx])?;
+        // Those from there on come in their own order again.
+        st.caught.retain(|c| snap.pipeline.steps[..b].iter().any(|s| &s.id == c));
         // Steps that ran late do so again after the code step, if they are still needed.
         if !st.late.is_empty() {
             st.skipped = snap

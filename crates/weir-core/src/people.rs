@@ -43,6 +43,12 @@ fn never(s: &Step, ctx: &Value) -> bool {
     fixed && !expr::is_true(w, ctx).unwrap_or(true)
 }
 
+/// Where a step that is taken back began.
+struct Began {
+    sha: Option<String>,
+    stays: bool,
+}
+
 /// How to do a step again.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Redo {
@@ -536,21 +542,21 @@ impl Core {
         // The conversations as well: they read in the checkout that is set back now.
         let r = match self.hush_all(run).await {
             Ok(()) => self.go_back(run, from, note, how),
-            e => e,
+            Err(e) => Err(e),
         };
         if r.is_err() && !["running", "queued", "sleeping"].contains(&was["status"].as_str().unwrap_or("")) {
             // Nothing has changed, so it stays what it was.
             self.db.exec("UPDATE runs SET status = ?2 WHERE id = ?1", params![run, was["status"].as_str()])?;
         }
-        r?;
+        let stays = r?;
         self.drive(run);
         self.changed(run);
-        Ok(json!({"run": run}))
+        Ok(json!({"run": run, "stays": stays}))
     }
 
     /// The commit where nothing of the later steps is left: where the first of them began, as far as that is still in
-    /// the checkout. What a step in front of them has changed since then is kept.
-    fn began(&self, run: i64, (front, back): (&[Step], &[Step]), tree: &Path) -> Result<Option<String>> {
+    /// the checkout. What a step in front of them has changed since then is kept, except for those that `caught` up.
+    fn began(&self, run: i64, (front, back): (&[Step], &[Step]), caught: &[String], w: &Path) -> Result<Began> {
         let runs = self.db.rows(
             "SELECT step, start_sha, end_sha, stale FROM step_runs WHERE run_id = ?1 AND start_sha IS NOT NULL \
              ORDER BY id",
@@ -558,20 +564,26 @@ impl Core {
         )?;
         let is = |r: &Value, list: &[Step]| list.iter().any(|s| r["step"] == s.id.as_str());
         let changed = |r: &Value| r["end_sha"].is_string() && r["end_sha"] != r["start_sha"];
-        let kept = runs.iter().rposition(|r| r["stale"] == 0 && is(r, front) && changed(r)).map_or(0, |x| x + 1);
-        let first = |runs: &[Value]| {
-            let starts = runs.iter().filter(|r| is(r, back)).filter_map(|r| r["start_sha"].as_str());
-            starts.into_iter().find(|sha| git::holds(tree, sha)).map(str::to_string)
-        };
-        // A step that was left out at first may have changed something after these. Then its change goes with them.
-        Ok(first(&runs[kept..]).or_else(|| first(&runs[..kept])))
+        let own = |r: &Value| is(r, front) && !caught.iter().any(|c| r["step"] == c.as_str());
+        let kept = runs.iter().rposition(|r| r["stale"] == 0 && own(r) && changed(r)).map_or(0, |x| x + 1);
+        let (before, since) = runs.split_at(kept);
+        let mut starts = since.iter().filter(|r| is(r, back)).filter_map(|r| r["start_sha"].as_str());
+        Ok(Began {
+            sha: starts.find(|sha| git::holds(w, sha)).map(str::to_string),
+            // The step in front was changed on top of what these had done, so that cannot be taken out from under it.
+            stays: before
+                .iter()
+                .any(|r| is(r, back) && changed(r) && r["end_sha"].as_str().is_some_and(|sha| git::holds(w, sha))),
+        })
     }
 
-    fn go_back(&self, run: i64, from: &str, note: &str, how: Redo) -> Result<()> {
+    /// Whether code of the step is still there although it was to be taken back.
+    fn go_back(&self, run: i64, from: &str, note: &str, how: Redo) -> Result<bool> {
         let (r, snap, mut st) = self.run(run)?;
         let i = snap.pipeline.steps.iter().position(|s| s.id == from).context("no such step")?;
         let i = if how == Redo::Start { 0 } else { i };
-        let after_it = &snap.pipeline.steps[i..];
+        let (front, after_it) = snap.pipeline.steps.split_at(i);
+        let mut stays = false;
         if snap.repository.is_some() {
             self.prepare_tree(&r, &snap, how == Redo::Start)?;
             let (r, ..) = self.run(run)?;
@@ -579,7 +591,11 @@ impl Core {
                 let sha = match how {
                     // Only what a stopped step left lying about goes.
                     Redo::OnTop => Some(git::head(w.as_ref())?),
-                    Redo::Before => self.began(run, snap.pipeline.steps.split_at(i), w.as_ref())?,
+                    Redo::Before => {
+                        let b = self.began(run, (front, after_it), &st.caught, w.as_ref())?;
+                        stays = b.stays;
+                        b.sha
+                    }
                     Redo::Start => r["base_sha"].as_str().map(str::to_string),
                 };
                 if let Some(sha) = sha {
@@ -591,6 +607,10 @@ impl Core {
         st.at = i;
         st.late.clear();
         st.skipped.retain(|s| !ids.contains(&s.as_str()));
+        // What they said was about the change that is made anew. If that is large again, they come again.
+        let caught: Vec<&Step> = front.iter().filter(|s| st.caught.contains(&s.id)).collect();
+        st.skipped.extend(caught.iter().map(|s| s.id.clone()));
+        st.caught.clear();
         st.loops.clear();
         st.choices.retain(|c| !ids.contains(&c["step"].as_str().unwrap_or("")));
         for s in after_it {
@@ -627,6 +647,10 @@ impl Core {
                 params![run, now()],
             )?;
             stale(t, run, after_it)?;
+            for s in &caught {
+                stale(t, run, std::slice::from_ref(s))?;
+                leave_out(t, run, s)?
+            }
             audit(
                 t,
                 Some(run),
@@ -638,7 +662,8 @@ impl Core {
             t.execute("UPDATE runs SET status = 'running', error = NULL, ended_at = NULL WHERE id = ?1", [run])
                 .map(drop)
                 .map_err(Into::into)
-        })
+        })?;
+        Ok(stays)
     }
 
     pub fn open_waits(&self) -> Result<Vec<Value>> {

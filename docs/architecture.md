@@ -12,7 +12,7 @@ The window talks to the core through one function, `call(method, params)`, and o
 
 ## Files are the settings, SQLite is the record
 
-Pipelines, agents, rules and standards are files in `~/Weir`. A version of an agent that was used is never edited. Pressing **Deploy** resolves all of it into one snapshot, and a run reads nothing else. An agent that edits a rule halfway through changes nothing about its own run.
+Pipelines, agents, rules and standards are files in `~/Weir`. A version of an agent that was used is never edited. Pressing **Deploy** resolves all of it into one snapshot, and a run reads nothing else, except for which way its agents get to their model. An agent that edits a rule halfway through changes nothing about its own run.
 
 Runs, results, approvals, messages and logs are in SQLite, in the app's data folder.
 
@@ -23,7 +23,7 @@ Runs, results, approvals, messages and logs are in SQLite, in the app's data fol
 - After a crash, a step that was running starts again from the commit it began with. A step that changes something outside is marked *unclear* and goes to a person instead.
 - The process groups of children are recorded with their start time. The next start ends what is left of them before it does anything else.
 - One event starts one run: the event and the run are saved together, under a unique key.
-- Going back marks later results as stale. They stay readable and no longer count.
+- Going back marks later results as stale. They stay readable and no longer count. Steps that were left out because the change looked small, and caught up after it had grown, go with the step they looked at.
 - One process moves runs, whichever holds `engine.lock`. Others can only add to the queue.
 
 Why not an existing workflow engine? They bring a server to run next to the app, or replay code that has to be deterministic, and neither fits a list of steps on one laptop. The price is that these guarantees are ours to prove, so `crates/weir-cli/tests/crash.rs` kills the real process again and again.

@@ -1,6 +1,7 @@
 // Where each step of a run stands. The bar, the map and the list of runs all go by this file,
 // so that they can never tell different stories.
 import type { IconName } from "../ui/icons";
+import { toast } from "./core";
 import type { AgentRun, Message, RunRow, RunView, Step } from "./types";
 import { span, t } from "./words";
 
@@ -153,3 +154,14 @@ export const waitWord = (w: { kind: string; payload?: any; status?: string }): [
       return ["alert", t("멈춤, 어떻게 할지 정하기", "Stuck, decide what to do"), "#b42318"];
   }
 };
+
+/** After going back: says so when code of the step could not be taken out. */
+export const tellWhatStays = (r?: { stays?: boolean }) =>
+  r?.stays &&
+  toast(
+    t(
+      "앞 스텝이 그 위에서 고쳐서, 이 스텝이 전에 쓴 코드가 일부 남아 있습니다. 모두 버리려면 앞 스텝부터 되돌리세요.",
+      "Some code this step wrote before is still there, because a step in front was changed on top of it. To drop all of it, take the step in front back.",
+    ),
+    "bad",
+  );

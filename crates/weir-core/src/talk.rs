@@ -54,7 +54,6 @@ struct Answer {
     proposal: Option<Value>,
     cost: Option<f64>,
     tokens: u64,
-    access: String,
 }
 
 impl Core {
@@ -290,7 +289,6 @@ impl Core {
             proposal: offer(&d.result, doc.as_ref(), step, approval.is_some()),
             cost: d.cost_usd,
             tokens: d.tokens,
-            access: d.access,
         })
     }
 
@@ -355,8 +353,8 @@ impl Core {
         if dir.join(".git").exists() {
             return Code::Here;
         }
-        let (id, path) = (run["id"].as_i64().unwrap(), crate::sandbox::expand(&repo.path));
-        let left = self.work_left(id, &path, &text(&run["branch"])).unwrap_or_default();
+        let path = crate::sandbox::expand(&repo.path);
+        let left = self.work_left(run, &path).unwrap_or_default();
         let sha = left.or_else(|| git::find(&path, &text(&run["base_sha"])));
         if sha.is_some_and(|sha| git::add_look(&path, &dir, &sha).is_ok()) {
             return Code::Here;
@@ -532,13 +530,12 @@ impl Core {
         if !text.is_empty() {
             self.event(to.run, m, json!({"type": "TEXT_MESSAGE_END", "messageId": m.to_string()}))
         }
-        let (proposal, cost, tokens, access) = answer.map_or((None, None, 0, None), |a| {
-            (a.proposal.map(|p| p.to_string()), a.cost, a.tokens as i64, Some(a.access))
-        });
+        let (proposal, cost, tokens) =
+            answer.map_or((None, None, 0), |a| (a.proposal.map(|p| p.to_string()), a.cost, a.tokens as i64));
         let kept = self.db.exec(
             "UPDATE messages SET status = ?2, body = ?3, proposal = ?4, parts = ?5, cost_usd = ?6, tokens = ?7, \
-             access = ?8, ended_at = ?9 WHERE id = ?1",
-            params![m, status, body, proposal, Value::Array(parts).to_string(), cost, tokens, access, now()],
+             ended_at = ?8 WHERE id = ?1",
+            params![m, status, body, proposal, Value::Array(parts).to_string(), cost, tokens, now()],
         );
         if let Err(e) = kept {
             last = ids("RUN_ERROR");

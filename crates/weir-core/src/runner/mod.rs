@@ -100,8 +100,6 @@ pub struct Done {
     pub tokens: u64,
     /// `tokens` counts the whole conversation so far and not only this turn.
     pub all_turns: bool,
-    /// Which way to the model has to pay for it.
-    pub access: String,
 }
 
 pub async fn run(job: AgentJob<'_>, ext: Option<&Extension>, demo: &Value, key: &str) -> Result<Done, Trouble> {

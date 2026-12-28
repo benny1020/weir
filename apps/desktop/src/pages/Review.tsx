@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { call, go, refresh, useAction, useCore, useKept, useTick } from "../lib/core";
-import { stepStatus, waitWord } from "../lib/standing";
+import { stepStatus, tellWhatStays, waitWord } from "../lib/standing";
 import type { Artifact, Json, RunView, Wait } from "../lib/types";
 import { ago, t } from "../lib/words";
 import { Icon } from "../ui/icons";
@@ -175,7 +175,7 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
     answering = view.messages.some((m) => m.status === "pending" && m.step === p.chat_with);
   const decide = (decision: Json) =>
     run(async () => {
-      await call("waits.decide", { id: wait.id, decision });
+      tellWhatStays(await call("waits.decide", { id: wait.id, decision }));
       setDialog("");
       refresh("waits.", "runs.", "overview");
     });
@@ -815,7 +815,7 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
     [busy, run] = useAction();
   const decide = (decision: Json) =>
     run(async () => {
-      await call("waits.decide", { id: wait.id, decision });
+      tellWhatStays(await call("waits.decide", { id: wait.id, decision }));
       refresh("waits.", "runs.", "overview");
     });
   const name = step.name || step.id,

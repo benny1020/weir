@@ -619,8 +619,11 @@ impl Core {
             &demo_key,
         )
         .await;
-        if let Ok(d) = &mut out {
-            d.access = access.id().into()
+        if let Some(usd) = out.as_ref().ok().and_then(|d| d.cost_usd).filter(|usd| *usd > 0.0) {
+            self.db.exec(
+                "INSERT INTO spent(at, access, run_id, usd) VALUES(?1, ?2, ?3, ?4)",
+                params![now(), access.id(), id, usd],
+            )?;
         }
         if let Ok(d) = &mut out
             && d.all_turns
@@ -648,9 +651,8 @@ impl Core {
                     params![s.sr, cost, tokens],
                 )?;
                 t.execute(
-                    "UPDATE agent_runs SET cost_usd = coalesce(cost_usd, 0) + ?2, tokens = tokens + ?3, access = ?4 \
-                     WHERE id = ?1",
-                    params![q.ar, cost, tokens, d.access],
+                    "UPDATE agent_runs SET cost_usd = coalesce(cost_usd, 0) + ?2, tokens = tokens + ?3 WHERE id = ?1",
+                    params![q.ar, cost, tokens],
                 )
                 .map_err(Into::into)
             })?;
@@ -676,9 +678,7 @@ impl Core {
         let Some(max) = a.monthly_usd() else { return Ok(None) };
         let from = chrono::Utc::now().format("%Y-%m-01").to_string();
         let used = self.db.row(
-            "SELECT coalesce(sum(cost_usd), 0.0) AS usd FROM ( \
-             SELECT cost_usd FROM agent_runs WHERE access = ?1 AND started_at >= ?2 \
-             UNION ALL SELECT cost_usd FROM messages WHERE access = ?1 AND created_at >= ?2)",
+            "SELECT coalesce(sum(usd), 0.0) AS usd FROM spent WHERE access = ?1 AND at >= ?2",
             params![a.id(), from],
         )?;
         let used = used.and_then(|r| r["usd"].as_f64()).unwrap_or(0.0);

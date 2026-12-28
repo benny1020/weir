@@ -70,14 +70,17 @@ async fn the_way_to_the_model_is_changed_in_one_place() {
     assert_eq!(d.given()[1], "top-secret-key|https://llm.example.com");
     let args = std::fs::read_to_string(d.tool.path().join("args")).unwrap();
     assert!(args.contains("--model company-opus") && !args.contains("top-secret-key"), "{args}");
-    let paid = d.lab.core.db.row("SELECT access FROM agent_runs WHERE run_id = ?1", [id]).unwrap().unwrap();
-    assert_eq!(paid["access"], "gate");
+    let paid = d.lab.core.db.rows("SELECT access, usd FROM spent WHERE run_id = ?1", [id]).unwrap();
+    assert_eq!(paid, [json!({"access": "gate", "usd": 0.6})]);
 
     // And back. Asking about the earlier run goes the new way too.
     d.choose("login").await;
     work().await;
     let a = d.lab.answer(d.lab.say(id, "look", "Why?", None).unwrap()).await;
-    assert_eq!((a["status"].as_str(), a["access"].as_str()), (Some("ready"), Some("login")), "{a:#}");
+    assert_eq!(a["status"], "ready", "{a:#}");
+    let paid = d.lab.core.db.rows("SELECT access FROM spent ORDER BY id", []).unwrap();
+    let paid: Vec<_> = paid.iter().filter_map(|p| p["access"].as_str()).collect();
+    assert_eq!(paid, ["login", "gate", "login", "login"]);
     assert_eq!(d.given()[2..], ["|", "|"]);
     let settings = std::fs::read_to_string(d.lab.core.ws.home.join("weir.yml")).unwrap();
     assert!(!settings.contains("top-secret-key") && !settings.contains("access:"), "{settings}");

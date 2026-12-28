@@ -70,17 +70,24 @@ ALTER TABLE messages ADD COLUMN parts TEXT;
 ALTER TABLE messages ADD COLUMN cost_usd REAL;
 ALTER TABLE messages ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE messages ADD COLUMN ended_at TEXT;
-ALTER TABLE messages ADD COLUMN access TEXT;
 ALTER TABLE agent_runs ADD COLUMN session_tokens INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE agent_runs ADD COLUMN access TEXT;
-UPDATE agent_runs SET access = (SELECT json_extract(r.snapshot, '$.agents.\"' || agent_runs.agent || '\".connection') \
-    FROM runs r WHERE r.id = agent_runs.run_id);
 UPDATE messages SET agent = (SELECT json_extract(s.value, '$.agents[0].use') FROM runs r, \
     json_each(r.snapshot, '$.pipeline.steps') s WHERE r.id = messages.run_id \
     AND json_extract(s.value, '$.id') = messages.step);
 CREATE INDEX messages_run ON messages(run_id, step, agent);
 CREATE INDEX runs_pipeline ON runs(pipeline, id);
 CREATE INDEX audit_run ON audit(run_id);
+",
+    // What every call to a model has cost, and which way to it has paid.
+    "
+CREATE TABLE spent(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, access TEXT NOT NULL, \
+    run_id INTEGER NOT NULL, usd REAL NOT NULL);
+INSERT INTO spent(at, access, run_id, usd) SELECT c.at, \
+    coalesce(json_extract(r.snapshot, '$.agents.\"' || c.agent || '\".connection'), 'login'), c.run_id, c.usd FROM ( \
+    SELECT started_at AS at, agent, run_id, cost_usd AS usd FROM agent_runs \
+    UNION ALL SELECT created_at, agent, run_id, cost_usd FROM messages) c JOIN runs r ON r.id = c.run_id \
+    WHERE c.usd > 0 ORDER BY c.at;
+CREATE INDEX spent_access ON spent(access, at);
 ",
 ];
 
@@ -205,6 +212,32 @@ mod tests {
         let s = Store::open(&path).unwrap();
         assert_eq!(s.row("SELECT agent FROM messages", []).unwrap().unwrap()["agent"], "architect");
         assert!(path.with_extension("v1.bak").exists(), "no copy was kept");
+    }
+
+    #[test]
+    fn what_was_spent_before_is_counted_under_its_connection() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("weir.db");
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(&SCHEMA[..2].concat()).unwrap();
+        c.pragma_update(None, "user_version", 2).unwrap();
+        c.execute_batch(
+            "INSERT INTO runs(pipeline, number, title, status, source, inputs, state, snapshot, created_at) \
+             VALUES('p', 1, 'x', 'done', 'manual', '{}', '{}', '{\"agents\": {\"a@1\": {\"connection\": \"gate\"}, \
+             \"b@1\": {}}}', 't'); \
+             INSERT INTO step_runs(run_id, step, attempt, status, started_at) VALUES(1, 's', 1, 'done', 't'); \
+             INSERT INTO agent_runs(step_run_id, run_id, step, agent, status, model, prompt, system, started_at, \
+             cost_usd) VALUES(1, 1, 's', 'a@1', 'done', '', '', '', '2026-12-01', 2.0), \
+             (1, 1, 's', 'b@1', 'done', '', '', '', '2026-12-02', 1.0); \
+             INSERT INTO messages(run_id, step, agent, role, body, status, created_at, cost_usd) \
+             VALUES(1, 's', 'a@1', 'agent', '', 'ready', '2026-12-03', 0.5);",
+        )
+        .unwrap();
+        drop(c);
+        let s = Store::open(&path).unwrap();
+        let by = s.rows("SELECT access, sum(usd) AS usd FROM spent GROUP BY access ORDER BY access", []).unwrap();
+        assert_eq!((by[0]["access"].as_str(), by[0]["usd"].as_f64()), (Some("gate"), Some(2.5)), "{by:?}");
+        assert_eq!((by[1]["access"].as_str(), by[1]["usd"].as_f64()), (Some("login"), Some(1.0)), "{by:?}");
     }
 
     #[test]

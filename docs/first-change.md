@@ -75,7 +75,7 @@ To go back without talking, press a step and choose **Go back here**. There are 
 | Take this step back and do it again | what changed from this step on is thrown away | starts afresh |
 | Throw everything away and start over | the branch is emptied | everyone starts afresh |
 
-Either way the checks and approvals after it happen again. What was merged or changed outside is not undone, so start new work in that case.
+Either way the checks and approvals after it happen again. So do steps in front of it that were left out at first and caught up later, when the new change is large as well. If a step in front was changed on top of the code of this one, that code cannot be taken out from under it. It stays, and you are told. What was merged or changed outside is not undone, so start new work in that case.
 
 Talking costs model time as well. It is shown apart from the cost of the run.
 

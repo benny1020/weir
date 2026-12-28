@@ -53,34 +53,50 @@ async fn a_deleted_branch_does_not_take_the_work_with_it() {
     assert_eq!(l.on_branch(id), "src/c.txt src/order.txt");
 }
 
-/// Steps that a small change left out are caught up when it grows, so they come after the step that is taken back.
+/// Steps that a small change left out are caught up when it grows. They looked at the change of the step that is taken
+/// back, so they go with it, and come again when the new change is large as well.
 #[tokio::test]
-async fn a_step_is_taken_back_also_when_others_caught_up_after_it() {
+async fn a_step_is_taken_back_with_those_that_caught_up_after_it() {
     let short = r#"
 version: 1
 name: Short
 repository: shop
 steps:
   - { id: impact, use: core/agent, agents: [architect@1] }
-  - { id: review, use: core/agent, agents: [reviewer@1], when: "${{ !change.small }}" }
+  - { id: review, use: core/agent, agents: [reviewer@1], save_as: src/review.md, when: "${{ !change.small }}" }
+  - { id: plan, use: core/approval, show: [impact], when: "${{ !change.small }}" }
   - { id: dev, use: core/agent, writes: code, agents: [developer@1] }
+  - { id: tests, use: core/command, with: { run: "true" } }
   - { id: final, use: core/approval, show: [dev], seats: risk }
 "#;
     let small = json!([{"path": "src/order.txt", "change": "modify", "why": ""}]);
     let script = json!({
         "impact": [{"result": {"title": "Impact", "conclusion": "Small.", "body": "", "files": small}}],
         "review": [votes("pass", "ok")],
-        "dev": [adds("src/pay/card.txt"), adds("src/other.txt")],
+        "dev": [adds("src/pay/card.txt"), adds("src/other.txt"), adds("src/pay/bank.txt")],
     });
     let l = Lab::new(short, script).await;
     let id = l.start("Typo");
     l.through(id).await;
     let order = l.steps(id);
     let at = |s: &str| order.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s} is not in {order:?}"));
-    assert!(at("dev:done") < at("review:done"), "nothing was caught up: {order:?}");
-    l.core.restart(id, "dev", "Another way", Redo::Before).await.unwrap();
+    assert!(at("dev:done") < at("review:done") && at("review:done") < at("tests:done"), "{order:?}");
+    assert_eq!(l.on_branch(id), "src/order.txt src/pay/card.txt src/review.md");
+
+    // Small this time, so nobody has to look at the plan. Nothing of the first try is left.
+    let r = l.core.restart(id, "dev", "Another way", Redo::Before).await.unwrap();
+    assert_eq!(r["stays"], false);
     l.through(id).await;
     assert_eq!(l.on_branch(id), "src/order.txt src/other.txt");
+    let now: Vec<String> = l.steps(id).into_iter().filter(|s| !s.ends_with('~')).collect();
+    assert_eq!(now, ["impact:done", "review:skipped", "plan:skipped", "dev:done", "tests:done", "final:done"]);
+
+    // Large again: the review and the approval of the plan come again.
+    l.core.restart(id, "dev", "The bank too", Redo::Before).await.unwrap();
+    l.through(id).await;
+    assert_eq!(l.on_branch(id), "src/order.txt src/pay/bank.txt src/review.md");
+    let now: Vec<String> = l.steps(id).into_iter().filter(|s| !s.ends_with('~')).collect();
+    assert!(now.contains(&"review:done".into()) && now.contains(&"plan:done".into()), "{now:?}");
 }
 
 /// What a step in front of it has changed in the meantime is not thrown away.
@@ -96,18 +112,20 @@ steps:
 "#;
     let script = json!({
         "api": [adds("src/api1.txt"), adds("src/api2.txt")],
-        "page": [adds("src/page1.txt"), adds("src/page2.txt"), adds("src/page3.txt")],
+        "page": [adds("src/page1.txt"), adds("src/page2.txt"), adds("src/page3.txt"), adds("src/page4.txt")],
     });
     let l = Lab::new(two, script).await;
     let id = l.start("Both");
     l.through(id).await;
-    l.core.restart(id, "page", "Another page", Redo::Before).await.unwrap();
+    let r = l.core.restart(id, "page", "Another page", Redo::Before).await.unwrap();
+    assert_eq!(r["stays"], false);
     l.through(id).await;
     assert_eq!(l.on_branch(id), "src/api1.txt src/order.txt src/page2.txt");
     l.core.restart(id, "api", "More", Redo::OnTop).await.unwrap();
     l.through(id).await;
-    l.core.restart(id, "page", "Yet another", Redo::Before).await.unwrap();
+    // The second version of the interface was written on top of the page, which cannot be taken out from under it.
+    let r = l.core.restart(id, "page", "Yet another", Redo::Before).await.unwrap();
+    assert_eq!(r["stays"], true, "nobody was told");
     l.through(id).await;
-    let files = l.on_branch(id);
-    assert!(files.contains("api1") && files.contains("api2"), "{files}");
+    assert_eq!(l.on_branch(id), "src/api1.txt src/api2.txt src/order.txt src/page2.txt src/page4.txt");
 }
