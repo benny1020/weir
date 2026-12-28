@@ -43,6 +43,9 @@ fn never(s: &Step, ctx: &Value) -> bool {
     fixed && !expr::is_true(w, ctx).unwrap_or(true)
 }
 
+const UNDONE: &str = "Your last try did not finish, so the files were set back to how they were before it. \
+    What you changed in it is not there any more.";
+
 /// Where a step that is taken back began.
 struct Began {
     sha: Option<String>,
@@ -538,7 +541,10 @@ impl Core {
             bail!("the run has not come to this step yet")
         }
         self.db.exec("UPDATE runs SET status = 'paused' WHERE id = ?1", [run])?;
-        self.halt(run).await;
+        if !self.halt(run).await {
+            // It would set the files back to where it began, after they were set back to somewhere else.
+            bail!("the step that is going on has not stopped yet. The run is paused, so try again in a moment")
+        }
         // The conversations as well: they read in the checkout that is set back now.
         let r = match self.hush_all(run).await {
             Ok(()) => self.go_back(run, from, note, how),
@@ -605,8 +611,12 @@ impl Core {
         }
         let ids: Vec<&str> = after_it.iter().map(|s| s.id.as_str()).collect();
         st.at = i;
-        st.late.clear();
         st.skipped.retain(|s| !ids.contains(&s.as_str()));
+        for s in std::mem::take(&mut st.late) {
+            if !st.caught.contains(&s) {
+                st.caught.push(s)
+            }
+        }
         // What they said was about the change that is made anew. If that is large again, they come again.
         let caught: Vec<&Step> = front.iter().filter(|s| st.caught.contains(&s.id)).collect();
         st.skipped.extend(caught.iter().map(|s| s.id.clone()));
@@ -630,6 +640,14 @@ impl Core {
             )?;
             let mine: std::collections::BTreeMap<_, _> =
                 mine.iter().map(|a| (text(&a["agent"]), text(&a["session"]))).collect();
+            let last = self.db.row(
+                "SELECT status FROM step_runs WHERE run_id = ?1 AND step = ?2 ORDER BY id DESC LIMIT 1",
+                params![run, step.id],
+            )?;
+            if step.writes_code() && !mine.is_empty() && last.is_some_and(|l| l["status"] != "done") {
+                // The conversation remembers changes that are no longer there.
+                st.feedback.entry(step.id.clone()).or_default().push(UNDONE.into())
+            }
             if !mine.is_empty() {
                 st.resume.insert(step.id.clone(), mine);
             }

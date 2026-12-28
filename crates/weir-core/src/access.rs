@@ -2,8 +2,9 @@
 //!
 //! A runner only knows [`Access`]. It asks what a model is called and whether there is an endpoint of its own, and
 //! never which of the ways it is. So a way can be exchanged for another one without touching a runner, a step or a
-//! pipeline. For one more way, such as a cloud provider or a company's vault, write a type that implements [`Access`]
-//! and name it in [`of`].
+//! pipeline. For one more way that ends in an address and a key, such as a company's vault, write a type that
+//! implements [`Access`] and name it in [`of`]. One that signs its requests, as cloud providers do, needs a kind of
+//! [`Endpoint`] of its own, and a line in each runner that can use it.
 
 use crate::model::{Agent, Connection, Settings};
 use crate::runner::tools;

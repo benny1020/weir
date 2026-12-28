@@ -8,11 +8,12 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::{P, tempdir};
-use crate::access::{self, Access, ApiKey, AppLogin};
+use crate::access;
 use crate::check::valid_id;
 use crate::engine::Core;
 use crate::git;
 use crate::model::*;
+use crate::proc::Redact;
 use crate::runner::{self, tools};
 
 impl Core {
@@ -81,25 +82,21 @@ impl Core {
         json!([claude, codex])
     }
 
-    /// One short question to a model through a connection, to see that it answers.
+    /// One short question to a model, through a connection or the tool's own sign-in, to see that it answers.
     pub(super) async fn try_model(self: &Arc<Self>, p: &P<'_>) -> Result<Value> {
-        let access: Box<dyn Access> = match p.0.get("connection").filter(|c| c.is_object()) {
-            None => Box::new(AppLogin),
-            Some(c) => {
-                let c: Connection = serde_json::from_value(c.clone())?;
-                Box::new(match p.o("key") {
-                    Some(k) => ApiKey::new(c, Some(k.into())),
-                    None => ApiKey::saved(&c, self.secrets.as_ref()),
-                })
-            }
-        };
         let a = Agent {
             name: "test".into(),
             runner: p.s("runner")?.into(),
             model: p.o("model").unwrap_or("").into(),
             effort: Some("low".into()),
+            connection: Some(p.o("connection").unwrap_or(access::LOGIN).into()),
             ..Default::default()
         };
+        let access = match access::of(&a, &self.ws.settings()?, self.secrets.as_ref()) {
+            Ok(access) => access,
+            Err(why) => return Ok(json!({"ok": false, "kind": "sign-in", "error": why})),
+        };
+        let hide = Redact::new(access.endpoint().map(|e| e.key.into()));
         let dir = tempdir()?;
         let walls = crate::sandbox::Walls {
             tree: dir.clone(),
@@ -140,7 +137,7 @@ impl Core {
         let _ = std::fs::remove_dir_all(dir);
         Ok(match r {
             Ok(d) => json!({"ok": true, "tokens": d.tokens, "cost_usd": d.cost_usd}),
-            Err(t) => json!({"ok": false, "kind": t.code(), "error": t.to_string()}),
+            Err(t) => json!({"ok": false, "kind": t.code(), "error": hide.text(&t.to_string())}),
         })
     }
 

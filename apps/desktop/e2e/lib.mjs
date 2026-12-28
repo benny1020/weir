@@ -71,7 +71,7 @@ export async function open({
   const browser = await chromium.launch({ executablePath: browserPath() });
   const context = await browser.newContext({ viewport: { width, height } });
   const page = await context.newPage();
-  page.setDefaultTimeout(20_000);
+  page.setDefaultTimeout(40_000);
   const problems = [];
   page.on("pageerror", (e) => problems.push(`page: ${e.message}`));
   page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));

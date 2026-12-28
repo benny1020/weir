@@ -63,7 +63,7 @@ With a GitHub repository, the pull request is open and its checks have passed be
 
 Press an agent on the map to talk with it.
 
-- Ask freely, such as "Why did you do it this way?". The agent goes on in the session it had, and reads the code again when it needs to. While you talk it cannot change files or use MCP servers.
+- Ask freely, such as "Why did you do it this way?". The agent goes on in the session it had, and reads the code again when it needs to. While you talk it cannot change files or use MCP servers. An answer from Claude Code appears as it is written, one from Codex all at once when it is done.
 - When something should change, the answer comes with **A change it offers**. **Change it in this step** goes back to the same run. **Start as new work** opens a new request that is already filled in.
 - An agent that failed can tell you why.
 

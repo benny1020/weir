@@ -111,6 +111,8 @@ pub struct Core {
     awake: Mutex<Option<std::process::Child>>,
 }
 
+const CUT_OFF: &str = "This step was cut off while it was changing something outside. Check whether it went through.";
+
 /// Lets the Mac sleep again when Weir goes away.
 impl Drop for Core {
     fn drop(&mut self) {
@@ -276,15 +278,7 @@ impl Core {
                     params![sr, now()],
                 )?;
                 if effect && s["run_status"] == "running" {
-                    open_wait(
-                        t,
-                        run,
-                        step.unwrap(),
-                        "unclear",
-                        json!({"message": "The app closed while this step was changing something outside. \
-                            Check whether it went through."}),
-                        None,
-                    )?;
+                    open_wait(t, run, step.unwrap(), "unclear", json!({"message": CUT_OFF}), None)?;
                 }
                 Ok(())
             })?;
@@ -465,6 +459,9 @@ impl Core {
                     return Ok(());
                 }
                 _ => {
+                    if self.unclear(id, step)? {
+                        return self.ask_whether_it_went(&run, step);
+                    }
                     let sr = self.begin(&run, step)?;
                     self.say(json!({"type": "run", "run": id}));
                     let out = self.perform(&run, &snap, &st, step, &ctx, sr, token).await?;
@@ -474,6 +471,21 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// Whether this step was cut off while it was changing something outside, and nobody has said yet how that went.
+    fn unclear(&self, run: i64, step: &Step) -> Result<bool> {
+        let last = self.db.row(
+            "SELECT status FROM step_runs WHERE run_id = ?1 AND step = ?2 AND stale = 0 ORDER BY id DESC LIMIT 1",
+            params![run, step.id],
+        )?;
+        Ok(last.is_some_and(|l| l["status"] == "unclear"))
+    }
+    fn ask_whether_it_went(&self, run: &Value, step: &Step) -> Result<()> {
+        let id = run["id"].as_i64().unwrap();
+        let w = self.db.tx(|t| open_wait(t, id, step, "unclear", json!({"message": CUT_OFF}), None))?;
+        self.asked(&run["title"], id, w, "unclear");
+        Ok(())
     }
 
     /// The newest commit of a run. Its branch may have been deleted after a merge, while the commits are still there.
@@ -1210,7 +1222,7 @@ impl Core {
         // Once the step has an outcome, the next try starts a conversation of its own.
         st.resume.remove(&step.id);
         let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
-        let observe = step.mode == Some(Mode::Observe);
+        let (observe, effect) = (step.mode == Some(Mode::Observe), self.changes_outside(snap, step));
         let mut told: Option<(i64, &str)> = None;
         let more = self.db.tx(|t| {
             let close = |status: &str, output: Option<&Value>, error: Option<&str>| {
@@ -1220,16 +1232,18 @@ impl Core {
                     params![sr, status, output.map(Value::to_string), error, sha, now()],
                 )
             };
+            if matches!(out, Outcome::Cancelled) {
+                // Whether it still went out is not known, so the next start asks a person before it is done again.
+                close(if effect { "unclear" } else { "cancelled" }, None, None)?;
+                return Ok(false);
+            }
             // Stopped or paused in the same moment: only a finished step still counts.
             if run["status"] != "running" && !matches!(out, Outcome::Done { failed: None, .. }) {
                 close("cancelled", None, None)?;
                 return Ok(false);
             }
             match out {
-                Outcome::Cancelled => {
-                    close("cancelled", None, None)?;
-                    Ok(false)
-                }
+                Outcome::Cancelled => unreachable!("dealt with above"),
                 Outcome::Sleep { seconds, reason } => {
                     t.execute(
                         "UPDATE step_runs SET status = 'sleeping', output = ?2, wake_at = ?3 WHERE id = ?1",
@@ -1351,16 +1365,17 @@ impl Core {
         Ok(())
     }
 
-    /// Stop whatever is running for this run and wait until it has let go.
-    pub async fn halt(&self, run: i64) {
-        let Some(token) = self.live().get(&run).cloned() else { return };
+    /// Stop whatever is running for this run and wait until it has let go. False when it has not after ten seconds.
+    pub async fn halt(&self, run: i64) -> bool {
+        let Some(token) = self.live().get(&run).cloned() else { return true };
         token.cancel();
         for _ in 0..200 {
             if !self.live().contains_key(&run) {
-                return;
+                return true;
             }
             tokio::time::sleep(Duration::from_millis(50)).await
         }
+        false
     }
 }
 

@@ -919,8 +919,8 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
                 <>
                   <p style={{ color: "var(--ink2)" }}>
                     {t(
-                      "앱이 꺼진 순간 밖에 무언가를 보내던 중이었습니다. 두 번 보내지 않도록 멈췄습니다. 실제로 됐는지 확인해 주세요.",
-                      "The app closed while it was sending something. It stopped so that nothing is sent twice. Please check whether it went through.",
+                      "멈춘 순간 밖에 무언가를 보내던 중이었습니다. 두 번 보내지 않도록 기다리고 있습니다. 실제로 됐는지 확인해 주세요.",
+                      "It was cut off while it was sending something, and waits so that nothing is sent twice. Please check whether it went through.",
                     )}
                   </p>
                   <div className="row wrap">

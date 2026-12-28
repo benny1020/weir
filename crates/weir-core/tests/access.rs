@@ -140,3 +140,18 @@ async fn a_choice_has_to_fit_and_goes_with_its_connection() {
     d.lab.until(id, "done").await;
     assert_eq!(d.given(), ["|"]);
 }
+
+#[tokio::test]
+async fn a_key_is_not_repeated_in_an_error() {
+    let d = Desk::new().await;
+    d.save("gate", json!({}), Some("top-secret-key")).await;
+    d.choose("gate").await;
+    let said = json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
+        "result": "the gateway does not know top-secret-key"});
+    std::fs::write(d.tool.path().join("answer.json"), format!("{said}\n")).unwrap();
+    let id = d.lab.start("Look");
+    let w = d.lab.asked(id, "failed").await;
+    let kept = d.lab.core.db.rows("SELECT * FROM agent_runs", []).unwrap();
+    assert!(w.to_string().contains("•••") && !w.to_string().contains("top-secret-key"), "{w:#}");
+    assert!(!json!(kept).to_string().contains("top-secret-key"));
+}

@@ -32,11 +32,17 @@ test("work starts in any repository with a pipeline that is already there", asyn
       await call("repositories.save", { id: name, repository: { name, path, base: "main", commands } });
     }
     await p.reload();
+    assert.equal(await p.getByLabel("어떤 방식으로 할까요?").inputValue(), "development");
+    assert.equal(await p.getByText("사람 승인 없이", { exact: false }).count(), 0);
     const repository = p.getByLabel("어느 레포지토리에서 할까요?");
     await repository.selectOption("shop");
     // It says what the pipeline will miss before anything is started.
     await p.getByLabel("어떤 방식으로 할까요?").selectOption("anthropic-process");
     await p.getByText("이 레포지토리에 test 명령이 없습니다.").waitFor();
+    await p.getByLabel("무엇이 바뀌면 좋겠나요?").fill("부분 환불을 추가해 주세요");
+    assert.equal(await w.button("시작").isEnabled(), false);
+    // Who approves is said before it starts, and the team standard asks for every change.
+    await p.getByText("위험이 낮은 변경이 사람 승인 없이 병합까지 갑니다", { exact: false }).waitFor();
     await repository.selectOption("bank");
     await p.getByText("이 레포지토리에 test 명령이 없습니다.").waitFor({ state: "detached" });
 

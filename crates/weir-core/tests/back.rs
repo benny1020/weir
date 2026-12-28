@@ -99,6 +99,58 @@ steps:
     assert!(now.contains(&"review:done".into()) && now.contains(&"plan:done".into()), "{now:?}");
 }
 
+/// The approval of a plan that turned out larger than expected is not lost by going back while it is asked for.
+#[tokio::test]
+async fn an_approval_that_caught_up_is_asked_for_again() {
+    let short = r#"
+version: 1
+name: Short
+repository: shop
+steps:
+  - { id: impact, use: core/agent, agents: [architect@1] }
+  - { id: plan, use: core/approval, show: [impact], when: "${{ !change.small }}" }
+  - { id: dev, use: core/agent, writes: code, agents: [developer@1] }
+  - { id: final, use: core/approval, show: [dev] }
+"#;
+    for how in [Redo::OnTop, Redo::Before] {
+        let small = json!([{"path": "src/order.txt", "change": "modify", "why": ""}]);
+        let script = json!({
+            "impact": [{"result": {"title": "Impact", "conclusion": "Small.", "body": "", "files": small}}],
+            "dev": [adds("src/pay/card.txt"), adds("src/pay/more.txt")],
+        });
+        let l = Lab::new(short, script).await;
+        let id = l.start("Typo");
+        assert_eq!(l.asked(id, "approval").await["step"], "plan");
+        l.core.restart(id, "dev", "Another way", how).await.unwrap();
+        let w = l.asked(id, "approval").await;
+        assert_eq!(w["step"], "plan", "{:?}", l.steps(id));
+        l.approve(&w, json!({})).await.unwrap();
+        l.through(id).await;
+    }
+}
+
+/// An agent that goes on in its conversation remembers changes that were set back when its try failed.
+#[tokio::test]
+async fn an_agent_is_told_that_an_unfinished_try_is_gone() {
+    let one = "version: 1\nname: One\nrepository: shop\nsteps:\n  - { id: dev, use: core/agent, writes: code, agents: [developer@1] }\n";
+    let mut lost = adds("src/half.txt");
+    lost["error"] = "the model is overloaded".into();
+    let l = Lab::new(one, json!({"dev": [adds("src/a.txt"), lost]})).await;
+    let id = l.start("Add a");
+    l.through(id).await;
+    let told = |n: usize| {
+        let all = l.core.db.rows("SELECT prompt FROM agent_runs WHERE run_id = ?1 ORDER BY id", [id]).unwrap();
+        all[n]["prompt"].as_str().unwrap().contains("What you changed in it is not there")
+    };
+    l.core.restart(id, "dev", "More", Redo::OnTop).await.unwrap();
+    l.asked(id, "failed").await;
+    assert!(!told(1));
+    l.core.restart(id, "dev", "", Redo::OnTop).await.unwrap();
+    l.asked(id, "failed").await;
+    assert!(told(2));
+    assert_eq!(l.on_branch(id), "src/a.txt src/order.txt");
+}
+
 /// What a step in front of it has changed in the meantime is not thrown away.
 #[tokio::test]
 async fn a_step_is_taken_back_without_the_work_in_front_of_it() {

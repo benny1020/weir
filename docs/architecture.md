@@ -20,7 +20,7 @@ Runs, results, approvals, messages and logs are in SQLite, in the app's data fol
 
 `engine.rs` is one loop. Read where the run stands, do the next step, then **save its result and move on in the same transaction**. Memory can be lost at any time.
 
-- After a crash, a step that was running starts again from the commit it began with. A step that changes something outside is marked *unclear* and goes to a person instead.
+- After a crash, a step that was running starts again from the commit it began with. A step that changes something outside is marked *unclear* and goes to a person instead. The same holds when a pause cuts it off.
 - The process groups of children are recorded with their start time. The next start ends what is left of them before it does anything else.
 - One event starts one run: the event and the run are saved together, under a unique key.
 - Going back marks later results as stale. They stay readable and no longer count. Steps that were left out because the change looked small, and caught up after it had grown, go with the step they looked at.
@@ -39,7 +39,7 @@ Why not an existing workflow engine? They bring a server to run next to the app,
 | `AppLogin` | The account Claude Code or Codex is signed in to. There is no endpoint, and Weir never sees the token |
 | `ApiKey` | A key from the keychain, for the provider's API or an address of your own, with other model names and a monthly limit |
 
-`access::of` is the only place that picks one: what the agent says, then what `access` in `weir.yml` says for its tool, then the sign-in. It is asked each time an agent starts and is not part of the snapshot, so that a run that waits because of a limit or a key goes on with what a person has changed. A cloud provider or a company's vault would be a third type and one more line there.
+`access::of` is the only place that picks one: what the agent says, then what `access` in `weir.yml` says for its tool, then the sign-in. It is asked each time an agent starts and is not part of the snapshot, so that a run that waits because of a limit or a key goes on with what a person has changed. A company's vault would be a third type and one more line there. A cloud provider that wants its requests signed also needs a kind of endpoint of its own, and a line in each runner that can use it.
 
 Every agent hands in the same shape: `title`, `conclusion`, `body`, `decisions`, `risks`, `checks`, `files`, `questions`, `findings`, `verdict`. The window is built from those fields and never from guesses about text.
 

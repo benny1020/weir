@@ -472,7 +472,9 @@ pub fn check_agent(a: &Agent, connections: &[Connection], known: &Known) -> Vec<
     {
         bad(format!("`effort` is one of {}", EFFORTS.join(", ")))
     }
-    if let Some(c) = a.connection.as_ref().filter(|c| *c != LOGIN) {
+    if tool.is_none() && a.connection.is_some() {
+        bad("`connection` is for Claude Code and Codex. A runner extension has secrets of its own".into())
+    } else if let Some(c) = a.connection.as_ref().filter(|c| *c != LOGIN) {
         match connections.iter().find(|x| &x.id == c) {
             None => bad(format!("there is no connection called `{c}`")),
             Some(x) if tool.is_some_and(|t| t.provider != x.provider) => {

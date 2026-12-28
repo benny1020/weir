@@ -657,10 +657,10 @@ impl Core {
                 .map_err(Into::into)
             })?;
         }
-        Ok(out.map(|mut d| {
-            d.result = hide.value(&d.result);
-            d
-        }))
+        Ok(match out {
+            Ok(d) => Ok(runner::Done { result: hide.value(&d.result), ..d }),
+            Err(t) => Err(t.map(|words| hide.text(words))),
+        })
     }
 
     /// What the window needs to say how an agent gets to its model, and what helps when it cannot.

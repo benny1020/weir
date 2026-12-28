@@ -37,17 +37,23 @@ export function Again({
     again = steps.slice(i).filter((s) => ["done", "failed", "waiting"].includes(stepStatus(view, s))),
     out = again.filter((s) => view.outside.includes(s.id) && stepStatus(view, s) === "done"),
     names = (list: Step[]) => list.map((s) => s.name || s.id).join(", "),
-    agent = steps[i]?.use === "core/agent";
+    agent = steps[i]?.use === "core/agent",
+    undone = steps[i]?.writes === "code" && ["failed", "stopped", "unclear"].includes(stepStatus(view, steps[i]));
   const ways: [Redo, string, string][] = [
     [
       "top",
       t("지금까지 한 일 위에서 고치기", "Change the work that is there"),
-      agent
+      undone
         ? t(
-            "이 스텝의 에이전트가 하던 대화를 이어 가며 필요한 곳만 바꿉니다.",
-            "The agent of this step goes on in its own conversation and changes only what it has to.",
+            "끝내지 못한 시도라서 그때 바꾼 코드는 남아 있지 않습니다. 에이전트가 하던 대화를 이어 가며 다시 만듭니다.",
+            "The last try did not finish, so the code it changed is not there. The agent goes on in its conversation and makes it again.",
           )
-        : t("코드를 그대로 두고 이 스텝부터 다시 합니다.", "The code stays, and it runs again from this step."),
+        : agent
+          ? t(
+              "이 스텝의 에이전트가 하던 대화를 이어 가며 필요한 곳만 바꿉니다.",
+              "The agent of this step goes on in its own conversation and changes only what it has to.",
+            )
+          : t("코드를 그대로 두고 이 스텝부터 다시 합니다.", "The code stays, and it runs again from this step."),
     ],
     [
       "before",

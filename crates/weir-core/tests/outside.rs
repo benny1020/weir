@@ -482,3 +482,39 @@ async fn a_merge_is_told_which_commit_was_approved() {
     assert_eq!(told[1]["params"]["run"]["approved"], w["payload"]["sha"]);
     assert!(w["payload"]["sha"].is_string());
 }
+
+/// Pausing in the middle of a call leaves it open whether it arrived. It must not simply be sent again.
+#[tokio::test]
+async fn a_call_that_was_cut_off_by_a_pause_is_asked_about() {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = server.local_addr().unwrap();
+    let (tell, mut calls) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        // Takes every call and never answers.
+        let mut open = vec![];
+        for c in server.incoming() {
+            open.push(c);
+            if tell.send(()).is_err() {
+                return;
+            }
+        }
+    });
+    let l = Lab::new(
+        &format!(
+            "version: 1\nname: Call\nsteps:\n  - {{ id: call, use: core/http, with: {{ url: \"http://{at}/\", method: POST }} }}\n"
+        ),
+        json!({}),
+    )
+    .await;
+    let id = l.start("Tell them");
+    calls.recv().await.unwrap();
+    l.core.pause(id).await.unwrap();
+    assert_eq!(l.steps(id), ["call:unclear"]);
+    l.core.resume(id).unwrap();
+    let w = l.asked(id, "unclear").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(calls.try_recv().is_err(), "it was sent a second time without asking");
+    l.core.decide(w["id"].as_i64().unwrap(), &json!({"action": "skip"})).await.unwrap();
+    l.until(id, "done").await;
+    assert!(calls.try_recv().is_err());
+}

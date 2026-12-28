@@ -34,6 +34,17 @@ impl std::fmt::Display for Trouble {
 }
 
 impl Trouble {
+    /// The same trouble with its words changed, to hide secrets.
+    pub fn map(self, f: impl Fn(&str) -> String) -> Trouble {
+        match self {
+            Trouble::SignIn(s) => Trouble::SignIn(f(&s)),
+            Trouble::Model(s) => Trouble::Model(f(&s)),
+            Trouble::Quota(s) => Trouble::Quota(f(&s)),
+            Trouble::TooLong(s) => Trouble::TooLong(f(&s)),
+            Trouble::Other(s) => Trouble::Other(f(&s)),
+            t @ (Trouble::SessionGone | Trouble::Budget | Trouble::Cancelled | Trouble::Timeout) => t,
+        }
+    }
     /// The name that is kept and that the window knows.
     pub fn code(&self) -> &'static str {
         match self {

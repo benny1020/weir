@@ -6,6 +6,12 @@ import { useCrew } from "../lib/crew";
 import { PipelineMap } from "../ui/Map";
 import { Button, Empty, Labelled, Loading } from "../ui/parts";
 
+/** Commands that a pipeline calls and a repository does not have. */
+const lacking = (repositories: Json[] | undefined, id: string, needs: string[]) => {
+  const now = repositories?.find((r) => r.id === id);
+  return now ? needs.filter((c) => !now.repository?.commands?.[c]?.trim()) : [];
+};
+
 /** Which repository, for a pipeline that works in any of them. */
 export function PickRepository({
   value,
@@ -24,7 +30,7 @@ export function PickRepository({
     // The one that was used last, or the first of the person's own.
     if (list.length && !now) onChange((list.find((r) => r.id !== "demo-shop") ?? list[0]).id);
   }, [data, now]);
-  const lacks = now ? needs.filter((c) => !now.repository?.commands?.[c]?.trim()) : [];
+  const lacks = lacking(data, value, needs);
   if (data && !list.length)
     return (
       <div className="note wait row">
@@ -72,6 +78,14 @@ const calls = (p?: Pipeline) => [
   ),
 ];
 
+/** Whether a change of low risk goes all the way without a person. */
+const passesAlone = (p?: Pipeline) =>
+  !!p?.steps.some((s) => s.use.startsWith("github/merge")) &&
+  !p.steps.some((s) => s.use === "core/approval" && s.seats !== "risk" && !s.when);
+/** The one that was used last. For the first time it is the team standard. */
+const LAST = "weir-pipeline";
+const FIRST = "development";
+
 export function StartPage({ pipeline }: { pipeline?: string }) {
   const { data } = useCore<Json[]>("pipelines.list"),
     crew = useCrew(),
@@ -83,13 +97,16 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
     [link, setLink] = useState(""),
     [repository, setRepository] = useKept("start repository", "");
   useEffect(() => {
-    if (!ready.some((p) => p.id === id) && ready.length)
-      setId(ready.find((p) => !p.id.startsWith("demo"))?.id ?? ready[0].id);
+    if (!ready.length || ready.some((p) => p.id === id)) return;
+    const own = ready.filter((p) => !p.id.startsWith("demo")),
+      last = localStorage.getItem(LAST);
+    setId((own.find((p) => p.id === last) ?? own.find((p) => p.id === FIRST) ?? own[0] ?? ready[0]).id);
   }, [ready]);
   const { data: full } = useCore<{ pipeline: Pipeline }>(id ? "pipelines.get" : null, { id });
   const any = full?.pipeline?.repository === "any",
     needs = useMemo(() => calls(full?.pipeline), [full]);
-  const able = !!request.trim() && (!any || !!repository);
+  const { data: repositories } = useCore<Json[]>("repositories.list"),
+    able = !!request.trim() && (!any || (!!repository && !lacking(repositories, repository, needs).length));
   const begin = () =>
     run(async () => {
       const r = await call("runs.start", {
@@ -100,6 +117,7 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
         inputs: link.trim() ? { link: link.trim() } : {},
       });
       setRequest("");
+      localStorage.setItem(LAST, id);
       go("runs", r.run);
     });
   if (!data)
@@ -146,6 +164,14 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
               </select>
             </Labelled>
             {any && <PickRepository value={repository} onChange={setRepository} needs={needs} />}
+            {passesAlone(full?.pipeline) && (
+              <p className="note">
+                {t(
+                  "GitHub 레포지토리에서는 위험이 낮은 변경이 사람 승인 없이 병합까지 갑니다. 파일이 적고 보호 경로를 건드리지 않는 변경입니다. 늘 직접 승인하려면 팀 표준 개발을 고르세요.",
+                  "In a GitHub repository, a change of low risk is merged without a person: one with few files and none in a protected path. Pick the team standard to approve every change yourself.",
+                )}
+              </p>
+            )}
             <Labelled label={t("무엇이 바뀌면 좋겠나요?", "What should change?")}>
               <textarea
                 rows={request.length > 300 ? 12 : 6}

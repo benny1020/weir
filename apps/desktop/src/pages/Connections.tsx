@@ -107,7 +107,7 @@ function Ways({
             checked={now === c.id}
             disabled={busy || !has_key}
             onUse={() => use(c.id, c.name)}
-            test={has_key ? { tool, connection: c } : undefined}
+            test={has_key ? { tool, connection: c.id } : undefined}
             onEdit={() => onEdit(c)}
           />
         ))}
@@ -134,7 +134,7 @@ function Choice({
   checked: boolean;
   disabled: boolean;
   onUse: () => void;
-  test?: { tool: ToolInfo; connection?: Json };
+  test?: { tool: ToolInfo; connection?: string };
   onEdit?: () => void;
 }) {
   const [busy, run] = useAction(),
