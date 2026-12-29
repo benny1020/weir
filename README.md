@@ -21,6 +21,25 @@
 
 You describe a pipeline: who analyses, who designs, who reviews, what has to pass, and where a person decides. Weir runs it on your own Claude Code or Codex, in a checkout of its own, and stops when it needs you. It is a Mac app. Settings, records and keys stay on your computer. Agents talk to the model you chose, and Weir itself sends nothing anywhere else.
 
+## How it works
+
+<p align="center">
+  <img src="docs/images/en/overview.svg" alt="Above: a request goes through design, approval, build, tests, review, pull request and final approval to the merge. Below: agents run in a checkout on this Mac." width="960" />
+</p>
+
+- **Agents run on your Mac and not on a server.** When a step begins, Weir starts the Claude Code or Codex that is installed here, as a process. One step can start several at the same time. An agent hands in its result and ends. If there is more to do later, it goes on in the same conversation.
+- **Every run has a checkout of its own**, a copy of the code made as a Git worktree. Agents work in there and nowhere else, and those that review only read. At the end the folder is deleted and the branch stays.
+- **What is hard to take back is not left to an agent.** Weir runs the tests, commits, opens the pull request and merges. Only a person approves, with a button.
+
+| Part | What it does | Where |
+| --- | --- | --- |
+| Engine | The order, going back, approvals, records | [`crates/weir-core`](crates/weir-core) |
+| Window | The map, the chat, the button to approve | [`apps/desktop`](apps/desktop) |
+| Extensions | Whatever is outside: tickets, GitHub, GitLab, messages | [`extensions`](extensions) |
+| Settings | Pipelines, agents and rules. All of them are files | `~/Weir` |
+
+[More about how it is built →](docs/architecture.md)
+
 ## What it does
 
 <table>

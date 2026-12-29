@@ -1,5 +1,7 @@
 # How it is built
 
+![A request goes from step to step, and agents run in a checkout on this Mac.](images/en/overview.svg)
+
 ```
 crates/weir-core/     files, checks, engine, records, extensions, agent runners, approvals
 crates/weir-cli/      the weir command, and weir serve
