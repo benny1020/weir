@@ -221,7 +221,9 @@ pub fn remove_worktree(repo: &Path, dir: &Path) {
 /// What was still being deleted when the app closed.
 pub fn sweep(trees: &Path) {
     for e in std::fs::read_dir(trees).into_iter().flatten().flatten() {
-        if e.file_name().to_string_lossy().starts_with(GONE) {
+        // The folder can be one that somebody keeps other things in.
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.strip_prefix(GONE).is_some_and(|id| uuid::Uuid::try_parse(id).is_ok()) {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
@@ -784,5 +786,17 @@ mod tests {
             wrote.unwrap()
         });
         assert_eq!(changed(&tree, &sha).unwrap().len(), 25);
+    }
+
+    #[test]
+    fn only_what_weir_left_is_swept() {
+        let d = tempfile::tempdir().unwrap();
+        let ours = format!("{GONE}{}", uuid::Uuid::now_v7());
+        for name in [ours.as_str(), "gone-family-photos", "gone-", "1"] {
+            std::fs::create_dir(d.path().join(name)).unwrap();
+        }
+        sweep(d.path());
+        assert!(!d.path().join(&ours).exists());
+        assert!(["gone-family-photos", "gone-", "1"].iter().all(|n| d.path().join(n).exists()));
     }
 }

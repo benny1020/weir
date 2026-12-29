@@ -74,12 +74,14 @@ Keys that every step has:
         effort: xhigh
         harness: { require: [risks] }   # can only be stricter
   run: parallel                    # or sequence
-  pass: all                        # or any. Counts agents that give a verdict
+  pass: all                        # or any: one of them is enough
   instructions: What to do in this step
   input: ["${{ steps.impact.output }}"]   # all earlier results if left out
   writes: code                     # may change the checkout. Reads only if left out
   save_as: docs/plans/${{ run.id }}.md    # keep the result as a file in the repository
 ```
+
+In a step that can send work back (`on_fail.back_to`), or that has `pass`, every agent has to say `pass` or `fail`. One that does not is asked again in the same conversation, and when it still does not, the step fails. For a reviewer in any other step, `require: [verdict]` in its harness does the same.
 
 **core/approval**
 
@@ -101,6 +103,18 @@ Keys that every step has:
 - { id: which, use: core/ask, with: { question: Which region?, options: [EU, US] } }
 - { id: later, use: core/wait, with: { for: 30m } }
 ```
+
+When a command needs a secret, such as the password for a private registry, name it under `secrets`.
+
+```yaml
+- id: test
+  use: core/command
+  with:
+    run: ./gradlew test
+    secrets: { REGISTRY_PASSWORD: registry }     # variable: name of a saved secret
+```
+
+Only that command gets it, as a variable, and it is hidden in logs and results. Where it goes is shown when you deploy. **The command also runs tests that an agent has written, and those can read it.** Use an account that can only read, and give it only to the step that needs it.
 
 `run` is a command for the shell. Values from a run reach it as variables through `env`, never pasted into the command, so text from outside cannot become a command.
 
@@ -137,9 +151,11 @@ A name such as `github/token` belongs to the extension `github`, and nothing els
 | `event.*` | What the trigger sent. Marked as material when it reaches an agent |
 | `run.id`, `run.title`, `run.branch`, `run.triggered` | This run |
 | `change.small` | Three files or fewer (`small_files` in `weir.yml`), 200 lines or fewer, no protected path, no file whose lines cannot be counted, started by hand |
-| `change.risk` | `low`, `medium` or `high`. With `seats: risk`, work that a trigger started always gets a person |
+| `change.risk` | `low`, `medium` or `high`. However few files there are, it is not `low` when one of them brings in code of others or says how to build (`package.json`, lock files, `build.gradle`, `Dockerfile` and the like), or when lines are taken out of a test that was there. With `seats: risk`, work that a trigger started always gets a person |
 | `change.files`, `change.lines`, `change.protected` | From the investigator's list at first, and from the real diff once code is written |
 | `repository.commands.*`, `repository.host` | The commands of the repository, and the extension for its code host (empty without one) |
+
+A name that does not exist, such as `repository.hots`, is an error before you deploy: it would read as nothing, and `when` would leave the step out without a word.
 
 If steps were left out because a change looked small and the real change turns out bigger, Weir runs those steps before it goes on. When a check fails after that and the work goes back on its own, an approval of the plan that was given is not asked for again. When a person sends it back, it is.
 
@@ -152,7 +168,7 @@ name: Developer
 runner: claude-code                # claude-code, codex, or a runner extension
 model: claude-opus-5-6
 effort: high                       # low, medium, high, xhigh, max
-connection: company-gateway        # from weir.yml, or login for the app's sign-in. Left out: as access in weir.yml says
+connection: llm-gateway        # from weir.yml, or login for the app's sign-in. Left out: as access in weir.yml says
 instructions: |
   Build the plan as approved.
 context:
@@ -183,8 +199,8 @@ The way to a model is in `weir.yml`. Keys are not written here. The app puts the
 
 ```yaml
 connections:
-  - { id: company-gateway, name: Company gateway, provider: claude, base_url: https://llm.example.com/anthropic, monthly_usd: 200 }
-access: { claude: company-gateway }  # every agent on Claude Code. Left out: the app's sign-in. For OpenAI: openai
+  - { id: llm-gateway, name: LLM gateway, provider: claude, base_url: https://llm.example.com/anthropic, monthly_usd: 200 }
+access: { claude: llm-gateway }  # every agent on Claude Code. Left out: the app's sign-in. For OpenAI: openai
 ```
 
 ## Repositories and settings of extensions
@@ -196,6 +212,8 @@ path: ~/work/shop
 base: main
 commands: { test: npm ci && npm test }   # only test is needed. lint, build and install are used when they are there
 protected: ["src/payment/**"]
+readable: [~/.npmrc]                     # more of your home folder that may be read. The rest is closed
+writable: [~/.testcontainers]            # may be read and written
 instructions: No business rules in controllers
 context: [docs/architecture.md]          # always read. CLAUDE.md and AGENTS.md are read without being listed
 host: gitlab                             # left out: found by the address of origin
@@ -207,6 +225,7 @@ Agents read the `CLAUDE.md` and `AGENTS.md` of a repository from its base branch
 # weir.yml
 extensions:
   gitlab: { url: https://gitlab.example.com }   # filled in on the page of the extension. The token is in the keychain
+trees: ~/weir-work                              # where the checkouts of runs are made. Left out: the data of the app
 max_runs: 4                                     # runs at the same time
 max_agents: 4                                   # agents at the same time
 ```

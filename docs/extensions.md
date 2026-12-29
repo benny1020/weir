@@ -2,7 +2,7 @@
 
 [한국어](extensions.ko.md)
 
-How to connect your company's ticket system, deployments, messenger or code host. Triggers, steps, notifiers and hosts are all **extensions**: each fills in one method of a small interface. Weir takes care of the settings form, the secrets, not doing things twice, trying again and the records.
+How to connect your ticket system, deployments, messenger or code host. Triggers, steps, notifiers and hosts are all **extensions**: each fills in one method of a small interface. Weir takes care of the settings form, the secrets, not doing things twice, trying again and the records.
 
 An extension is one folder: `extension.yml` says what it is called and which settings it needs, and a program does the work. The bundled `github`, `gitlab`, `jira-ticket` and `http-notify` are made the same way. Read them in [`extensions/`](../extensions).
 
@@ -35,7 +35,7 @@ weir ext check tickets
 weir ext install tickets
 ```
 
-While in development it works in **test runs**. A deployed pipeline only uses installed versions. An installed version is never edited: raise `version` and install again.
+While in development it works in **test runs**. One that you made in the app is linked already. For a folder that you made in a terminal, choose **Follow for development** under **Install from a folder** on the **Extensions** page. A deployed pipeline only uses installed versions. An installed version is never edited: raise `version` and install again.
 
 **An AI tool can write it.** Open Claude Code or Codex in the new folder and say "here is the API of our ticket system, start work when a ticket becomes ready". It reads the guide and the types in there, and checks its own work.
 
@@ -65,7 +65,7 @@ Every method gets one `call`.
 
 In JavaScript an editor checks the types, because `main.mjs` begins with `// @ts-check`. All of them are in `weir.d.mts` in the folder. In Python you derive from classes with the same names (`Trigger`, `Step`, `Host`, …). Any other language exchanges [lines of JSON](#any-other-language).
 
-## Example: the ticket system of a company
+## Example: a ticket system
 
 This extension starts work when a ticket becomes ready, and leaves the address of the pull request on the ticket. The tests of this repository run the code on this page.
 
@@ -150,7 +150,7 @@ start({ triggers: { ticket }, steps: { comment } });
 
 ### 3. Check it with examples
 
-Examples are `fixtures/<id>.<name>.json`. Write the answers of the service under `http`, and the real code runs to its end without a network.
+Examples are `fixtures/<id>.<name>.json`. Delete the `fixtures/item.example.json` that came with the folder. Write the answers of the service under `http`, and the real code runs to its end without a network.
 
 ```json fixtures/ticket.example.json
 {
@@ -208,6 +208,8 @@ steps:
 - When a trigger is switched on, whatever already exists is noted as seen and does not start anything. `start_from: existing` in the pipeline changes that.
 - Turn all the pages of a list. With the first one alone, an old ticket that moves up later looks like new work. One call may emit 1000 events.
 - When there is too much to look at each time, `return { cursor }`. It comes back as `call.cursor` the next time.
+- The pipeline says which repository the work is for, not the event. If one ticket system holds the work of several repositories, make a pipeline for each and tell them apart in the `config` of the trigger, by project or label.
+- After three failures in a row people are told once, and the list of pipelines shows why. If a token has expired, throw an error that says so.
 - Text from outside reaches agents marked as **material**, not as instructions.
 
 ## When you write a step
@@ -247,7 +249,7 @@ In `weir.mjs`, and with the same names in `weir.py`. Only `throw retry(text)` is
 | `ending(log)` | The end of a log without colours and hidden signs, to put into an error |
 | `new Wait(seconds, reason)` · `retry(text)` | Call again later · an error worth another try |
 
-## Inside a company network
+## Proxies and certificates
 
 - **Certificates.** Those in the keychain of this Mac are trusted. That needs Node 24.6. With an older one, set `NODE_EXTRA_CA_CERTS` in your shell profile.
 - **Proxies.** `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` from your shell profile are passed on to extensions and agents. Node's `fetch` only uses them with `NODE_USE_ENV_PROXY=1`, so write `run: [env, NODE_USE_ENV_PROXY=1, node, main.mjs]` if you need it.

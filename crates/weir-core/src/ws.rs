@@ -505,7 +505,7 @@ impl Workspace {
     /// Ties a pipeline for any repository to the one that this piece of work is for.
     pub fn bind(&self, snap: &mut Snapshot, repository: &str) -> Result<()> {
         let repo = self.repository(repository)?;
-        if let Some(i) = lacks(&snap.pipeline, &repo, repository).into_iter().next() {
+        if let Some(i) = lacks(&snap.pipeline, &repo, repository).into_iter().find(|i| i.error) {
             bail!("{}", i.message)
         }
         for f in repo.context.iter().filter_map(|c| c.file.as_deref()) {
@@ -560,6 +560,19 @@ fn without_host(p: &Pipeline, repo: &Repository, id: &str, shelf: &Shelf) -> Vec
 /// Commands that a pipeline calls and a repository does not have. An empty one would look like a test that passed.
 fn lacks(p: &Pipeline, repo: &Repository, id: &str) -> Vec<Issue> {
     let mut out = vec![];
+    // To leave a step out where there is no such command is one thing, a slip in its name another.
+    for (s, w) in p.steps.iter().filter_map(|s| Some((s, s.when.as_deref()?))) {
+        for q in crate::expr::paths(w).unwrap_or_default() {
+            if q.len() == 3 && q[1] == "commands" && !repo.commands.contains_key(&q[2]) {
+                out.push(Issue {
+                    error: false,
+                    line: None,
+                    step: Some(s.id.clone()),
+                    message: format!("repository `{id}` has no `{}` command, so this step is left out there", q[2]),
+                })
+            }
+        }
+    }
     for s in p.steps.iter().filter(|s| s.uses == "core/command") {
         for q in crate::expr::paths(s.with.get("run").and_then(|v| v.as_str()).unwrap_or("")).unwrap_or_default() {
             if q.len() == 3 && q[1] == "commands" && repo.commands.get(&q[2]).is_none_or(|c| c.trim().is_empty()) {

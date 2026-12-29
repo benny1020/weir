@@ -195,6 +195,12 @@ using("a token that is missing, wrong or for another server is told apart", asyn
   const elsewhere = await ask("run:pr", { settings: { url: "http://gitlab.example.com@127.0.0.1" } });
   assert.match(elsewhere.error.message, /no name and no password/);
 });
+using("the token of one GitLab is not sent to another one", async ({ hub, ask }) => {
+  // The address that comes with the extension, although the repository is on another server.
+  const said = await ask("run:merge", { settings: { url: "https://gitlab.com" } });
+  assert.match(said.error.message, /this repository is at 127.0.0.1, and the GitLab in the settings is gitlab.com/);
+  assert.deepEqual(hub.state.asked, []);
+});
 using("every open issue with the label is an event, however many there are", async ({ hub, ask }) => {
   hub.state.issues = Array.from({ length: 130 }, (_, i) => ({
     iid: i + 1,

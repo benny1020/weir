@@ -2132,6 +2132,12 @@ input[type="radio"] {
   color: var(--red-ink);
 }
 /* At most two lines, and the rest on hovering. */
+/* Why a trigger gets no new work, under its name. */
+.failing {
+  margin-top: 5px;
+  max-width: 260px;
+  color: var(--red-ink);
+}
 .two {
   display: -webkit-box;
   max-width: 460px;

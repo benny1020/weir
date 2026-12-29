@@ -98,6 +98,8 @@ async fn tell_people(app: AppHandle, core: Arc<Core>) {
         let body = match (n["kind"].as_str().unwrap_or(""), ko) {
             ("waiting", true) => "결정을 기다립니다",
             ("waiting", _) => "Waiting for you",
+            ("trigger", true) => "새 일을 가져오지 못하고 있습니다",
+            ("trigger", _) => "New work cannot be fetched",
             ("failed", true) => "실패했습니다",
             ("failed", _) => "Failed",
             (_, true) => "끝났습니다",

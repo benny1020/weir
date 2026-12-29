@@ -25,7 +25,8 @@ With Codex, run `codex login` as well. **Settings → Model connections → Test
 Press **Add** on the left and choose a Git folder you already have. The base branch, the test command and the code host are filled in for you. Look at four things:
 
 - **The code host.** The address of `origin` tells GitHub from GitLab. If it does not know yours, choose it, and fill in its address and a token right below. That is only needed once.
-- **The test command.** This is the only command you need. Every run starts from a fresh checkout, without `node_modules` and the like. Include installing if it is needed: `npm ci && npm test`. It runs in a sandbox: it has internet, but outside the repository it can only write to package caches.
+- **The test command.** This is the only command you need. Every run starts from a fresh checkout, without `node_modules` and the like. Include installing if it is needed: `npm ci && npm test`. It runs in a sandbox: it has internet, but of your home folder it only reads and writes its own checkout and the tools for builds.
+- **Your settings for build tools.** When you have a `~/.npmrc`, `~/.gradle/gradle.properties` or `~/.m2/settings.xml` that this repository looks like it needs, it is listed. They can have passwords in them, so they are closed until you tick them. If a password is all that is needed, give it to the test step of the pipeline as a secret instead.
 - **Protected paths.** What a person always has to see, such as payments, permissions or database changes: `src/payment/**`, `migrations/**`.
 - **Rules.** `CLAUDE.md` and `AGENTS.md` of the repository are read on their own. Add a few lines, or other documents, if there is more to know.
 
@@ -95,8 +96,12 @@ Agents forget everything when a run ends. What stays is the rules. Press **Make 
 | --- | --- |
 | "Not signed in, or its sign-in has expired" | Run the command on the page in a terminal, then **Try this step again** |
 | "Has used up its limit" | Press **Try this step again** when the limit has reset, or change to an API key under **Model connections** and press it then. Nothing that was done is lost |
-| Tests fail only in the sandbox | Add the folder they write to under the repository's **More folders**. For tests that need a database or Docker, a separate unit test command is better |
+| Tests fail only in the sandbox | The end of the error says which file is closed. If it is really needed, add it under **More to open** on the page of the repository. `npx` with a package that is not installed is refused too, so add it to devDependencies. A 401 or 404 from a private registry can mean that a file such as `~/.npmrc` is closed. For tests that need a database or Docker, a separate unit test command is better |
 | An agent keeps failing at the same place | Choose **Go back to a step** and say what to do differently |
+| "does not accept GITLAB_TOKEN" | The token has expired or does not have the scope `api`. Enter a new one under **Extensions**, GitLab, then **Try this step again** |
+| The repository is at one server and the GitLab in the settings is another | Change the address under **Code host** on the page of the repository. The token has to come from that GitLab too |
+| A server of your own has a certificate that is not trusted | It works when the certificate is in the keychain of this Mac and Node is 24.6 or newer. [Proxies and certificates](extensions.md#proxies-and-certificates) has more |
+| A new ticket or issue starts nothing | The list of **Pipelines** says why, under what it starts with. Whatever was there before you switched it on does not start |
 | "The pull request conflicts" | Somebody else changed the same lines first. Do the step that builds it again: the newest code is brought in and the agent resolves it |
 | You worry about cost | Lower the pipeline's cost limit (30 dollars to begin with), and give the analysts a smaller model. Codex tells its tokens and not its cost, so a limit in dollars does not hold it. Use the time limit of the agent |
 

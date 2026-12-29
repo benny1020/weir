@@ -133,6 +133,7 @@ impl Core {
             "connections.list" => self.list_connections(),
             "connections.probe" => Ok(self.probe_tools().await),
             "connections.test" => self.try_model(&p).await,
+            "secrets.missing" => self.unsaved(&p),
             "secrets.list" => Ok(self.list_secrets()),
             "secrets.set" => self.set_secret(p.s("name")?, p.s("value")?).map(done),
             "secrets.delete" => self.secrets.delete(p.s("name")?).map(done),

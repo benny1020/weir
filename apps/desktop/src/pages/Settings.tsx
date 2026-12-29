@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { call, go, refresh, toast, useAction, useCore, useKept } from "../lib/core";
+import { call, go, pickFolder, refresh, toast, useAction, useCore, useKept } from "../lib/core";
 import type { Json } from "../lib/types";
 import { ago, t } from "../lib/words";
 import { Button, Dialog, Labelled, Lines, Loading, Seg, Tabs } from "../ui/parts";
@@ -284,6 +284,45 @@ function SecretList() {
   );
 }
 
+/** Where the checkouts of runs are. The core says why a folder cannot be used. */
+function Trees({ value, own, onSave }: { value: string; own: string; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const settle = (v: string) => {
+    setText(v.trim());
+    if (v.trim() !== value) onSave(v.trim());
+  };
+  return (
+    <Labelled
+      label={t("작업 폴더", "Checkouts")}
+      help={t(
+        "실행마다 여기에 번호로 된 폴더가 생깁니다. 비우면 앱의 데이터 폴더를 씁니다. 다음 실행부터 적용됩니다.",
+        "Every run gets a folder with its number in here. Left empty, it is in the data of the app. It holds from the next run on.",
+      )}
+    >
+      <div className="row">
+        <input
+          type="text"
+          className="mono"
+          value={text}
+          placeholder={own}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={() => settle(text)}
+          onKeyDown={(e) => e.key === "Enter" && settle(text)}
+        />
+        <Button
+          icon="folder"
+          name={t("찾기", "Browse")}
+          onClick={async () => {
+            const d = await pickFolder();
+            if (d) settle(d);
+          }}
+        />
+      </div>
+    </Labelled>
+  );
+}
+
 /** A number from 1 to 32. What stands in the box is what holds. */
 function HowMany({ label, value, onSave }: { label: string; value: number; onSave: (n: number) => void }) {
   const [text, setText] = useState(String(value)),
@@ -421,6 +460,7 @@ function General() {
             </div>
           ))}
         </div>
+        <Trees value={s.trees ?? ""} own={data!.trees} onSave={(v) => save({ ...s, trees: v })} />
       </section>
       <section className="sect">
         <h3>{t("승인이 막을 수 있는 것", "What approvals can and cannot stop")}</h3>

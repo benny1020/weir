@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::access::{self, Access};
 use crate::check::mcp_secrets;
-use crate::engine::{Core, Outcome, State};
+use crate::engine::{Core, Line, Outcome, State};
 use crate::expr::{self, text};
 use crate::git;
 use crate::guides;
@@ -86,6 +86,57 @@ pub fn is_test(path: &str) -> bool {
         || name.ends_with("test.java")
         || name.ends_with("tests.java")
         || name.ends_with("test.kt")
+}
+/// Files that say which code of others comes in, and how it is built. A line in them can bring in a whole program.
+pub fn brings_in(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    matches!(
+        name,
+        "package-lock.json"
+            | "npm-shrinkwrap.json"
+            | "yarn.lock"
+            | "pnpm-lock.yaml"
+            | "pnpm-workspace.yaml"
+            | "bun.lock"
+            | "bun.lockb"
+            | ".npmrc"
+            | ".yarnrc.yml"
+            | "Cargo.lock"
+            | "build.rs"
+            | "go.mod"
+            | "go.sum"
+            | "uv.lock"
+            | "poetry.lock"
+            | "setup.py"
+            | "Pipfile"
+            | "Pipfile.lock"
+            | "Gemfile"
+            | "Gemfile.lock"
+            | "settings.gradle"
+            | "settings.gradle.kts"
+            | "gradle.properties"
+            | "gradle.lockfile"
+            | "gradle-wrapper.properties"
+            | "gradlew"
+            | "libs.versions.toml"
+            | "maven-wrapper.properties"
+            | "mvnw"
+            | "build.sbt"
+            | "Package.swift"
+            | "Package.resolved"
+            | "Podfile"
+            | "Podfile.lock"
+            | "composer.json"
+            | "composer.lock"
+            | "pubspec.yaml"
+            | "pubspec.lock"
+            | "Directory.Packages.props"
+            | "packages.lock.json"
+            | "CMakeLists.txt"
+    ) || name.starts_with("Dockerfile")
+        || (name.starts_with("requirements") && name.ends_with(".txt"))
+        || [".csproj", ".gemspec", ".gradle", ".gradle.kts"].iter().any(|end| name.ends_with(end))
+        || path.split('/').any(|d| d == "buildSrc")
 }
 /// Files that decide what the checks do.
 pub fn steers_checks(path: &str) -> bool {
@@ -274,8 +325,7 @@ impl Core {
         agent: &Agent,
         base: Option<&str>,
     ) -> Result<Vec<Part>> {
-        let mut parts =
-            vec![Part::new("rules", "Weir", prompt::rules(&agent.name, &snap.settings.language, step.writes_code()))];
+        let mut parts = vec![Part::new("rules", "Weir", prompt::rules(&agent.name, &snap.settings.language, step))];
         let repo = snap.repository.as_ref();
         let mut add = |layer, name: &str, t: &str| {
             if !t.trim().is_empty() {
@@ -434,7 +484,7 @@ impl Core {
             if cmd.trim().is_empty() {
                 continue;
             }
-            let (end, tail) = self.command(s.run, s.snap, cmd, BTreeMap::new(), 15.0, s.sr, &source, s.token).await?;
+            let (end, tail) = self.command(s.run, s.snap, Line::new(cmd, &source), s.sr, s.token).await?;
             if end == End::Cancelled {
                 return Ok(Err(Trouble::Cancelled));
             }
@@ -820,9 +870,14 @@ impl Core {
                 paths = changed.into_iter().map(|c| c.path).collect();
             }
         }
-        for r in &h.require {
+        let mut require = h.require.clone();
+        if s.step.judges() && !require.iter().any(|r| r == "verdict") {
+            require.push("verdict".into())
+        }
+        for r in &require {
             let empty = match &result[r] {
                 Value::Array(a) => a.is_empty(),
+                Value::String(t) if r == "verdict" => !["pass", "fail"].contains(&t.as_str()),
                 Value::String(t) => t.trim().is_empty(),
                 _ => true,
             };
@@ -833,10 +888,16 @@ impl Core {
                 "checks" => ("확인한 것", "checks"),
                 "files" => ("파일", "files"),
                 "decisions" => ("정할 것", "choices"),
+                "verdict" => ("판정", "verdict"),
                 x => (x, x),
             };
-            let detail =
-                if empty { format!("`{r}` is empty. This agent always has to fill it in.") } else { "".into() };
+            let detail = match (empty, r.as_str()) {
+                (false, _) => "".into(),
+                (_, "verdict") => {
+                    "This is a review. Say `pass` or `fail` in `verdict`: without one of them nobody can go on.".into()
+                }
+                _ => format!("`{r}` is empty. This agent always has to fill it in."),
+            };
             let name = say(&format!("{ko} 항목을 채움"), &format!("The {en} part is filled in"));
             // Marked, because a pull request is no place to say that a form was filled in.
             out.push(json!({"name": name, "ok": !empty, "detail": detail, "part": true}));
@@ -859,8 +920,9 @@ impl Core {
                 if cmd.trim().is_empty() {
                     continue;
                 }
-                let (end, tail) =
-                    self.command(s.run, s.snap, &cmd, env.clone(), 15.0, s.sr, &agent.name, s.token).await?;
+                let (end, tail) = self
+                    .command(s.run, s.snap, Line { env: env.clone(), ..Line::new(&cmd, &agent.name) }, s.sr, s.token)
+                    .await?;
                 let wrong = match end {
                     End::Exit(0) => None,
                     End::Timeout => Some(format!("`{cmd}` did not finish within 15 minutes\n{tail}")),
@@ -882,6 +944,24 @@ impl Core {
 fn snap_allow(s: &Scene, u: &AgentUse) -> Vec<String> {
     s.snap.agents.get(&u.uses).map(|a| a.harness.allow_paths.clone()).unwrap_or_default()
 }
+
+/// What `steps.<id>.output` of an agent has: the parts of its result, and what Weir adds to them.
+pub const RESULT: [&str; 14] = [
+    "title",
+    "conclusion",
+    "body",
+    "decisions",
+    "risks",
+    "checks",
+    "files",
+    "questions",
+    "findings",
+    "verdict",
+    "reviews",
+    "saved",
+    "observed",
+    "overruled",
+];
 
 /// Make sure every part of a result is there, whatever the runner gave.
 pub fn tidy(mut v: Value) -> Value {

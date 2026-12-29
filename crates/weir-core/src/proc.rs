@@ -71,7 +71,7 @@ pub fn path_var() -> &'static str {
     })
 }
 
-/// How programs get out of the network of a company: its proxy, and the certificates it signs with.
+/// How programs get out of a network with a proxy, and the certificates that it signs with.
 const NETWORK: [&str; 11] = [
     "HTTPS_PROXY",
     "HTTP_PROXY",
@@ -300,6 +300,9 @@ pub struct Redact(Vec<String>);
 impl Redact {
     pub fn new(values: impl IntoIterator<Item = String>) -> Self {
         let mut v: Vec<String> = values.into_iter().filter(|s| s.len() >= 4).collect();
+        // A key of several lines comes out line by line.
+        let lines = v.iter().filter(|s| s.contains('\n')).flat_map(|s| s.lines()).map(str::trim);
+        v.extend(lines.filter(|l| l.len() >= 8).map(String::from).collect::<Vec<_>>());
         v.sort_by_key(|s| std::cmp::Reverse(s.len()));
         Redact(v)
     }
@@ -409,12 +412,21 @@ mod tests {
         .await
         .unwrap();
         assert!(!seen.contains("approve-everything"));
-        assert!(seen.contains("https_proxy=http://proxy.example.com:3128"), "nothing gets out of a company like this");
+        assert!(seen.contains("https_proxy=http://proxy.example.com:3128"), "nothing gets past a proxy like this");
     }
 
     #[test]
     fn secrets_are_hidden_longest_first() {
         let r = Redact::new(["tokn".to_string(), "tokn-long".into(), "ab".into()]);
         assert_eq!(r.text("a tokn-long tokn ab"), "a ••• ••• ab");
+    }
+
+    #[test]
+    fn a_key_of_several_lines_is_hidden_line_by_line() {
+        let key = "-----BEGIN KEY-----\nabcdefghijkl\nxy\n-----END KEY-----\n";
+        let hide = Redact::new([key.to_string()]);
+        assert_eq!(hide.text("got abcdefghijkl"), "got •••");
+        assert_eq!(hide.text(key), "•••");
+        assert_eq!(hide.text("xy stays, as it is in every other word"), "xy stays, as it is in every other word");
     }
 }

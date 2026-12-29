@@ -25,14 +25,23 @@ export function RepositoryPage({ id }: { id?: string }) {
         <Problem text={error} />
       </div>
     ) : data ? (
-      <Edit key={data.text} id={id} start={data.repository} hosts={data.hosts} />
+      <Edit key={data.text} id={id} start={data.repository} hosts={data.hosts} asks={data.asks} />
     ) : (
       <div className="sheet">
         <Loading />
       </div>
     );
   if (found)
-    return <Edit id={found.id} start={found.repository} hosts={found.hosts} fresh onBack={() => setFound(null)} />;
+    return (
+      <Edit
+        id={found.id}
+        start={found.repository}
+        hosts={found.hosts}
+        asks={found.asks}
+        fresh
+        onBack={() => setFound(null)}
+      />
+    );
   const wrong = bad && explain(bad);
   return (
     <div className="sheet">
@@ -94,12 +103,15 @@ function Edit({
   id,
   start,
   hosts,
+  asks,
   fresh,
   onBack,
 }: {
   id: string;
   start: Json;
   hosts: Hosts;
+  /** Settings of build tools in the home folder that this repository may need. */
+  asks: string[];
   fresh?: boolean;
   onBack?: () => void;
 }) {
@@ -258,6 +270,34 @@ function Edit({
                   "This is the only one you need. It checks what the agents have made. Every run starts from a fresh checkout, so put installing dependencies in front of it if needed.",
                 )}
               </p>
+              {asks.length > 0 && (
+                <div className="col" style={{ gap: 8 }}>
+                  <span className="field">{t("빌드 도구의 개인 설정", "Your settings for build tools")}</span>
+                  {asks.map((f) => (
+                    <label key={f} className="check">
+                      <input
+                        type="checkbox"
+                        checked={(r.readable ?? []).includes(f)}
+                        onChange={(e) =>
+                          set(
+                            "readable",
+                            e.target.checked
+                              ? [...(r.readable ?? []), f]
+                              : (r.readable ?? []).filter((x: string) => x !== f),
+                          )
+                        }
+                      />
+                      <span className="mono">{f}</span>
+                    </label>
+                  ))}
+                  <p className="sub">
+                    {t(
+                      "비밀번호가 들어 있을 수 있어 닫아 두었습니다. 표시하면 에이전트와 테스트가 읽습니다. 비밀번호 하나만 필요하면 열지 말고, 테스트 스텝의 비밀값으로 넣는 편이 안전합니다.",
+                      "They can have passwords in them, so they are closed. Tick one, and agents and tests can read it. If a password is all that is needed, give it to the test step as a secret instead.",
+                    )}
+                  </p>
+                </div>
+              )}
               <details className="more">
                 <summary>
                   <b>{t("다른 명령", "Other commands")}</b>
@@ -315,8 +355,8 @@ function Edit({
               <Labelled
                 label={t("늘 읽을 문서", "Documents to always read")}
                 help={t(
-                  "CLAUDE.md와 AGENTS.md는 하위 폴더의 것까지 자동으로 읽습니다. 그 밖에 늘 읽을 문서가 있으면 경로를 적으세요. 기준 브랜치에서 읽으므로 작업 중에 바꿔도 영향이 없습니다.",
-                  "CLAUDE.md and AGENTS.md are read on their own, also those of folders. Add the paths of others here. They are read from the base branch, so a change in progress cannot rewrite them.",
+                  "CLAUDE.md와 AGENTS.md는 자동으로 읽습니다. 하위 폴더의 것은 그 폴더를 고칠 때 읽습니다. 그 밖에 늘 읽을 문서가 있으면 경로를 적으세요. 기준 브랜치에서 읽으므로 작업 중에 바꿔도 영향이 없습니다.",
+                  "CLAUDE.md and AGENTS.md are read on their own, and those of a folder when something in it is changed. Add the paths of others here. They are read from the base branch, so a change in progress cannot rewrite them.",
                 )}
               >
                 <Lines
@@ -335,20 +375,29 @@ function Edit({
               </Labelled>
             </section>
             <section className="sect">
-              <h3>{t("샌드박스에서 더 쓸 수 있는 폴더", "More folders the sandbox may write to")}</h3>
-              <Lines
-                mono
-                value={r.writable ?? []}
-                placeholder="~/.testcontainers"
-                aria-label={t("폴더", "Folders")}
-                onSave={(v) => set("writable", v)}
-              />
+              <h3>{t("더 열어 줄 곳", "More to open")}</h3>
               <p className="sub">
                 {t(
-                  "npm, Gradle, Maven, Cargo 같은 패키지 캐시는 이미 허용되어 있습니다.",
-                  "Package caches such as npm, Gradle, Maven and Cargo are allowed already.",
+                  "에이전트와 테스트는 자기 작업 폴더와 빌드 도구만 읽고 씁니다. 홈 폴더의 나머지는 닫혀 있습니다. npm, Gradle, Maven, Cargo 같은 패키지 캐시는 이미 열려 있습니다.",
+                  "Agents and tests read and write their own checkout and the build tools. The rest of your home folder is closed. Package caches such as npm, Gradle, Maven and Cargo are open already.",
                 )}
               </p>
+              <Labelled label={t("읽기만", "To read")}>
+                <Lines
+                  mono
+                  value={r.readable ?? []}
+                  placeholder="~/work/shared-config"
+                  onSave={(v) => set("readable", v)}
+                />
+              </Labelled>
+              <Labelled label={t("읽고 쓰기", "To read and write")}>
+                <Lines
+                  mono
+                  value={r.writable ?? []}
+                  placeholder="~/.testcontainers"
+                  onSave={(v) => set("writable", v)}
+                />
+              </Labelled>
             </section>
           </div>
         </div>

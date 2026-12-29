@@ -117,7 +117,7 @@ pub async fn call(x: &Extension, c: Call<'_>) -> Result<Reply, CallError> {
     if argv.first().is_some_and(|a| a.starts_with("./")) {
         argv[0] = x.dir.join(&argv[0]).to_string_lossy().into_owned()
     }
-    // Certificates that a company has put on this Mac count, as they do in a browser. A push over SSH signs in with the
+    // Certificates that were added to this Mac count, as they do in a browser. A push over SSH signs in with the
     // keys that the person has opened.
     let keys = std::env::var("SSH_AUTH_SOCK").ok().map(|v| ("SSH_AUTH_SOCK".to_string(), v));
     let job = Job {

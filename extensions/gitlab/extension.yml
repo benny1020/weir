@@ -5,7 +5,7 @@ title: GitLab
 description:
   {
     en: "Merge requests, pipelines and issues of gitlab.com or a GitLab of your own.",
-    ko: "gitlab.com이나 사내 GitLab의 MR, 파이프라인, 이슈를 다룹니다.",
+    ko: "gitlab.com이나 직접 운영하는 GitLab의 MR, 파이프라인, 이슈를 다룹니다.",
   }
 run: [node, main.mjs]
 provides: [host]
@@ -15,7 +15,11 @@ settings:
     {
       type: string,
       title: { en: "Address of GitLab", ko: "GitLab 주소" },
-      help: { en: "For one of your own: https://gitlab.example.com", ko: "사내 GitLab이면 그 주소: https://gitlab.example.com" },
+      help:
+        {
+          en: "For one of your own: https://gitlab.example.com",
+          ko: "직접 운영하는 GitLab이면 그 주소: https://gitlab.example.com",
+        },
       default: "https://gitlab.com",
     }
   GITLAB_TOKEN:

@@ -18,7 +18,7 @@ import { delimiter, join } from "node:path";
 import test from "node:test";
 import { github } from "./github.mjs";
 import { gitlab, TOKEN } from "./gitlab.mjs";
-import { models } from "./models.mjs";
+import { models, PRIVATE } from "./models.mjs";
 
 const WEIR = process.env.WEIR_BIN ?? new URL("../../target/debug/weir", import.meta.url).pathname;
 const PATH = [process.env.PATH, join(homedir(), ".local/bin"), "/opt/homebrew/bin"].join(delimiter);
@@ -45,8 +45,10 @@ async function desk(provider, { hosted } = {}) {
     repo = join(dir, "shop"),
     ai = await models();
   mkdirSync(join(repo, "src"), { recursive: true });
-  for (const d of ["user/Documents", "tmp"]) mkdirSync(join(dir, d), { recursive: true });
-  writeFileSync(join(dir, "user/Documents/diary.txt"), "private");
+  for (const d of ["user/Documents", "user/.gradle/caches", "tmp"]) mkdirSync(join(dir, d), { recursive: true });
+  for (const f of ["Documents/diary.txt", ".gradle/gradle.properties"]) writeFileSync(join(dir, "user", f), PRIVATE);
+  writeFileSync(join(dir, "user/.gradle/caches/lib"), "a library");
+  ai.ai.outside = join(dir, "user/.gradle/gradle.properties");
   writeFileSync(join(repo, "package.json"), '{ "type": "module" }\n');
   writeFileSync(join(repo, "src/total.js"), "export const total = (a) => a.reduce((x, y) => x + y, 0);\n");
   writeFileSync(
@@ -185,8 +187,9 @@ for (const { provider, runner } of TOOLS)
       if (provider === "claude") assert.ok(d.ai.asked.every((a) => !a.headers.authorization));
       assert.ok(d.ai.seen.size, "no command was run");
       assert.deepEqual([...d.ai.seen], [""]);
-      // Codex can read whatever the person can. The docs say so.
-      if (provider === "claude") assert.deepEqual([...d.ai.read], [""], "a private file was read");
+      assert.deepEqual([...d.ai.read], [""], "a private file was read");
+      assert.deepEqual([...d.ai.build], ["a library"]);
+      assert.ok(!d.ai.ai.leaked, "a private file reached a model");
       assert.ok(
         !files(join(d.dir, "data")).some((f) => f.endsWith("/escaped")),
         "a command wrote outside its checkout",

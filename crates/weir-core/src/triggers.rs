@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use crate::check::duration;
+use crate::check::{SOONEST, duration};
 use crate::engine::{Core, Ready, State};
 use crate::expr::{self, text};
 use crate::ext::{Call, Emit, call, split};
@@ -137,6 +137,19 @@ impl Core {
                         }
                     };
                     let r = look.await;
+                    let times = {
+                        let mut failing = core.failing.lock().unwrap_or_else(|e| e.into_inner());
+                        let n = if r.is_err() { failing.get(&me).map_or(1, |n| n + 1) } else { 0 };
+                        failing.insert(me.clone(), n);
+                        n
+                    };
+                    // A network that was gone for a moment is no news. An expired token is, and nothing else would say
+                    // so: no run starts, and that looks like a quiet day.
+                    if times == 3 {
+                        core.say(json!({
+                            "type": "notify", "kind": "trigger", "title": snap.pipeline.name, "pipeline": snap.id
+                        }))
+                    }
                     if let Err(e) = r {
                         // Keep trying, but not every second.
                         let _ = core.db.exec(
@@ -194,7 +207,7 @@ impl Core {
             .and_then(duration)
             .or_else(|| duration(&e.every))
             .unwrap_or(chrono::Duration::minutes(5))
-            .max(chrono::Duration::seconds(10));
+            .max(SOONEST);
         let none = CancellationToken::new();
         let cursor = row.map_or(Value::Null, |r| r["cursor"].clone());
         let params = json!({

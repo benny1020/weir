@@ -161,6 +161,11 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
               go: () => go("repositories", repository),
             }
           : undefined;
+  /** Secrets that nobody has saved. It could start, and would stop at the step that needs them. */
+  const { data: unsaved } = useCore<string[]>(id && (!any || repository) ? "secrets.missing" : null, {
+    id,
+    repository: any ? repository : undefined,
+  });
   const able = !!read && !missing && (!any || !!repository);
   const begin = () =>
     run(async () => {
@@ -263,11 +268,27 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
                 </button>
               )}
             </div>
+            {unsaved?.map((name) => {
+              const [of, key] = name.includes("/") ? name.split("/") : [undefined, name];
+              return (
+                <div key={name} className="note wait row">
+                  <span className="grow">
+                    {t(
+                      `${key} 값이 저장되어 있지 않습니다. 이대로 시작하면 이 값을 쓰는 스텝에서 멈춥니다.`,
+                      `${key} has not been saved. If you start now, the run stops at the step that needs it.`,
+                    )}
+                  </span>
+                  <Button small onClick={() => (of ? go("extensions", of) : go("settings", "secrets"))}>
+                    {t("저장하러 가기", "Save it")}
+                  </Button>
+                </div>
+              );
+            })}
             {now?.alone && (
               <p className="note">
                 {t(
-                  "GitHub나 GitLab의 레포지토리에서는 위험이 낮은 변경이 사람 승인 없이 병합까지 갑니다. 파일이 적고 보호 경로를 건드리지 않는 변경입니다. 늘 직접 승인하려면 팀 표준 개발을 고르세요.",
-                  "In a repository on GitHub or GitLab, a change of low risk is merged without a person: one with few files and none in a protected path. Pick the team standard to approve every change yourself.",
+                  "GitHub나 GitLab의 레포지토리에서는 위험이 낮은 변경이 사람 승인 없이 병합까지 갑니다. 파일이 적고 보호 경로, 의존성, 빌드 설정, 있던 테스트를 건드리지 않는 변경입니다. 늘 직접 승인하려면 팀 표준 개발을 고르세요.",
+                  "In a repository on GitHub or GitLab, a change of low risk is merged without a person: one with few files, and none that is protected, brings in code of others, says how to build, or takes lines out of a test. Pick the team standard to approve every change yourself.",
                 )}
               </p>
             )}

@@ -42,7 +42,7 @@ Why not an existing workflow engine? They bring a server to run next to the app,
 
 | What a run has to itself | Where |
 | --- | --- |
-| Checkout | `trees/<run>` in the data folder, a Git worktree. The folder of the person is only read |
+| Checkout | `<run>` in the folder for checkouts (`trees` in `weir.yml`, or else in the data folder), a Git worktree. The folder of the person is only read |
 | Branch | `weir/<run>-<title>-<mark>`. Runs are counted on every computer, so the mark tells run 12 of two people apart on the same server |
 | Temporary folder | `TMPDIR`, one for each run. The sandbox closes those of the others |
 | Results, conversations, logs, cost | Rows with the number of the run |
@@ -53,6 +53,8 @@ Why not an existing workflow engine? They bring a server to run next to the app,
 
 ## Agents
 
+`sandbox.rs` says once what a run may read and write (`Walls`), and says it three ways: as rules for `sandbox-exec`, which Weir puts around tests and harness checks, as settings for Claude Code, and as a permission profile for Codex. The home folder is closed. `TOOLS` lists what builds start from, `ASKED` the settings with passwords that a person is asked about, `PRIVATE` what no setting opens. The last two stay closed whatever is open around them, so a tool whose folder holds a sign-in can be opened without it.
+
 `runner/` starts Claude Code or Codex for each call and reads their event streams. Both implement one small interface, `Cli`: what to start, what a line of output means, and what came of it. Starting, reading, stopping and time limits are written once, in `runner/cli.rs`. One more tool is a type with `Cli`, a line in `tools::TOOLS` and a line in `runner::run`, or an extension without touching the core.
 
 `access.rs` decides how an agent reaches its model. A runner only knows the interface `Access`, which gives it the name of a model and, if there is one, an endpoint. Two types implement it:
@@ -62,7 +64,7 @@ Why not an existing workflow engine? They bring a server to run next to the app,
 | `AppLogin` | The account Claude Code or Codex is signed in to. There is no endpoint, and Weir never sees the token |
 | `ApiKey` | A key from the keychain, for the provider's API or an address of your own, with other model names and a monthly limit |
 
-`access::of` is the only place that picks one: what the agent says, then what `access` in `weir.yml` says for its tool, then the sign-in. It is asked each time an agent starts and is not part of the snapshot, so that a run that waits because of a limit or a key goes on with what a person has changed. A company's vault would be a third type and one more line there. A cloud provider that wants its requests signed also needs a kind of endpoint of its own, and a line in each runner that can use it.
+`access::of` is the only place that picks one: what the agent says, then what `access` in `weir.yml` says for its tool, then the sign-in. It is asked each time an agent starts and is not part of the snapshot, so that a run that waits because of a limit or a key goes on with what a person has changed. A vault would be a third type and one more line there. A cloud provider that wants its requests signed also needs a kind of endpoint of its own, and a line in each runner that can use it.
 
 Every agent hands in the same shape: `title`, `conclusion`, `body`, `decisions`, `risks`, `checks`, `files`, `questions`, `findings`, `verdict`. The window is built from those fields and never from guesses about text.
 

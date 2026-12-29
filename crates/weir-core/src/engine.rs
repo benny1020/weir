@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,14 +20,15 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::address;
-use crate::check::{carried, duration, http_secrets, with_defaults};
+use crate::agents::{brings_in, is_test, steers_checks};
+use crate::check::{carried, command_secrets, duration, http_secrets, with_defaults};
 use crate::expr::{self, text};
 use crate::ext::{self, Call, Extension, Waiting, call, split};
 use crate::git;
 use crate::model::*;
 use crate::proc::{self, End, Job, Redact, Track};
 use crate::prompt;
-use crate::sandbox::{Room, Walls};
+use crate::sandbox::{Room, Walls, expand};
 use crate::secrets::{Secrets, refused};
 use crate::store::{Store, after, now, row};
 use crate::talk::Talk;
@@ -90,6 +91,22 @@ pub struct Options {
     pub tick: Duration,
 }
 
+/// A command that the core runs itself, in the sandbox.
+pub(crate) struct Line<'a> {
+    pub cmd: &'a str,
+    pub env: BTreeMap<String, String>,
+    /// What must not be seen in what it prints.
+    pub hide: Redact,
+    pub minutes: f64,
+    /// Whose line it is in the log.
+    pub source: &'a str,
+}
+impl<'a> Line<'a> {
+    pub fn new(cmd: &'a str, source: &'a str) -> Self {
+        Line { cmd, env: BTreeMap::new(), hide: Redact::new([]), minutes: 15.0, source }
+    }
+}
+
 /// What an entry of an extension is called with.
 pub(crate) struct Ready {
     /// Its part of the pipeline, with the values of secrets that it names.
@@ -123,6 +140,8 @@ pub struct Core {
     pub(crate) going_on: Mutex<()>,
     /// Triggers that are being asked right now.
     pub(crate) asking: Mutex<std::collections::HashSet<String>>,
+    /// How often in a row a trigger could not be asked.
+    pub(crate) failing: Mutex<HashMap<String, u32>>,
     logs: mpsc::UnboundedSender<(i64, i64, String, String)>,
     /// Held for as long as this process is the one that moves runs.
     lock: Mutex<Option<std::fs::File>>,
@@ -172,6 +191,7 @@ impl Core {
             deployed: Default::default(),
             going_on: Default::default(),
             asking: Default::default(),
+            failing: Default::default(),
             logs: tx,
             lock: Mutex::new(claim(&data.join("engine.lock"))),
             max_runs: Default::default(),
@@ -181,8 +201,8 @@ impl Core {
         tokio::spawn(write_logs(Arc::downgrade(&core), rx));
         if core.leads() {
             core.recover()?;
-            let trees = core.data.join("trees");
-            std::thread::spawn(move || git::sweep(&trees));
+            let roots = core.tree_roots();
+            std::thread::spawn(move || roots.iter().for_each(|r| git::sweep(r)));
             // This program may be a newer one, or have moved since.
             if core.ws.home.join("weir.yml").exists() {
                 let _ = core.write_guide().and_then(|_| core.install_bundled());
@@ -547,7 +567,7 @@ impl Core {
             "SELECT 1 AS yes FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status != 'skipped' LIMIT 1",
             params![id, step.id],
         )?;
-        let Ok(newest) = git::base(&crate::sandbox::expand(&repo.path), &repo.base) else { return Ok(false) };
+        let Ok(newest) = git::base(&expand(&repo.path), &repo.base) else { return Ok(false) };
         if before.is_none() || newest == base || git::holds(w.as_ref(), &newest) {
             return Ok(false);
         }
@@ -602,7 +622,7 @@ impl Core {
     pub(crate) fn prepare_tree(&self, run: &Value, snap: &Snapshot, afresh: bool) -> Result<()> {
         let Some(repo) = &snap.repository else { return Ok(()) };
         let id = run["id"].as_i64().unwrap();
-        let path = crate::sandbox::expand(&repo.path);
+        let path = expand(&repo.path);
         if let Some(w) = run["worktree"].as_str().map(std::path::Path::new).filter(|w| w.join(".git").exists()) {
             if !git::on_no_branch(w) {
                 return Ok(());
@@ -610,7 +630,7 @@ impl Core {
             // Put back only to be read. Work goes onto the branch.
             git::remove_worktree(&path, w)
         }
-        let (dir, branch) = (self.data.join("trees").join(id.to_string()), branch_of(run));
+        let (dir, branch) = (self.trees().join(id.to_string()), branch_of(run));
         let base = match run["base_sha"].as_str() {
             Some(s) => s.to_string(),
             None => git::base(&path, &repo.base)?,
@@ -636,7 +656,7 @@ impl Core {
     /// conflict with the very same changes.
     pub(crate) fn merged(&self, run: &Value, snap: &Snapshot) -> Result<Option<String>> {
         let (Some(repo), Some(base)) = (&snap.repository, run["base_sha"].as_str()) else { return Ok(None) };
-        let path = crate::sandbox::expand(&repo.path);
+        let path = expand(&repo.path);
         let fresh = git::fetch(&path, &repo.base);
         let (Some(work), Ok(newest)) = (self.work_left(run, &path)?, git::newest(&path, &repo.base)) else {
             return Ok(None);
@@ -657,8 +677,8 @@ impl Core {
     /// Starts the branch of a run again from another commit.
     pub(crate) fn renew(&self, run: &Value, snap: &Snapshot, from: &str) -> Result<()> {
         let Some(repo) = &snap.repository else { return Ok(()) };
-        let (id, path) = (run["id"].as_i64().unwrap(), crate::sandbox::expand(&repo.path));
-        let dir = self.data.join("trees").join(id.to_string());
+        let (id, path) = (run["id"].as_i64().unwrap(), expand(&repo.path));
+        let dir = self.tree(run);
         git::remove_worktree(&path, &dir);
         self.check_out(id, &path, &dir, &branch_of(run), from, from)
     }
@@ -691,11 +711,39 @@ impl Core {
         match run["worktree"].as_str() {
             Some(w) => w.into(),
             None => {
-                let d = self.data.join("trees").join(format!("{}-plain", run["id"]));
+                let own = |root: &PathBuf| root.join(format!("{}-plain", run["id"]));
+                // It stays where it was made, wherever new ones are made by now.
+                let there = self.tree_roots().iter().map(own).find(|d| d.exists());
+                let d = there.unwrap_or_else(|| own(&self.trees()));
                 let _ = std::fs::create_dir_all(&d);
                 d
             }
         }
+    }
+    /// Where the checkouts of runs are made.
+    pub(crate) fn trees(&self) -> PathBuf {
+        // The file can be written by hand, or come from somebody else through Git.
+        let chosen = self.ws.settings().map(|s| expand(&s.trees)).unwrap_or_default();
+        if self.apart(&chosen) { chosen } else { self.data.join("trees") }
+    }
+    /// Whether a folder can be for checkouts alone: not around, and not in, what is somebody's or Weir's own.
+    pub(crate) fn apart(&self, dir: &Path) -> bool {
+        let own = [&self.ws.home, &self.data];
+        dir == self.data.join("trees")
+            || dir.is_absolute()
+                && !expand("~/").starts_with(dir)
+                && !own.iter().any(|p| p.starts_with(dir) || dir.starts_with(p))
+    }
+    /// The same, with every other place that still has one: somebody can choose another folder at any time.
+    pub(crate) fn tree_roots(&self) -> Vec<PathBuf> {
+        let mut out = vec![self.trees(), self.data.join("trees")];
+        let there = self.db.rows("SELECT DISTINCT worktree FROM runs WHERE worktree IS NOT NULL", []);
+        for w in there.unwrap_or_default() {
+            out.extend(w["worktree"].as_str().and_then(|w| Path::new(w).parent()).map(PathBuf::from))
+        }
+        out.sort();
+        out.dedup();
+        out
     }
     pub(crate) fn walls(&self, run: &Value, snap: &Snapshot) -> Walls {
         let hide = ["weir.db", "weir.db-wal", "weir.db-shm", "engine.lock", "secrets.json", "token", "tmp"]
@@ -703,12 +751,17 @@ impl Core {
             .map(|f| self.data.join(f))
             .chain([self.ws.home.clone(), git::pin(&self.tree(run))])
             .collect();
+        let named = |list: fn(&Repository) -> &Vec<String>| -> Vec<PathBuf> {
+            snap.repository.iter().flat_map(list).map(|p| expand(p)).collect()
+        };
         Walls {
             tree: self.tree(run),
+            trees: self.tree_roots(),
             hidden: hide,
             store: git::store(&self.tree(run)),
             given: vec![git::given(&self.tree(run))],
-            writable: snap.repository.iter().flat_map(|r| &r.writable).map(|p| crate::sandbox::expand(p)).collect(),
+            writable: named(|r| &r.writable),
+            readable: named(|r| &r.readable),
             room: Some(self.room(run["id"].as_i64().unwrap_or(0)).open()),
         }
     }
@@ -847,9 +900,13 @@ impl Core {
         let few = files.len() <= snap.settings.small_files.unwrap_or(3) && lines <= 200;
         // Work that nobody asked for by hand always takes the full path.
         let small = !files.is_empty() && few && hit.is_empty() && binary.is_empty() && run["source"] == "manual";
+        // A small change to one of these can do a lot: what the checks do, whose code comes in, what a test expects.
+        // New lines in a test are not among them.
+        let steers = files.iter().any(|f| steers_checks(f) || brings_in(f))
+            || real.iter().any(|c| c.removed > 0 && is_test(&c.path));
         let risk = if !hit.is_empty() || !binary.is_empty() || lines > 800 {
             "high"
-        } else if few && !files.is_empty() {
+        } else if few && !files.is_empty() && !steers {
             "low"
         } else {
             "medium"
@@ -921,19 +978,33 @@ impl Core {
                     step.with["run"].as_str().unwrap_or(""),
                     &json!({"repository": ctx["repository"]}),
                 )?);
+                // As they are written in the step, whatever the values that were filled in say.
+                if let Some(why) = command_secrets(&step.with).into_iter().next() {
+                    return Ok(Outcome::Failed(why));
+                }
                 let mut env = BTreeMap::new();
                 for (k, v) in step.with.get("env").and_then(Value::as_object).into_iter().flatten() {
                     env.insert(k.clone(), text(&expr::fill_all(v, ctx)?));
+                }
+                let mut hide = vec![];
+                for (k, name) in carried(&step.with).unwrap_or_default() {
+                    let Some(v) = self.secrets.get(name) else {
+                        return Ok(Outcome::Failed(format!("secret `{name}` is not saved")));
+                    };
+                    hide.push(v.clone());
+                    env.insert(k.into(), v);
                 }
                 let (end, tail) = self
                     .command(
                         run,
                         snap,
-                        &cmd,
-                        env,
-                        step.limits.as_ref().and_then(|l| l.minutes).unwrap_or(30.0),
+                        Line {
+                            env,
+                            hide: Redact::new(hide),
+                            minutes: step.limits.as_ref().and_then(|l| l.minutes).unwrap_or(30.0),
+                            ..Line::new(&cmd, "command")
+                        },
                         sr,
-                        "command",
                         token,
                     )
                     .await?;
@@ -1033,11 +1104,8 @@ impl Core {
         self: &Arc<Self>,
         run: &Value,
         snap: &Snapshot,
-        cmd: &str,
-        env: BTreeMap<String, String>,
-        minutes: f64,
+        Line { cmd, env, hide, minutes, source }: Line<'_>,
         sr: i64,
-        source: &str,
         token: &CancellationToken,
     ) -> Result<(End, String)> {
         let id = run["id"].as_i64().unwrap();
@@ -1053,15 +1121,23 @@ impl Core {
             track: Some(self.track(sr)),
             ..Default::default()
         };
+        let mut closed = None;
         let end = proc::run(job, token, |_, l| {
+            let l = hide.text(l);
+            closed = closed.take().or_else(|| crate::sandbox::closed(&l));
             if tail.len() == 80 {
                 tail.pop_front();
             }
-            tail.push_back(prompt::cut(l, 2000));
-            self.note(id, sr, source, l.into());
+            tail.push_back(prompt::cut(&l, 2000));
+            self.note(id, sr, source, l);
             false
         })
         .await?;
+        if let (Some(path), true) = (closed, end != End::Exit(0)) {
+            tail.push_back(format!(
+                "\nThe sandbox keeps `{path}` closed. If this needs it, open it in the settings of the repository."
+            ))
+        }
         Ok((end, tail.into_iter().collect::<Vec<_>>().join("\n")))
     }
 
@@ -1579,7 +1655,7 @@ impl Core {
         )?;
         // The branch keeps the commits, so the folder can go, unless someone talks about it with an agent.
         if let (Some(r), Some(w), false) = (&snap.repository, run["worktree"].as_str(), self.looked_at(id)) {
-            heavy(|| git::remove_worktree(&crate::sandbox::expand(&r.path), w.as_ref()))
+            heavy(|| git::remove_worktree(&expand(&r.path), w.as_ref()))
         }
         self.room(id).clear();
         Ok(())

@@ -1,4 +1,5 @@
 import { memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useStarts } from "../lib/crew";
 import { type Crew, type Kind, type Lane, type Layout, layout, type Node } from "../lib/map";
 import type { Step, Trigger } from "../lib/types";
 import type { Mark } from "../lib/standing";
@@ -23,13 +24,6 @@ export const KIND_COLOR: Record<Kind, string> = {
 };
 export const laneWord = (l: Lane) =>
   ({ human: t("사람", "People"), agent: t("에이전트", "Agents"), auto: t("자동", "Automatic") })[l];
-export const triggerWord = (use: string) =>
-  (({ "core/manual": t("직접 시작", "By hand"), "core/schedule": t("예약", "Schedule") }) as Record<string, string>)[
-    use
-  ] ??
-  use.split("/")[1]?.split("@")[0] ??
-  use;
-
 export function noteOf(s: Step): string {
   switch (s.use) {
     case "core/approval":
@@ -62,6 +56,7 @@ export const makeLayout = (
   steps: Step[],
   triggers: Trigger[],
   crew: (use: string) => Crew,
+  starts: (use: string) => string,
   fold?: number,
   run?: boolean,
 ): Layout =>
@@ -71,7 +66,7 @@ export const makeLayout = (
     crew,
     {
       note: noteOf,
-      start: (x) => triggerWord(x.use),
+      start: (x) => starts(x.use),
       back: (s) =>
         t(`실패하면 되돌아감, ${s.on_fail?.max ?? 2}번까지`, `Back on failure, up to ${s.on_fail?.max ?? 2}×`),
       review: () => t("의견을 반영하면 다시 검사", "Checked again after a change"),
@@ -119,6 +114,7 @@ export function PipelineMap({
   still,
 }: MapProps) {
   const run = !!marks,
+    starts = useStarts(),
     box = useRef<HTMLDivElement>(null),
     [size, setSize] = useState({ w: 0, h: 0 }),
     [whole, setWhole] = useState(false);
@@ -127,10 +123,13 @@ export function PipelineMap({
   // Of all the ways to fold it, take the one that can be drawn largest in this window.
   const l = useMemo(() => {
     if (still) steps = steps.map((s) => ({ ...s, group: undefined }));
-    let best = makeLayout(steps, triggers, crew, still ? 12 : undefined, run);
+    let best = makeLayout(steps, triggers, crew, starts, still ? 12 : undefined, run);
     if (!size.w) return best;
     const scale = (x: Layout) => Math.min(1, (size.w - 20) / x.width, (size.h - (still ? 10 : 60)) / x.height);
-    const all = [best, ...(still ? [7, 5, 4] : [5, 4, 3, 2]).map((n) => makeLayout(steps, triggers, crew, n, run))];
+    const all = [
+      best,
+      ...(still ? [7, 5, 4] : [5, 4, 3, 2]).map((n) => makeLayout(steps, triggers, crew, starts, n, run)),
+    ];
     for (const x of all) if (scale(x) > scale(best) * 1.04) best = x;
     if (scale(best) >= least) return best;
     // Not all of it can be seen at once. Then it should at least be no wider than the window.
@@ -138,7 +137,7 @@ export function PipelineMap({
     return fits.length
       ? fits.reduce((a, b) => (b.height < a.height ? b : a))
       : all.reduce((a, b) => (b.width < a.width ? b : a));
-  }, [steps, triggers, crew, size, still, run, least]);
+  }, [steps, triggers, crew, starts, size, still, run, least]);
   const world = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ x: 12, y: 8, k: 1 }),
     [glide, setGlide] = useState(false);

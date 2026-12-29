@@ -1,5 +1,5 @@
-// A stand-in for a GitLab of a company: a server that takes pushes over HTTP and answers what Weir asks of its API.
-// It lives in a folder of its server and its project is two groups deep, as they are in companies.
+// A stand-in for a self-hosted GitLab: a server that takes pushes over HTTP and answers what Weir asks of its API.
+// It lives in a folder of its server and its project is two groups deep, as self-hosted ones often are.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:http";

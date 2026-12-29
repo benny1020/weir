@@ -81,18 +81,32 @@ function where(
 function Connection({ x, hosts, unsaved }: { x: Extension; hosts: Hosts; unsaved: Unsaved }) {
   const [edit, setEdit] = useState(false),
     url = String(x.values.url ?? ""),
-    // An address that was only suggested is not the one of this server.
-    known = !x.settings.url || hosts.found === x.name;
-  if (known && isFilled(x) && !edit)
+    at = URL.canParse(url) ? new URL(url).hostname : "",
+    // The address that comes with the extension is not the one of a self-hosted server, whatever its name is.
+    known = !x.settings.url || !hosts.server || at === hosts.server || url !== String(x.settings.url.default ?? "");
+  if (known && isFilled(x) && !edit) {
+    // SSH can have a name of its own, so this is not wrong for sure.
+    const same = !at || !hosts.server || at === hosts.server;
     return (
-      <p className="row sub">
-        <i className="dot ok" />
-        <span className="cut">{t(`${x.title} 연결 저장됨: ${url}`, `${x.title} is set up: ${url}`)}</span>
-        <button type="button" className="link" onClick={() => setEdit(true)}>
-          {t("고치기", "Change")}
-        </button>
-      </p>
+      <>
+        <p className="row sub">
+          <i className={same ? "dot ok" : "dot wait"} />
+          <span className="cut">{t(`${x.title} 연결 저장됨: ${url}`, `${x.title} is set up: ${url}`)}</span>
+          <button type="button" className="link" onClick={() => setEdit(true)}>
+            {t("고치기", "Change")}
+          </button>
+        </p>
+        {!same && (
+          <p className="note wait">
+            {t(
+              `이 레포지토리의 서버는 ${hosts.server}인데 연결된 곳은 ${at}입니다. 같은 ${x.title}이 아니면 주소와 토큰을 고치세요.`,
+              `This repository is on ${hosts.server}, and what is set up is ${at}. If that is another ${x.title}, change the address and the token.`,
+            )}
+          </p>
+        )}
+      </>
     );
+  }
   return (
     <div className="card" style={{ padding: 16 }}>
       <Fill

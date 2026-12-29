@@ -1,6 +1,10 @@
 //! Codex.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use serde_json::{Value, json};
 
@@ -8,6 +12,8 @@ use super::cli::{Cli, Launch, Private};
 use super::text::{brief, loose_json, shell_line, short, text_of};
 use super::trouble::classify;
 use super::{AgentJob, Done, Note, Trouble};
+use crate::proc::{path_var, which};
+use crate::sandbox::Room;
 
 #[derive(Default)]
 pub(super) struct Codex {
@@ -19,6 +25,36 @@ pub(super) struct Codex {
     /// Said once, when a turn has come to its end.
     used: Option<Value>,
     failed: Option<Trouble>,
+}
+
+/// Whether the Codex on this computer can close folders for reading. Those from before that ignore what they are told, so
+/// it is tried out, once for each program.
+pub fn closes_folders() -> bool {
+    type Seen = HashMap<(PathBuf, Option<SystemTime>), bool>;
+    static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
+    let Some(bin) = which("codex") else { return false };
+    let made = std::fs::metadata(&bin).and_then(|m| m.modified()).ok();
+    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    *seen.entry((bin.clone(), made)).or_insert_with(|| tried(&bin).unwrap_or(false))
+}
+fn tried(bin: &Path) -> std::io::Result<bool> {
+    let dir = std::env::temp_dir().canonicalize()?.join(format!("weir-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(dir.join("closed"))?;
+    std::fs::write(dir.join("open"), "")?;
+    std::fs::write(dir.join("closed/file"), "")?;
+    let reads = |file: &str| {
+        let table = json!(dir.join("closed"));
+        let mut cmd = Command::new(bin);
+        cmd.args(["sandbox", "-c", "default_permissions=\"weir\"", "-c"])
+            .arg(format!("permissions.weir.filesystem={{\":root\"=\"read\",{table}=\"none\"}}"))
+            .args(["--", "/bin/cat"])
+            .arg(dir.join(file));
+        let cmd = cmd.env("PATH", path_var()).current_dir(&dir).stdin(Stdio::null()).output();
+        cmd.map(|o| o.status.success())
+    };
+    let can = reads("open")? && !reads("closed/file")?;
+    let _ = std::fs::remove_dir_all(dir);
+    Ok(can)
 }
 
 impl Cli for Codex {
@@ -39,16 +75,31 @@ impl Cli for Codex {
         if !model.is_empty() {
             argv.extend(["-m".into(), model.into()])
         }
-        let roots: Vec<String> = job.walls.open_folders().iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        let online = a.harness.network == Some(true);
         let mut set = vec![
-            format!("sandbox_mode={}", if job.write { "\"workspace-write\"" } else { "\"read-only\"" }),
             "approval_policy=\"never\"".into(),
             "project_doc_max_bytes=0".into(),
             "shell_environment_policy.inherit=\"core\"".into(),
             format!("shell_environment_policy.set={{WEIR_RUN=\"{}\"}}", job.walls.room.as_ref().map_or(0, |r| r.run)),
-            format!("sandbox_workspace_write.network_access={}", a.harness.network == Some(true)),
-            format!("sandbox_workspace_write.writable_roots={}", json!(roots)),
         ];
+        if closes_folders() {
+            let table = job.walls.table(job.write);
+            let one = |(path, how): (&String, &Value)| format!("{}={how}", q(if path == "/" { ":root" } else { path }));
+            let table: Vec<String> = table.as_object().into_iter().flatten().map(one).collect();
+            set.extend([
+                "default_permissions=\"weir\"".into(),
+                format!("permissions.weir.filesystem={{{}}}", table.join(",")),
+                format!("permissions.weir.network={{enabled={online}}}"),
+            ])
+        } else {
+            let roots = job.walls.open_folders().into_iter().chain(job.walls.room.iter().map(Room::path));
+            let roots: Vec<String> = roots.map(|p| p.to_string_lossy().into_owned()).collect();
+            set.extend([
+                format!("sandbox_mode={}", if job.write { "\"workspace-write\"" } else { "\"read-only\"" }),
+                format!("sandbox_workspace_write.network_access={online}"),
+                format!("sandbox_workspace_write.writable_roots={}", json!(roots)),
+            ])
+        }
         if let Some(e) = &a.effort {
             set.push(format!("model_reasoning_effort={}", q(e)))
         }

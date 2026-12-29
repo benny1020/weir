@@ -500,6 +500,7 @@ const PARTS = () =>
     ["checks", t("확인한 것", "Checks")],
     ["files", t("파일", "Files")],
     ["decisions", t("정할 것", "Choices")],
+    ["verdict", t("판정", "Verdict")],
   ] as [string, string][];
 
 /** What differs from the defaults, so that nothing folded away is a surprise. */

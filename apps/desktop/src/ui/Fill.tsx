@@ -76,7 +76,7 @@ export function Fill({
         <label className="check note wait">
           <input type="checkbox" checked={plain} onChange={(e) => setPlain(e.target.checked)} />
           {t(
-            "http:// 주소로는 토큰이 암호화되지 않고 전송됩니다. 사내망에서만 쓰는 주소임을 확인했습니다.",
+            "http:// 주소로는 토큰이 암호화되지 않고 전송됩니다. 내부 네트워크에서만 쓰는 주소임을 확인했습니다.",
             "Over http:// the token is sent unencrypted. I confirm that this address is only reachable inside our network.",
           )}
         </label>

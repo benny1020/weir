@@ -71,7 +71,13 @@ pub fn of(p: &Pipeline, known: &Known) -> Vec<Way> {
         all.step = Some(s.id.clone());
         all.agent = None;
         match s.uses.as_str() {
-            "core/command" => all.command(&expr::text(&s.with.get("run").cloned().unwrap_or_default())),
+            "core/command" => {
+                let run = expr::text(&s.with.get("run").cloned().unwrap_or_default());
+                all.command(&run);
+                for (_, name) in carried(&s.with).unwrap_or_default() {
+                    all.add(What::Secret, name, Some(run.clone()))
+                }
+            }
             "core/http" => {
                 let url = expr::text(&s.with.get("url").cloned().unwrap_or_default());
                 // On a computer that many share, the path is what says whose it is.

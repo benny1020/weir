@@ -16,7 +16,7 @@ use crate::ext::Extension;
 use crate::host;
 use crate::model::*;
 use crate::people::me;
-use crate::reach::{self, Way};
+use crate::reach::{self, Way, What};
 use crate::store::now;
 use crate::triggers::key;
 use crate::ws::{Shelf, Snapshot};
@@ -144,6 +144,27 @@ impl Core {
         let (pl, issues) = self.ws.resolve(p.s("text")?);
         let reach = self.reach_since(p.o("id"), pl.as_ref())?;
         Ok(json!({"pipeline": pl, "issues": issues, "reach": reach}))
+    }
+
+    /// Secrets that the deployed version needs and that nobody has saved. Said before the start: the agents would do all
+    /// of their work, and the run would stop at the pull request.
+    pub(super) fn unsaved(&self, p: &P) -> Result<Value> {
+        let Some(d) = self.latest(p.s("id")?)? else { return Ok(json!([])) };
+        let mut snap: Snapshot = serde_json::from_value(d["snapshot"].clone())?;
+        if let (Some(crate::ws::ANY), Some(r)) = (snap.pipeline.repository.as_deref(), p.o("repository")) {
+            snap.repository = Some(self.ws.repository(r)?)
+        }
+        let saved = self.secrets.names();
+        let mut names: Vec<String> = self
+            .ws
+            .reach_of(&snap)
+            .into_iter()
+            .filter(|w| w.kind == What::Secret && !saved.contains(&w.text))
+            .map(|w| w.text)
+            .collect();
+        names.sort();
+        names.dedup();
+        Ok(json!(names))
     }
 
     /// What a pipeline gets hold of, with a mark on every secret that the deployed version does not send there.

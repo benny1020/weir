@@ -41,13 +41,18 @@ pub fn cut(s: &str, max: usize) -> String {
     format!("{}\n… ({} more characters left out)", &s[..i], s.len() - i)
 }
 
-pub fn rules(agent: &str, language: &str, write: bool) -> String {
+pub fn rules(agent: &str, language: &str, step: &Step) -> String {
     let lang = if language == "en" { "English" } else { "Korean" };
-    let hand = if write {
+    let hand = if step.writes_code() {
         "You may change files in the current folder. Do not commit, push, open pull requests or merge: \
          the platform does that after its own checks."
     } else {
         "You may read the current folder but not change it."
+    };
+    let verdict = if step.judges() {
+        "this step is a review, so say \"pass\" or \"fail\". \"none\" is not accepted"
+    } else {
+        "\"pass\" or \"fail\" when this step asks you to review something, otherwise \"none\""
     };
     format!(
         "You are \"{agent}\", one agent in a pipeline that people supervise. A person reads what you hand in, \
@@ -67,7 +72,7 @@ Fill in the result like this. Use an empty list or empty text where you have not
 - questions: only when you cannot go on without an answer. The pipeline stops until a person replies.
 - risks: what can still go wrong. checks: what you verified yourself, with the command or file as evidence.
 - files: files you changed, or expect to change when you are planning.
-- verdict: \"pass\" or \"fail\" when this step asks you to review something, otherwise \"none\". findings: \
+- verdict: {verdict}. findings: \
     with severity \"must\" for anything that has to be fixed first.
 Write everything a person reads in {lang}."
     )

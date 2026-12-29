@@ -50,6 +50,11 @@ export async function project(ask, settings, dir) {
   const { hostname, pathname } = new URL(settings.url),
     below = `${pathname.replace(/^\/|\/$/g, "")}/`;
   const name = /^https?:/.test(origin) && path.startsWith(below) ? path.slice(below.length) : path;
+  const real = server === hostname ? server : ((await known(server)) ?? server),
+    other = `this repository is at ${server}, and the GitLab in the settings is ${hostname}`;
+  // gitlab.com is the address that nobody had to type. The token of another GitLab is not sent there, not even to ask.
+  // Any other address was chosen for this token, and GitLab itself says below by which names it is known.
+  if (hostname === "gitlab.com" && !/(^|\.)gitlab\.com$/.test(real)) throw new Error(other);
   const found = await ask(`/projects/${encodeURIComponent(name)}`).catch((error) => {
     if (error.status === 404)
       error.message = `the GitLab at ${hostname} has no project ${name}, or GITLAB_TOKEN may not see it`;
@@ -57,8 +62,7 @@ export async function project(ask, settings, dir) {
   });
   // The same name on another server is another project.
   const theirs = [hostname, read(found.http_url_to_repo).server, read(found.ssh_url_to_repo).server];
-  if (!theirs.includes(server) && !theirs.includes(await known(server)))
-    throw new Error(`this repository is at ${server}, and the GitLab in the settings is ${hostname}`);
+  if (!theirs.includes(server) && !theirs.includes(real)) throw new Error(other);
   return found;
 }
 

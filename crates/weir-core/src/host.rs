@@ -78,7 +78,7 @@ pub fn values(m: &Manifest, settings: &Settings) -> Obj {
         .collect()
 }
 
-/// Whether the secrets of an extension may go to the address in its settings. Inside of a company that can be one
+/// Whether the secrets of an extension may go to the address in its settings. In a private network that can be one
 /// without https, when a person has said that this is all right. The file can come from somebody else through Git, so it
 /// is looked at each time and not only when it is saved.
 pub fn may_go(url: &str, plain: bool) -> anyhow::Result<()> {

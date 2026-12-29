@@ -416,6 +416,29 @@ async fn work_from_outside_is_never_waved_through() {
 }
 
 #[tokio::test]
+async fn a_trigger_that_keeps_failing_is_told_once() {
+    let l = Lab::with(POLL, json!({}), |h| {
+        ext(h, "triggers:\n  - { id: ticket, mode: poll, every: 10s }\n", "echo 'the token has expired' >&2; exit 1")
+    })
+    .await;
+    let mut news = l.core.bus.subscribe();
+    l.deploy();
+    for _ in 0..5 {
+        settle().await;
+        l.core.db.exec("UPDATE triggers SET next_at = '2000'", []).unwrap();
+    }
+    settle().await;
+    let mut told = vec![];
+    while let Ok(n) = news.try_recv() {
+        if n["type"] == "notify" {
+            told.push(n)
+        }
+    }
+    assert_eq!(told.len(), 1, "{told:#?}");
+    assert!(told[0]["kind"] == "trigger" && told[0]["pipeline"] == "p", "{told:#?}");
+}
+
+#[tokio::test]
 async fn a_slow_trigger_holds_nothing_up() {
     let l = Lab::with(POLL, json!({"look": [says("Seen", "")]}), |h| {
         ext(h, "triggers:\n  - { id: ticket, mode: poll, every: 10s }\n", "sleep 30")

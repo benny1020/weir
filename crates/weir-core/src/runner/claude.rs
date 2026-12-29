@@ -27,7 +27,8 @@ impl Cli for ClaudeCode {
         let a = job.agent;
         let tree = job.walls.tree.canonicalize().map_err(other)?.to_string_lossy().into_owned();
         let mut tools: Vec<&str> = vec!["Read", "Grep", "Glob"];
-        let mut allow: Vec<String> = tools.iter().map(|s| s.to_string()).collect();
+        // `Read` also says where Grep and Glob may look.
+        let mut allow = vec![format!("Read(/{tree}/**)")];
         if job.write {
             tools.extend(["Edit", "Write", "Bash"]);
             allow.extend([format!("Edit(/{tree}/**)"), format!("Write(/{tree}/**)"), "Bash".into()]);

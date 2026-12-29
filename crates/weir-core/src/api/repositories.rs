@@ -11,7 +11,7 @@ use crate::engine::Core;
 use crate::git;
 use crate::host;
 use crate::model::*;
-use crate::sandbox::expand;
+use crate::sandbox::{asked_for, expand, never_opened};
 
 impl Core {
     pub(super) fn list_repositories(&self) -> Value {
@@ -29,7 +29,8 @@ impl Core {
     pub(super) fn repository_view(&self, id: &str) -> Result<Value> {
         let r = self.ws.repository(id)?;
         let hosts = self.hosts(&expand(&r.path))?;
-        Ok(json!({"id": id, "text": self.ws.repository_text(id)?, "repository": r, "hosts": hosts}))
+        let asks = asked_for(&expand(&r.path));
+        Ok(json!({"id": id, "text": self.ws.repository_text(id)?, "repository": r, "hosts": hosts, "asks": asks}))
     }
 
     /// Where the changes of a folder can be sent: the hosts there are, and the one that its address is at.
@@ -54,7 +55,9 @@ impl Core {
     /// A folder that somebody has chosen, with what can be found out about it.
     pub(super) fn inspect_repository(&self, path: &str) -> Result<Value> {
         let mut v = inspect(path)?;
-        v["hosts"] = self.hosts(Path::new(v["repository"]["path"].as_str().unwrap_or("")))?;
+        let dir = PathBuf::from(v["repository"]["path"].as_str().unwrap_or(""));
+        v["hosts"] = self.hosts(&dir)?;
+        v["asks"] = json!(asked_for(&dir));
         Ok(v)
     }
 
@@ -67,6 +70,9 @@ impl Core {
         }
         git::base(&d, &r.base)?;
         git::globs(&r.protected)?;
+        if let Some(p) = r.readable.iter().chain(&r.writable).find(|p| never_opened(&expand(p))) {
+            bail!("`{p}` has sign-ins or keys in it, so it stays closed. Save the one value a step needs as a secret")
+        }
         self.ws.save_repository(id, &serde_saphyr::to_string(&r)?)?;
         Ok(json!({"id": id}))
     }

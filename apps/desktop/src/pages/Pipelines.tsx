@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { call, download, go, inApp, pickFile, pickTarget, refresh, toast, useAction, useCore } from "../lib/core";
-import { useCrew } from "../lib/crew";
+import { useCrew, useStarts } from "../lib/crew";
 import { freeId, slug, setTop } from "../lib/edit";
 import type { Json, Step } from "../lib/types";
 import { inOrder } from "../lib/pipelines";
@@ -8,13 +8,14 @@ import { said } from "../lib/said";
 import { pickWord, t, with_ } from "../lib/words";
 import { openUrl } from "../lib/core";
 import { Icon } from "../ui/icons";
-import { PipelineMap, triggerWord } from "../ui/Map";
+import { PipelineMap } from "../ui/Map";
 import { ByWords } from "../ui/ByWords";
 import { Button, Dialog, Empty, Labelled, Loading, Switch } from "../ui/parts";
 import { Leaving, Reaches } from "./Deploy";
 
 export function PipelinesPage() {
   const { data } = useCore<Json[]>("pipelines.list"),
+    starts = useStarts(),
     [dialog, setDialog] = useState<"" | "new" | "import">(""),
     [out, setOut] = useState<Json>(null),
     [up, setUp] = useState<Json>(null),
@@ -92,15 +93,15 @@ export function PipelinesPage() {
                     <span className="row wrap" style={{ gap: 5 }}>
                       {(p.triggers ?? []).map((x: string, i: number) => (
                         <span key={i} className="chip">
-                          {triggerWord(x)}
+                          {starts(x)}
                         </span>
                       ))}
-                      {p.problem && (
-                        <span className="chip bad" title={p.problem}>
-                          {t("오류", "Error")}
-                        </span>
-                      )}
                     </span>
+                    {p.problem && (
+                      <div className="sub two failing" title={said(p.problem)}>
+                        {said(p.problem)}
+                      </div>
+                    )}
                   </td>
                   <td>
                     <button
