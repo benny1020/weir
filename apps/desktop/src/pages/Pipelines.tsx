@@ -1,5 +1,18 @@
-import { useMemo, useState } from "react";
-import { call, download, go, inApp, pickFile, pickTarget, refresh, toast, useAction, useCore } from "../lib/core";
+import { useMemo, useRef, useState } from "react";
+import {
+  call,
+  download,
+  forget,
+  go,
+  inApp,
+  pickFile,
+  pickTarget,
+  recall,
+  refresh,
+  toast,
+  useAction,
+  useCore,
+} from "../lib/core";
 import { useCrew, useStarts } from "../lib/crew";
 import { freeId, slug, setTop } from "../lib/edit";
 import type { Json, Step } from "../lib/types";
@@ -13,10 +26,17 @@ import { ByWords } from "../ui/ByWords";
 import { Button, Dialog, Empty, Labelled, Loading, Switch } from "../ui/parts";
 import { Leaving, Reaches } from "./Deploy";
 
+/** The repository that a new pipeline is wanted for. */
+export const NEW = "new pipeline";
+/** The word in the file for a pipeline that works in any repository, and one of ours for work without code. */
+const ANY = "any",
+  NONE = "-";
+
 export function PipelinesPage() {
   const { data } = useCore<Json[]>("pipelines.list"),
     starts = useStarts(),
-    [dialog, setDialog] = useState<"" | "new" | "import">(""),
+    // From the page of a repository somebody comes here to make one for it.
+    [dialog, setDialog] = useState<"" | "new" | "import">(recall(NEW) ? "new" : ""),
     [out, setOut] = useState<Json>(null),
     [up, setUp] = useState<Json>(null),
     [, run] = useAction();
@@ -192,7 +212,15 @@ export function PipelinesPage() {
           </table>
         </div>
       )}
-      {dialog === "new" && <New taken={data?.map((p) => p.id) ?? []} onClose={() => setDialog("")} />}
+      {dialog === "new" && (
+        <New
+          taken={data?.map((p) => p.id) ?? []}
+          onClose={() => {
+            forget(NEW);
+            setDialog("");
+          }}
+        />
+      )}
       {dialog === "import" && <Import onClose={() => setDialog("")} />}
       {out && <Export p={out} onClose={() => setOut(null)} />}
       {up && <Upgrade p={up} onClose={() => setUp(null)} />}
@@ -206,28 +234,66 @@ function New({ taken, onClose }: { taken: string[]; onClose: () => void }) {
     crew = useCrew(),
     [busy, run] = useAction();
   const [pick, setPick] = useState("development"),
-    [repo, setRepo] = useState(""),
-    [name, setName] = useState("");
+    [repo, setRepo] = useState<string>(recall(NEW) ?? ""),
+    [name, setName] = useState(""),
+    box = useRef<HTMLSelectElement>(null);
   const x = data?.find((d) => d.id === pick),
-    where = repo || repos?.find((r) => r.id !== "demo-shop")?.id || repos?.[0]?.id || "";
+    // Chosen and not guessed: with several of them a guess would be the wrong one without anybody noticing.
+    chosen = repo || (repos?.length === 1 ? repos[0].id : ""),
+    where = chosen === NONE && x?.code ? "" : chosen;
   const steps = useMemo<Step[]>(() => x?.steps ?? [], [x]);
+  const own = ![ANY, NONE, ""].includes(where);
   const make = () =>
     run(async () => {
       const id = freeId(
         taken,
-        slug([x.code ? where : "", name ? slug(name) || pick : pick].filter(Boolean).join("-")) || pick,
+        slug([own ? where : "", name ? slug(name) || pick : pick].filter(Boolean).join("-")) || pick,
       );
       await call("pipelines.create", {
         id,
         template: pick,
-        repository: x.code ? where : undefined,
+        repository: where === NONE ? undefined : where,
         name: name.trim() || undefined,
       });
+      forget(NEW);
       refresh("pipelines.");
       go("pipelines", id);
     });
   return (
-    <Dialog huge title={t("어떤 방식으로 시작할까요?", "How do you want to start?")} onClose={onClose}>
+    <Dialog huge title={t("새 파이프라인", "New pipeline")} onClose={onClose}>
+      <div className="row wrap" style={{ gap: 12, alignItems: "flex-end" }}>
+        <div style={{ flex: "0 1 420px" }}>
+          <Labelled label={t("어느 레포지토리에서 일하나요?", "Which repository is it for?")}>
+            <select ref={box} value={where} onChange={(e) => setRepo(e.target.value)}>
+              <option value="" disabled>
+                {t("레포지토리를 고르세요", "Choose a repository")}
+              </option>
+              {repos?.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.repository?.name ?? r.id}
+                </option>
+              ))}
+              <option value={ANY}>
+                {t("모든 레포지토리 (시작할 때 고름)", "Any repository (picked at the start)")}
+              </option>
+              {x && !x.code && (
+                <option value={NONE}>{t("없음 (코드를 쓰지 않는 일)", "None (work without code)")}</option>
+              )}
+            </select>
+          </Labelled>
+        </div>
+        <Button icon="plus" onClick={() => go("repositories")}>
+          {t("레포지토리 추가", "Add a repository")}
+        </Button>
+        {where === ANY && (
+          <p className="sub grow">
+            {t(
+              "직접 시작만 할 수 있습니다. 티켓이나 예약으로 시작하려면 레포지토리 하나를 고르세요.",
+              "It can only be started by hand. Choose one repository to start from tickets or on a schedule.",
+            )}
+          </p>
+        )}
+      </div>
       {!data ? (
         <Loading />
       ) : (
@@ -258,7 +324,7 @@ function New({ taken, onClose }: { taken: string[]; onClose: () => void }) {
               </div>
               <div
                 style={{
-                  height: 330,
+                  height: 290,
                   display: "flex",
                   borderRadius: 12,
                   overflow: "hidden",
@@ -302,28 +368,18 @@ function New({ taken, onClose }: { taken: string[]; onClose: () => void }) {
                     />
                   </Labelled>
                 </div>
-                {x.code && (
-                  <div style={{ flex: "1 1 180px" }}>
-                    <Labelled label={t("레포지토리", "Repository")}>
-                      <select value={where} onChange={(e) => setRepo(e.target.value)}>
-                        {!repos?.length && <option value="">{t("먼저 등록해 주세요", "Add one first")}</option>}
-                        {repos?.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.repository?.name ?? r.id}
-                          </option>
-                        ))}
-                      </select>
-                    </Labelled>
-                  </div>
-                )}
-                {x.code && !where ? (
-                  <Button kind="pri" onClick={() => go("repositories")}>
-                    {t("레포지토리 추가", "Add a repository")}
-                  </Button>
-                ) : (
-                  <Button kind="pri" busy={busy} onClick={make}>
-                    {t("이 방식으로 만들기", "Use this")}
-                  </Button>
+                <Button kind="pri" busy={busy} disabled={!where} onClick={make}>
+                  {t("이 방식으로 만들기", "Use this")}
+                </Button>
+                {!where && (
+                  <button
+                    type="button"
+                    className="link"
+                    style={{ paddingBottom: 8 }}
+                    onClick={() => box.current?.focus()}
+                  >
+                    {t("먼저 레포지토리를 골라 주세요", "Choose a repository first")}
+                  </button>
                 )}
               </div>
             </div>

@@ -43,7 +43,7 @@ Four pipelines are ready to use. They work in any repository.
 | Claude Code team | When trying a prototype is faster than describing it |
 | OpenAI harness engineering | To let it run to the end in a repository with good tests and documents |
 
-The map of the one you pick is drawn beside it. To change it, open it under **Pipelines**, edit its steps and press **Deploy**. **New pipeline** makes one for a single repository.
+The map of the one you pick is drawn beside it. To change it, open it under **Pipelines**, edit its steps and press **Deploy**. **New pipeline** makes one for a single repository, which you choose first. One that starts by itself, from tickets or on a schedule, needs that. **Add** on the page of a repository goes there with that one chosen.
 
 ## 4. Start work
 

@@ -6,6 +6,7 @@ import { ago, statusKind, statusWord, t } from "../lib/words";
 import { HostChoice } from "../ui/HostChoice";
 import { Icon } from "../ui/icons";
 import { Button, Labelled, Lines, Loading, Problem } from "../ui/parts";
+import { NEW } from "./Pipelines";
 
 export function RepositoryPage({ id }: { id?: string }) {
   const { data, error } = useCore<Json>(id ? "repositories.get" : null, { id }),
@@ -424,7 +425,14 @@ function Edit({
                   </span>
                 </button>
               ))}
-              <Button small icon="plus" onClick={() => go("pipelines")}>
+              <Button
+                small
+                icon="plus"
+                onClick={() => {
+                  keep(NEW, id);
+                  go("pipelines");
+                }}
+              >
                 {t("더하기", "Add")}
               </Button>
             </section>
