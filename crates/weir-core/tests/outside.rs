@@ -462,6 +462,9 @@ async fn a_trigger_that_keeps_failing_is_told_once() {
     }
     assert_eq!(told.len(), 1, "{told:#?}");
     assert!(told[0]["kind"] == "trigger" && told[0]["pipeline"] == "p", "{told:#?}");
+    let list = l.core.call("pipelines.list", json!({})).await.unwrap();
+    assert_eq!(list[0]["problem"]["use"], "x/ticket@1", "{list:#}");
+    assert!(list[0]["problem"]["text"].as_str().unwrap().contains("the token has expired"), "{list:#}");
 }
 
 #[tokio::test]

@@ -100,6 +100,80 @@ export function RepositoryPage({ id }: { id?: string }) {
   );
 }
 
+/** What a file in the home folder belongs to. */
+const TOOL: [string, string][] = [
+  [".npmrc", "npm"],
+  [".yarnrc", "Yarn"],
+  [".bunfig", "Bun"],
+  [".gradle", "Gradle"],
+  [".m2", "Maven"],
+  [".sbt", "sbt"],
+  [".ivy2", "sbt"],
+  ["/uv/", "uv"],
+  ["pypoetry", "Poetry"],
+  ["pip", "pip"],
+  [".pypirc", "PyPI"],
+  [".bundle", "Bundler"],
+  [".docker", "Docker"],
+];
+
+/** Files of the home folder that are opened to agents. Few need it, so it is folded away and says so. */
+function Opened({ r, asks, set }: { r: Json; asks: string[]; set: (k: string, v: Json) => void }) {
+  const read: string[] = r.readable ?? [],
+    write: string[] = r.writable ?? [],
+    n = read.length + write.length;
+  return (
+    <details className="more">
+      <summary>
+        <b>{t("에이전트에게 더 열어 줄 파일", "More files that agents may open")}</b>
+        <span className="sub">{n ? t(`${n}개 열림`, `${n} open`) : t("없어도 됩니다", "Optional")}</span>
+      </summary>
+      <div className="col" style={{ gap: 14, paddingTop: 10 }}>
+        <p className="sub">
+          {t(
+            "에이전트와 테스트는 작업 폴더와 빌드 도구만 봅니다. 홈 폴더의 나머지는 닫혀 있습니다.",
+            "Agents and tests see their checkout and the build tools. The rest of your home folder is closed.",
+          )}
+        </p>
+        {asks.length > 0 && (
+          <div className="col" style={{ gap: 8 }}>
+            {asks.map((f) => (
+              <label key={f} className="check">
+                <input
+                  type="checkbox"
+                  checked={read.includes(f)}
+                  onChange={(e) => set("readable", e.target.checked ? [...read, f] : read.filter((x) => x !== f))}
+                />
+                <span>
+                  <span className="mono">{f}</span>{" "}
+                  <span className="sub">{TOOL.find(([part]) => f.includes(part))?.[1]}</span>
+                </span>
+              </label>
+            ))}
+            <p className="sub">
+              {t(
+                "비밀번호가 들어 있을 수 있습니다. 비밀번호만 필요하면 테스트 스텝의 비밀값으로 주세요.",
+                "These may hold passwords. If a password is all you need, give it to the test step as a secret.",
+              )}
+            </p>
+          </div>
+        )}
+        <Labelled label={t("읽기만", "To read")}>
+          <Lines
+            mono
+            value={read.filter((f) => !asks.includes(f))}
+            placeholder="~/work/shared-config"
+            onSave={(v) => set("readable", [...read.filter((f) => asks.includes(f)), ...v])}
+          />
+        </Labelled>
+        <Labelled label={t("읽고 쓰기", "To read and write")}>
+          <Lines mono value={write} placeholder="~/.testcontainers" onSave={(v) => set("writable", v)} />
+        </Labelled>
+      </div>
+    </details>
+  );
+}
+
 function Edit({
   id,
   start,
@@ -271,34 +345,6 @@ function Edit({
                   "This is the only one you need. It checks what the agents have made. Every run starts from a fresh checkout, so put installing dependencies in front of it if needed.",
                 )}
               </p>
-              {asks.length > 0 && (
-                <div className="col" style={{ gap: 8 }}>
-                  <span className="field">{t("빌드 도구의 개인 설정", "Your settings for build tools")}</span>
-                  {asks.map((f) => (
-                    <label key={f} className="check">
-                      <input
-                        type="checkbox"
-                        checked={(r.readable ?? []).includes(f)}
-                        onChange={(e) =>
-                          set(
-                            "readable",
-                            e.target.checked
-                              ? [...(r.readable ?? []), f]
-                              : (r.readable ?? []).filter((x: string) => x !== f),
-                          )
-                        }
-                      />
-                      <span className="mono">{f}</span>
-                    </label>
-                  ))}
-                  <p className="sub">
-                    {t(
-                      "비밀번호가 들어 있을 수 있어 닫아 두었습니다. 표시하면 에이전트와 테스트가 읽습니다. 비밀번호 하나만 필요하면 열지 말고, 테스트 스텝의 비밀값으로 넣는 편이 안전합니다.",
-                      "They can have passwords in them, so they are closed. Tick one, and agents and tests can read it. If a password is all that is needed, give it to the test step as a secret instead.",
-                    )}
-                  </p>
-                </div>
-              )}
               <details className="more">
                 <summary>
                   <b>{t("다른 명령", "Other commands")}</b>
@@ -375,31 +421,7 @@ function Edit({
                 />
               </Labelled>
             </section>
-            <section className="sect">
-              <h3>{t("더 열어 줄 곳", "More to open")}</h3>
-              <p className="sub">
-                {t(
-                  "에이전트와 테스트는 자기 작업 폴더와 빌드 도구만 읽고 씁니다. 홈 폴더의 나머지는 닫혀 있습니다. npm, Gradle, Maven, Cargo 같은 패키지 캐시는 이미 열려 있습니다.",
-                  "Agents and tests read and write their own checkout and the build tools. The rest of your home folder is closed. Package caches such as npm, Gradle, Maven and Cargo are open already.",
-                )}
-              </p>
-              <Labelled label={t("읽기만", "To read")}>
-                <Lines
-                  mono
-                  value={r.readable ?? []}
-                  placeholder="~/work/shared-config"
-                  onSave={(v) => set("readable", v)}
-                />
-              </Labelled>
-              <Labelled label={t("읽고 쓰기", "To read and write")}>
-                <Lines
-                  mono
-                  value={r.writable ?? []}
-                  placeholder="~/.testcontainers"
-                  onSave={(v) => set("writable", v)}
-                />
-              </Labelled>
-            </section>
+            <Opened r={r} asks={asks} set={set} />
           </div>
         </div>
         {!fresh && (

@@ -2135,8 +2135,17 @@ input[type="radio"] {
 /* Why a trigger gets no new work, under its name. */
 .failing {
   margin-top: 5px;
-  max-width: 260px;
+  max-width: 280px;
   color: var(--red-ink);
+}
+.failing code {
+  font-family: var(--mono);
+  font-size: 0.95em;
+  white-space: nowrap;
+}
+/* A button next to a field, at the height of the field and not of its label. */
+.by-field {
+  margin-top: 26px;
 }
 .two {
   display: -webkit-box;

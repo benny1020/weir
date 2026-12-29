@@ -20,6 +20,7 @@ These are found by a test when they come apart, so change them in one go.
 Nothing finds these, so look yourself.
 
 - **Documents come in pairs**: `docs/x.md` and `docs/x.ko.md`, `README.md` and `README.ko.md`. What a person sees or writes in YAML is described there.
+- **The picture of the whole** in the README is drawn by `node scripts/overview.mjs`, for both languages and for light and dark pages at once.
 - **Templates come in pairs** too: `templates/ko` and `templates/en`.
 
 ## How it is written

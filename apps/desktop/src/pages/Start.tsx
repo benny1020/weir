@@ -6,6 +6,7 @@ import { t } from "../lib/words";
 import { useCrew } from "../lib/crew";
 import { Button, Empty, Labelled, Loading } from "../ui/parts";
 import { StepList } from "../ui/StepList";
+import { saveSecrets } from "./Settings";
 
 /** Commands that a pipeline calls and a repository does not have. */
 const lacking = (repositories: Json[] | undefined, id: string, needs: string[]) => {
@@ -166,6 +167,8 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
     id,
     repository: any ? repository : undefined,
   });
+  // One with a slash belongs to an extension, and people know it by the part after it.
+  const names = unsaved?.map((n) => n.split("/").pop()).join(", ");
   const able = !!read && !missing && (!any || !!repository);
   const begin = () =>
     run(async () => {
@@ -268,22 +271,19 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
                 </button>
               )}
             </div>
-            {unsaved?.map((name) => {
-              const [of, key] = name.includes("/") ? name.split("/") : [undefined, name];
-              return (
-                <div key={name} className="note wait row">
-                  <span className="grow">
-                    {t(
-                      `${key} 값이 저장되어 있지 않습니다. 이대로 시작하면 이 값을 쓰는 스텝에서 멈춥니다.`,
-                      `${key} has not been saved. If you start now, the run stops at the step that needs it.`,
-                    )}
-                  </span>
-                  <Button small onClick={() => (of ? go("extensions", of) : go("settings", "secrets"))}>
-                    {t("저장하러 가기", "Save it")}
-                  </Button>
-                </div>
-              );
-            })}
+            {!!unsaved?.length && (
+              <div className="note wait row">
+                <span className="grow">
+                  {t(
+                    `저장되지 않은 비밀값이 있습니다: ${names}. 이대로 시작하면 그 값을 쓰는 스텝에서 멈춥니다.`,
+                    `Not saved yet: ${names}. If you start now, the run stops at the step that needs it.`,
+                  )}
+                </span>
+                <Button small onClick={() => saveSecrets(unsaved)}>
+                  {t("저장하러 가기", "Save them")}
+                </Button>
+              </div>
+            )}
             {now?.alone && (
               <p className="note">
                 {t(

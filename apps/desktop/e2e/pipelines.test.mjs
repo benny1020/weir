@@ -1,7 +1,7 @@
 // Building a pipeline: the map, the form and the YAML are the same thing.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { open, until } from "./lib.mjs";
@@ -159,6 +159,14 @@ test("the repository of a new pipeline is chosen and never guessed", async () =>
       const id = await until("the editor opens", async () => /pipelines\/(.+)$/.exec(p.url())?.[1]);
       return { id, text: (await call("pipelines.get", { id })).text };
     };
+    // The button for adding one stands beside the field and is as high as it, whatever is chosen.
+    const level = async () => {
+      const [field, add] = await Promise.all(
+        [where, dialog.getByRole("button", { name: "레포지토리 추가" })].map((x) => x.boundingBox()),
+      );
+      assert.ok(Math.abs(field.y - add.y) < 6 && Math.abs(field.height - add.height) < 6, JSON.stringify([field, add]));
+      assert.ok(add.width < 180, `it is ${add.width} wide`);
+    };
     const begin = async () => {
       await w.go("/pipelines");
       await b("새 파이프라인").click();
@@ -171,6 +179,9 @@ test("the repository of a new pipeline is chosen and never guessed", async () =>
     assert.ok(await make.isDisabled());
     await dialog.getByRole("button", { name: "먼저 레포지토리를 골라 주세요" }).click();
     assert.ok(await where.evaluate((el) => el === document.activeElement));
+    await level();
+    await where.selectOption({ label: "모든 레포지토리 (시작할 때 고름)" });
+    await level();
     await where.selectOption({ label: "order-service" });
     const one = await made();
     assert.equal(one.id, "order-service-development");
@@ -205,6 +216,23 @@ test("the repository of a new pipeline is chosen and never guessed", async () =>
     await p.keyboard.press("Escape");
     await begin();
     assert.equal(await where.inputValue(), "");
+
+    // Also when somebody went away without closing the window, and when the repository is gone by then.
+    const add = async () => {
+      await w.go("/repositories/billing-api");
+      await p.getByRole("complementary").getByRole("button", { name: "더하기" }).click();
+      await where.waitFor();
+    };
+    await add();
+    await p.goBack();
+    await p.getByRole("complementary").waitFor();
+    await w.go("/pipelines");
+    await b("새 파이프라인").waitFor();
+    assert.equal(await dialog.count(), 0, "it opened by itself");
+    await add();
+    rmSync(join(w.dir, "home/repositories/billing-api.yml"));
+    await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await until("it is not chosen any more", async () => (await where.inputValue()) !== "billing-api");
     assert.deepEqual(w.problems, []);
   } finally {
     await w.close();

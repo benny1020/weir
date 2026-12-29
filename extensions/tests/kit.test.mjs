@@ -97,6 +97,9 @@ for (const [language, [file, name, program, code]] of Object.entries(MAIN))
         assert.match((await ask({ url })).error.message, /has to start with https/, url);
       for (const url of ["http://tickets.example.com@127.0.0.1:1/", "https://me:pass@tickets.example.com/"])
         assert.match((await ask({ url })).error.message, /no name and no password/, url);
+      const named = here.replace("http://", "http://tickets.example.com@");
+      assert.match((await ask({ url: `${named}/x` })).error.message, /no name and no password/);
+      assert.equal(heard.length, 1, "the token went out all the same");
       // The one in the settings was filled in by a person who has said yes. It holds for this very server only.
       const settings = { url: "http://tickets.example.invalid:81/x" };
       assert.match((await ask({ url: "http://tickets.example.invalid:81/y" }, { settings })).error.message, /answer/);

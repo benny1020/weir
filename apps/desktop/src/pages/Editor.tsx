@@ -24,6 +24,7 @@ import { t, with_ } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { KIND_COLOR, KIND_ICON, makeLayout, PipelineMap, toSvg } from "../ui/Map";
 import { Button, Dialog, Form, Labelled, Lines, Loading, Problem, Seg, Switch, Text } from "../ui/parts";
+import { saveSecrets } from "./Settings";
 
 /** Builds a pipeline by pointing at the map. Every change is a change to the YAML file. */
 /** `name=value` on each line. */
@@ -754,6 +755,7 @@ function Inspector({
       else w[k] = v;
       set("with", w);
     };
+  const notSaved = [...new Set(Object.values<string>(withs.secrets ?? {}))].filter((n) => n && !secrets.includes(n));
   const what = {
     agent: t("에이전트", "Agent"),
     code:
@@ -991,17 +993,27 @@ function Inspector({
           <Labelled
             label={t("비밀값", "Secrets")}
             help={t(
-              "한 줄에 하나씩, 변수 이름=저장한 비밀값 이름. 이 명령만 받고 로그에서는 가려집니다. 에이전트가 쓴 테스트도 이 값을 읽을 수 있으니 꼭 필요한 스텝에만 넣으세요.",
-              "One on each line: variable=name of a saved secret. Only this command gets it, and it is hidden in the log. Tests that an agent wrote can read it too, so give it only to the step that needs it.",
+              "한 줄에 하나씩: 변수=비밀값 이름. 이 명령만 받고 로그에는 가려집니다. 명령이 돌리는 코드도 읽을 수 있으니 필요한 스텝에만 넣으세요.",
+              "One on each line: variable=name of a secret. Only this command gets it, and logs hide it. Code that the command runs can read it too, so add it only where it is needed.",
             )}
           >
             <Lines
               mono
               value={Object.entries(withs.secrets ?? {}).map(([k, v]) => `${k}=${v}`)}
-              placeholder="REGISTRY_PASSWORD=registry"
+              placeholder="NPM_TOKEN=npm-publish"
               onSave={(v) => put("secrets", pairs(v))}
             />
           </Labelled>
+          {notSaved.length > 0 && (
+            <div className="note wait row">
+              <span className="grow">
+                {t(`아직 저장되지 않음: ${notSaved.join(", ")}`, `Not saved yet: ${notSaved.join(", ")}`)}
+              </span>
+              <Button small onClick={() => saveSecrets(notSaved)}>
+                {t("저장하러 가기", "Save them")}
+              </Button>
+            </div>
+          )}
         </>
       )}
       {step.use === "core/http" && (

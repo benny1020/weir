@@ -21,6 +21,28 @@
 
 You describe a pipeline: who analyses, who designs, who reviews, what has to pass, and where a person decides. Weir runs it on your own Claude Code or Codex, in a checkout of its own, and stops when it needs you. It is a Mac app. Settings, records and keys stay on your computer. Agents talk to the model you chose, and Weir itself sends nothing anywhere else.
 
+## How it works
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en/overview-dark.svg" />
+    <img src="docs/images/en/overview-light.svg" alt="Above: a request goes through design, approval of the plan, build, tests, review, pull request and CI, and final approval to the merge. Below: agents run on your Mac, in a checkout made for the run." width="960" />
+  </picture>
+</p>
+
+- **Agents run on your Mac and not on a server.** When a step begins, Weir starts the Claude Code or Codex that is installed here, as a process. One step can start several at the same time. An agent hands in its result and ends. You can talk to it afterwards, or send it back to change its work, and it goes on in the same conversation.
+- **Every run has a checkout of its own**, a copy of the code made as a Git worktree. Agents work in there and nowhere else, and those that review only read. When a run is done, the folder is deleted and the branch stays.
+- **What is hard to take back is not left to an agent.** Weir runs the tests, commits, opens the pull request and merges. Approval is a person pressing a button, nothing else.
+
+| Part | What it does | Where |
+| --- | --- | --- |
+| Engine | The order, going back, approvals, records | [`crates/weir-core`](crates/weir-core) |
+| Window | The map, the chat, the button to approve | [`apps/desktop`](apps/desktop) |
+| Extensions | Whatever is outside: tickets, GitHub, GitLab, messages | [`extensions`](extensions) |
+| Settings | Pipelines, agents and rules. All of them are files | `~/Weir` |
+
+[More about how it is built →](docs/architecture.md)
+
 ## What it does
 
 <table>

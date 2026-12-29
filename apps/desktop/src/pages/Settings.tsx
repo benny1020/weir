@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { call, go, pickFolder, refresh, toast, useAction, useCore, useKept } from "../lib/core";
+import { useEffect, useRef, useState } from "react";
+import { call, forget, go, keep, pickFolder, recall, refresh, toast, useAction, useCore, useKept } from "../lib/core";
 import type { Json } from "../lib/types";
 import { ago, t } from "../lib/words";
 import { Button, Dialog, Labelled, Lines, Loading, Seg, Tabs } from "../ui/parts";
@@ -207,11 +207,25 @@ function Doc({ start, onClose }: { start: Json; onClose: () => void }) {
   );
 }
 
+const WANTED = "wanted secrets";
+/** To where these can be saved. Those of an extension have a page of their own. */
+export function saveSecrets(names: string[]) {
+  const own = names.filter((n) => !n.includes("/"));
+  if (!own.length) return go("extensions", names[0].split("/")[0]);
+  keep(WANTED, own);
+  go("settings", "secrets");
+}
+
 function SecretList() {
+  // Somebody who comes here for some of them does not have to remember what they are called.
+  const [wanted] = useState<string[]>(() => recall(WANTED) ?? []);
+  useEffect(() => forget(WANTED), []);
   const { data } = useCore<string[]>("secrets.list"),
-    [name, setName] = useState(""),
+    [name, setName] = useState(wanted[0] ?? ""),
     [value, setValue] = useState(""),
-    [busy, run] = useAction();
+    [busy, run] = useAction(),
+    box = useRef<HTMLInputElement>(null),
+    left = wanted.filter((n) => !data?.includes(n) && n !== name);
   return (
     <section className="sect">
       <h3>{t("저장한 비밀값", "Saved secrets")}</h3>
@@ -260,7 +274,14 @@ function SecretList() {
         </div>
         <div style={{ flex: "2 1 240px" }}>
           <Labelled label={t("값", "Value")}>
-            <input type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} />
+            <input
+              ref={box}
+              type="password"
+              autoComplete="off"
+              autoFocus={wanted.length > 0}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+            />
           </Labelled>
         </div>
         <Button
@@ -270,8 +291,9 @@ function SecretList() {
           onClick={() =>
             run(async () => {
               await call("secrets.set", { name, value });
-              setName("");
+              setName(left[0] ?? "");
               setValue("");
+              if (left.length) box.current?.focus();
               refresh("secrets.");
               toast(t("저장했습니다", "Saved"));
             })
@@ -280,6 +302,24 @@ function SecretList() {
           {t("저장", "Save")}
         </Button>
       </div>
+      {left.length > 0 && (
+        <p className="row wrap sub" style={{ gap: 6 }}>
+          {t("아직 없는 것:", "Not there yet:")}
+          {left.map((n) => (
+            <button
+              type="button"
+              key={n}
+              className="link mono"
+              onClick={() => {
+                setName(n);
+                box.current?.focus();
+              }}
+            >
+              {n}
+            </button>
+          ))}
+        </p>
+      )}
     </section>
   );
 }
@@ -296,8 +336,8 @@ function Trees({ value, own, onSave }: { value: string; own: string; onSave: (v:
     <Labelled
       label={t("작업 폴더", "Checkouts")}
       help={t(
-        "실행마다 여기에 번호로 된 폴더가 생깁니다. 비우면 아래 흐리게 보이는 폴더를 씁니다. 경로에 공백이 없어야 빌드 도구가 잘 돕니다. 다음 실행부터 적용됩니다.",
-        "Every run gets a folder with its number in here. Left empty, it is the one shown in grey. Build tools work best without a space in the path. It holds from the next run on.",
+        "실행마다 이 안에 번호 폴더가 생깁니다. 비워 두면 칸에 흐리게 보이는 폴더를 씁니다. 공백 없는 경로를 쓰세요.",
+        "Every run gets a numbered folder in here. Left empty, the one shown in grey is used. Use a path without spaces.",
       )}
     >
       <div className="row">
@@ -362,7 +402,7 @@ function General() {
   useEffect(() => setNow(null), [data]);
   if (!data) return <Loading />;
   const s = now ?? data.settings;
-  const save = (next: Json) => {
+  const save = (next: Json, done?: string) => {
     setNow(next);
     void run(async () => {
       await call("settings.save", { settings: next }).catch((e) => {
@@ -371,6 +411,7 @@ function General() {
         throw e;
       });
       refresh("settings.", "overview");
+      if (done) toast(done);
     });
   };
   return (
@@ -460,7 +501,11 @@ function General() {
             </div>
           ))}
         </div>
-        <Trees value={s.trees ?? ""} own={data!.trees} onSave={(v) => save({ ...s, trees: v })} />
+        <Trees
+          value={s.trees ?? ""}
+          own={data!.trees}
+          onSave={(v) => save({ ...s, trees: v }, t("다음 실행부터 여기에서 일합니다", "The next run works in there"))}
+        />
       </section>
       <section className="sect">
         <h3>{t("승인이 막을 수 있는 것", "What approvals can and cannot stop")}</h3>
