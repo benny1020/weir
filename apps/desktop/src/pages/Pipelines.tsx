@@ -622,6 +622,7 @@ function Upgrade({ p, onClose }: { p: Json; onClose: () => void }) {
   const { data: now } = useCore<Json>("pipelines.get", { id: p.id }),
     next = useMemo(() => (now ? setTop(now.text, "extends", target) : null), [now, target]);
   const { data: check } = useCore<Json>(next ? "pipelines.check" : null, { id: p.id, text: next });
+  const leaving = (check?.reach ?? []).filter((r: Json) => r.new);
   const a: Step[] = now?.pipeline?.steps ?? [],
     b: Step[] = check?.pipeline?.steps ?? [],
     word = (s: Step) => s.name || s.id;
@@ -676,7 +677,7 @@ function Upgrade({ p, onClose }: { p: Json; onClose: () => void }) {
                 {said(i.message)}
               </div>
             ))}
-          <Leaving list={(check.reach ?? []).filter((r: Json) => r.new)} />
+          <Leaving list={leaving} />
           <div className="row">
             <Button
               kind="pri"
@@ -685,7 +686,7 @@ function Upgrade({ p, onClose }: { p: Json; onClose: () => void }) {
               onClick={() =>
                 run(async () => {
                   await call("pipelines.save", { id: p.id, text: next });
-                  await call("pipelines.deploy", { id: p.id, agreed: true });
+                  await call("pipelines.deploy", { id: p.id, agreed: leaving });
                   refresh("pipelines.");
                   toast(t("올리고 배포했습니다", "Moved and deployed"));
                   onClose();

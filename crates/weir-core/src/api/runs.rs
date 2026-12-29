@@ -247,7 +247,7 @@ impl Core {
             };
             let snap = self.ws.snapshot(id, &yaml, true)?;
             // Nobody has deployed this text, so nobody may have looked at it either.
-            if !p.b("agreed") && self.sends_anew(&snap)? {
+            if self.sends_anew(&snap, &p.0["agreed"])? {
                 bail!("this pipeline sends a secret somewhere new. Look at it before you run it")
             }
             return Ok((snap, 0));

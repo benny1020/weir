@@ -146,6 +146,16 @@ impl Core {
         self.secrets.names().into_iter().filter(|n| !n.starts_with(access::KEYS)).collect()
     }
 
+    /// A name with a slash says whose it is, so there has to be somebody of that name.
+    pub(super) fn set_secret(&self, name: &str, value: &str) -> Result<()> {
+        if let Some((of, _)) = name.split_once('/')
+            && !self.ws.extensions().0.iter().any(|x| x.manifest.name == of)
+        {
+            bail!("a name with a slash is for the secrets of an extension, and there is none called `{of}`")
+        }
+        self.secrets.set(name, value)
+    }
+
     pub(super) fn get_settings(&self) -> Result<Value> {
         Ok(json!({"settings": self.ws.settings()?, "home": self.ws.home, "data": self.data}))
     }

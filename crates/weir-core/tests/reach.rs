@@ -208,26 +208,33 @@ async fn a_secret_goes_nowhere_new_without_a_look() {
     let save = async |t: &str| l.core.call("pipelines.save", json!({"id": "sent", "text": t})).await.unwrap();
     let news = |v: &Value| v["reach"].as_array().unwrap().iter().filter(|w| w["new"] == true).count();
     l.core.call("pipelines.import", json!({"text": first, "id": "sent"})).await.unwrap();
-    let deploy = async |agreed: bool| l.core.call("pipelines.deploy", json!({"id": "sent", "agreed": agreed})).await;
+    let deploy = async |agreed: Value| l.core.call("pipelines.deploy", json!({"id": "sent", "agreed": agreed})).await;
     const REFUSED: &str = "this pipeline sends a secret somewhere new. Look at it before you deploy";
-    assert_eq!(deploy(false).await.unwrap_err().to_string(), REFUSED);
+    // Only what was on the screen counts, and not a yes to whatever there is.
+    let all: Vec<Value> = look["reach"].as_array().unwrap().iter().filter(|w| w["new"] == true).cloned().collect();
+    for not_all in [json!(null), json!(true), json!([]), json!(all[1..])] {
+        assert_eq!(deploy(not_all).await.unwrap_err().to_string(), REFUSED);
+    }
     // Nor is there a way around it by trying it out.
     let test = json!({"pipeline": "sent", "request": "x", "test": true, "text": first});
     assert!(l.core.call("runs.start", test).await.unwrap_err().to_string().contains("somewhere new"));
-    deploy(true).await.unwrap();
+    deploy(json!(all)).await.unwrap();
 
     // What was agreed to stays agreed to. Another place is new, for the step and for what an extension is told.
     let same = first.replace("run: make", "run: make all");
     assert_eq!(news(&save(&same).await), 0);
-    deploy(false).await.unwrap();
+    deploy(json!([])).await.unwrap();
     for other in [
         text("https://b.example.com/x", "https://jira.example.com"),
         text("https://a.example.com/x", "https://evil.example.com"),
     ] {
         assert_eq!(news(&save(&other).await), 1);
         assert_eq!(news(&l.core.call("pipelines.check", json!({"id": "sent", "text": other})).await.unwrap()), 1);
-        assert_eq!(deploy(false).await.unwrap_err().to_string(), REFUSED);
+        assert_eq!(deploy(json!(all)).await.unwrap_err().to_string(), REFUSED);
     }
+    // A name that says whose it is needs somebody of that name.
+    let set = async |name: &str| l.core.call("secrets.set", json!({"name": name, "value": "v"})).await.is_ok();
+    assert!(set("SLACK").await && !set("nobody/KEY").await && !set("connection/main").await);
 }
 
 /// Those that come with the app are there and deployed, without a question.

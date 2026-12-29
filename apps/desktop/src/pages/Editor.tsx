@@ -212,8 +212,14 @@ function Editor({ id, data }: { id: string; data: Json }) {
         setText(what);
       }
       await call("pipelines.save", { id, text: what });
-      const r = await call("pipelines.deploy", { id, agreed: true }),
-        v = with_(`v${r.number}`, "으로", "로");
+      // It says yes to what is on the screen. When there is more to it by now, that is shown first.
+      const r = await call("pipelines.deploy", { id, agreed: back ? [] : leaving }).catch(async (e: Error) => {
+        if (!/somewhere new/.test(e.message)) throw e;
+        setChecked(await call("pipelines.check", { id, text: what }));
+        setAsking(true);
+      });
+      if (!r) return;
+      const v = with_(`v${r.number}`, "으로", "로");
       setAsking(false);
       refresh("pipelines.", "overview");
       if (back) return toast(t(`v${back}의 내용을 ${v} 배포했습니다`, `Deployed v${back} again, as v${r.number}`));
@@ -1581,7 +1587,14 @@ function TestRun({
           disabled={!request.trim() || (any && !repository)}
           onClick={() =>
             run(async () => {
-              const r = await call("runs.start", { pipeline: id, test: true, text, request, repository, agreed: true });
+              const r = await call("runs.start", {
+                pipeline: id,
+                test: true,
+                text,
+                request,
+                repository,
+                agreed: reach,
+              });
               go("runs", r.run);
             })
           }

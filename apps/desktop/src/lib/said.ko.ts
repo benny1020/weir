@@ -85,6 +85,8 @@ export const KO: Record<string, string> = {
   "the connection `{}` is for the other provider": "`{}` 연결은 다른 회사의 모델용입니다",
   "connection `{}` is for the other provider": "`{}` 연결은 다른 회사의 모델용입니다",
   "a secret needs a short name": "비밀값에는 짧은 이름이 필요합니다",
+  "a name with a slash is for the secrets of an extension, and there is none called `{}`":
+    "빗금이 든 이름은 확장의 비밀값에만 씁니다. `{}` 확장이 없습니다",
   "a secret only goes to a place that is written out, not to one that comes from a value":
     "비밀값은 직접 적어 둔 주소로만 보냅니다. 값으로 만든 주소로는 보내지 않습니다",
   "the name of a secret has to be written out, not made from a value":

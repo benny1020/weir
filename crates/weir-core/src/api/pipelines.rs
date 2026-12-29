@@ -152,9 +152,14 @@ impl Core {
         reach::compare(&mut now, &before);
         Ok(now)
     }
-    /// Whether a person has to look first, because a secret would go somewhere new.
-    pub(super) fn sends_anew(&self, snap: &Snapshot) -> Result<bool> {
-        Ok(self.reach_since(Some(&snap.id), Some(&snap.pipeline))?.iter().any(|w| w.new))
+    /// Whether a person has to look first, because a secret would go somewhere new. `agreed` is what was on the
+    /// screen when they said yes, so that nothing is agreed to that came in after it.
+    pub(super) fn sends_anew(&self, snap: &Snapshot, agreed: &Value) -> Result<bool> {
+        let seen = |w: &reach::Way| {
+            let same = |x: &Value| x["text"] == w.text.as_str() && x["to"].as_str() == w.to.as_deref();
+            agreed.as_array().is_some_and(|all| all.iter().any(same))
+        };
+        Ok(self.reach_since(Some(&snap.id), Some(&snap.pipeline))?.iter().any(|w| w.new && !seen(w)))
     }
 
     pub(super) fn create(&self, p: &P) -> Result<Value> {
@@ -193,10 +198,12 @@ impl Core {
         self.pipeline(p.s("id")?)
     }
 
-    /// `agreed` when a person has seen where its secrets go, or when it is one of ours.
-    pub(super) fn deploy(&self, id: &str, agreed: bool) -> Result<Value> {
+    /// `agreed` is where a person has seen its secrets go. One of ours needs none.
+    pub(super) fn deploy(&self, id: &str, agreed: Option<&Value>) -> Result<Value> {
         let snap = self.ws.snapshot(id, &self.ws.pipeline_text(id)?, false)?;
-        if !agreed && self.sends_anew(&snap)? {
+        if let Some(agreed) = agreed
+            && self.sends_anew(&snap, agreed)?
+        {
             bail!("this pipeline sends a secret somewhere new. Look at it before you deploy")
         }
         let body = serde_json::to_string(&snap)?;

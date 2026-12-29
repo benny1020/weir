@@ -146,13 +146,16 @@ const PERSONAL: [&str; 9] = [
     "Library/CloudStorage",
 ];
 /// Tools for builds and tests that keep their things among those of the apps.
-const TOOLS: [&str; 6] = [
+const TOOLS: [&str; 8] = [
     "Library/Application Support/go",
     "Library/Application Support/fnm",
     "Library/Application Support/mise",
     "Library/Application Support/virtualenv",
     "Library/Application Support/Coursier",
     "Library/Application Support/pypoetry/config.toml",
+    // Where a company says which registry its packages come from.
+    "Library/Application Support/pip/pip.conf",
+    "Library/Application Support/uv/uv.toml",
 ];
 
 fn home() -> PathBuf {
