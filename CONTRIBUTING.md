@@ -36,7 +36,7 @@ protected:                     # a person always looks at these
   - scripts/**
 ```
 
-A run takes about 3 GB of disk and two and a half minutes for the check, because every checkout is built from the beginning. Set **Runs at the same time** to what your disk can hold. The app that you work with stays the one you have built last, so a change cannot break the run that makes it.
+A run takes about 3 GB of disk and two and a half minutes for the check, because every checkout is built from the beginning. Set **Runs at once** to what your disk can hold. The app that you work with stays the one you have built last, so a change cannot break the run that makes it.
 
 ## What matters here
 

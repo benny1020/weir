@@ -105,6 +105,14 @@ Agents forget everything when a run ends. What stays is the rules. Press **Make 
 | "The pull request conflicts" | Somebody else changed the same lines first. Do the step that builds it again: the newest code is brought in and the agent resolves it |
 | You worry about cost | Lower the pipeline's cost limit (30 dollars to begin with), and give the analysts a smaller model. Codex tells its tokens and not its cost, so a limit in dollars does not hold it. Use the time limit of the agent |
 
+## With a team
+
+- **Runs and their records are on each person's Mac.** There is no server, so nobody can see or approve the runs of somebody else. When the Mac is off a run stops, and goes on the next time.
+- **Whoever uses that Mac approves.** If a second person has to look, protect the base branch on GitHub or GitLab and require a review. Weir waits for that review before it merges.
+- **Git keeps the way of working the same.** Share `~/Weir` as a private repository, and pipelines, agents and rules are the same for everybody. Nobody can weaken a step that the standard locks.
+- **Start small.** Take one repository and a few pieces of work that fit into a day, look at what they cost and how often they came back, then go further. One run is one change. Work of more than 1500 lines gets better, and is easier to approve, when it is split.
+- **Watch the disk.** Every run builds in a new checkout. It is deleted at the end, but stays while a run waits. Set **Settings → Runs at once** to what your disk can hold.
+
 ## Ask an AI to make one
 
 You do not have to build pipelines and agents yourself. Open Claude Code or Codex in the settings folder and say what you want. It reads the guide in there (`AGENTS.md`), writes the files and checks them.
