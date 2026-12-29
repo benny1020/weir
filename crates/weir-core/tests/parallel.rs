@@ -11,13 +11,17 @@ set -e
 echo "$WEIR_RUN" > "$TMPDIR/shared"; echo "$WEIR_RUN" > out.txt
 sleep 0.2
 test "$(cat "$TMPDIR/shared")" = "$WEIR_RUN"; test "$(cat out.txt)" = "$WEIR_RUN"
+"#;
+/// The folders of the others are closed. That takes the sandbox, and there is none inside a run of Weir.
+const CLOSED: &str = r#"
 for other in "${TMPDIR%-*}"-*; do
   test "$other" = "$TMPDIR" || ! cat "$other/shared" 2>/dev/null || exit 9
 done
 "#;
 
 fn pipeline(name: &str) -> String {
-    let run = json!(WORK);
+    let closed = if weir_core::sandbox::within_another() { "" } else { CLOSED };
+    let run = json!(format!("{WORK}{closed}"));
     format!(
         "version: 1\nname: {name}\nrepository: shop\ntriggers: [{{ use: core/manual }}]\nsteps:\n  \
          - {{ id: work, use: core/command, with: {{ run: {run} }} }}\n"

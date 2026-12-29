@@ -179,7 +179,7 @@ fn room_on_disk(dir: &Path) -> Option<u64> {
     }
     // SAFETY: the call has filled it.
     let s = unsafe { out.assume_init() };
-    Some(u64::from(s.f_bavail) * s.f_frsize as u64)
+    Some(u64::from(s.f_bavail) * s.f_frsize)
 }
 
 impl Core {

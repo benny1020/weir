@@ -89,6 +89,8 @@ impl Cli for Codex {
             set.extend([
                 "default_permissions=\"weir\"".into(),
                 format!("permissions.weir.filesystem={{{}}}", table.join(",")),
+                // All or nothing. Codex could open only the ports of this computer, but then it throws away what a command
+                // has printed as soon as anything in it asks for an address outside, and a look for updates is enough.
                 format!("permissions.weir.network={{enabled={online}}}"),
             ])
         } else {

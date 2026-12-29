@@ -189,7 +189,7 @@ harness:
   deny_paths: [".github/**"]       # changes there are undone
   max_files: 20
   max_lines: 800
-  network: false                   # internet for the commands it runs
+  network: false                   # internet for the commands it runs. The checks that Weir runs always have it
   require: [risks, checks]         # may not be empty in what it hands in
 ```
 

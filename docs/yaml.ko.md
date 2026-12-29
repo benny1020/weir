@@ -188,7 +188,7 @@ harness:
   deny_paths: [".github/**"]       # 여기를 바꾸면 되돌립니다
   max_files: 20
   max_lines: 800
-  network: false                   # 에이전트가 부른 명령의 인터넷
+  network: false                   # 에이전트가 부른 명령의 인터넷. Weir가 돌리는 테스트는 늘 됩니다
   require: [risks, checks]         # 산출물에서 비워 두면 안 되는 항목
 ```
 

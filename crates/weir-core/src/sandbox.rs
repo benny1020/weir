@@ -523,7 +523,8 @@ impl Walls {
                     "denyWrite": fixed,
                     "allowWrite": writable
                 },
-                "network": { "allowedDomains": if network { vec!["*"] } else { vec![] } }
+                // Tests start servers of their own. A port on this computer is not the internet.
+                "network": { "allowedDomains": if network { vec!["*"] } else { vec![] }, "allowLocalBinding": true }
             },
             // Its own tools stay in the checkout. A shell in the sandbox can look into the libraries.
             "permissions": { "deny": deny, "blockReadsOutsideWorkingDirectories": true }

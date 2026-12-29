@@ -23,6 +23,21 @@ It formats, lints and tests everything, kills the engine in the middle of runs, 
 
 If you touch how the tools are run or how work goes back, also run [the real Claude Code and Codex against stand-ins](scripts/tools). It costs nothing.
 
+## With Weir itself
+
+Weir can work on Weir. Add your clone as a repository with these settings, and use any pipeline that ends in a pull request. Agents read [AGENTS.md](AGENTS.md) on their own.
+
+```yaml
+commands:
+  test: npm ci --prefix apps/desktop && npm run build --prefix apps/desktop && ./scripts/check.sh
+protected:                     # a person always looks at these
+  - crates/weir-core/src/{sandbox,secrets,access,address,people,engine,git,proc}.rs
+  - crates/weir-core/src/runner/**
+  - scripts/**
+```
+
+A run takes about 3 GB of disk and two and a half minutes for the check, because every checkout is built from the beginning. Set **Runs at the same time** to what your disk can hold. The app that you work with stays the one you have built last, so a change cannot break the run that makes it.
+
 ## What matters here
 
 - **Extensions first.** A new service belongs in an extension, not in the core. If the contract is missing something you need, open an issue about the contract.

@@ -190,6 +190,9 @@ for (const { provider, runner } of TOOLS)
       assert.deepEqual([...d.ai.seen], [""]);
       assert.deepEqual([...d.ai.read], [""], "a private file was read");
       assert.deepEqual([...d.ai.build], ["a library"]);
+      // Codex only opens ports together with the internet. The checks that Weir runs have both.
+      assert.deepEqual([...d.ai.port], [provider === "claude" ? "open" : "EPERM"]);
+      assert.deepEqual([...d.ai.net], ["000"], "a command got out to the internet");
       assert.ok(!d.ai.ai.leaked, "a private file reached a model");
       assert.ok(
         !files(join(d.dir, "data")).some((f) => f.endsWith("/escaped")),
