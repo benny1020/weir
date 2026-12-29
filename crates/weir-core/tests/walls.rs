@@ -42,8 +42,15 @@ async fn a_command_gets_its_secret_and_nobody_sees_it() {
     lab.until(id, "done").await;
     let step = core.db.row("SELECT output FROM step_runs WHERE run_id = ?1", [id]).unwrap().unwrap();
     assert_eq!(step["output"]["text"], "password •••");
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    let log = core.db.rows("SELECT line FROM logs WHERE run_id = ?1", [id]).unwrap();
+    // The lines of the log are written a moment after the step.
+    let lines = || core.db.rows("SELECT line FROM logs WHERE run_id = ?1", [id]).unwrap();
+    for _ in 0..1500 {
+        if lines().iter().any(|l| l["line"].as_str().unwrap().starts_with("password")) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await
+    }
+    let log = lines();
     assert!(!json!(log).to_string().contains("of-the-registry") && !log.is_empty(), "{log:#?}");
 }
 

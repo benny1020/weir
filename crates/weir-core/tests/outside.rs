@@ -11,8 +11,27 @@ fn ext(home: &std::path::Path, manifest: &str, body: &str) {
     );
     write(home.join("extensions/x/1.0.0/main.sh"), body);
 }
+/// Time for something that should not happen. What should happen is waited for with `seen`, however busy the computer is.
 async fn settle() {
     tokio::time::sleep(Duration::from_millis(400)).await
+}
+async fn seen(what: &str, mut there: impl FnMut() -> bool) {
+    for _ in 0..1500 {
+        if there() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await
+    }
+    panic!("not seen in half a minute: {what}")
+}
+/// How many rows a query finds.
+fn count(l: &Lab, sql: &str) -> usize {
+    l.core.db.rows(sql, []).unwrap().len()
+}
+/// Makes every trigger due and waits until each has been asked.
+async fn ask_again(l: &Lab) {
+    l.core.db.exec("UPDATE triggers SET next_at = '2000'", []).unwrap();
+    seen("the triggers are asked", || count(l, "SELECT 1 FROM triggers WHERE next_at = '2000'") == 0).await
 }
 fn runs(l: &Lab) -> Vec<Value> {
     l.core.db.rows("SELECT * FROM runs ORDER BY id", []).unwrap()
@@ -43,13 +62,12 @@ async fn switching_a_trigger_on_does_not_start_everything_that_exists() {
     })
     .await;
     l.deploy();
+    seen("both tickets", || count(&l, "SELECT * FROM events") == 2).await;
     settle().await;
     assert_eq!(runs(&l).len(), 0, "old tickets started runs");
-    assert_eq!(l.core.db.rows("SELECT * FROM events", []).unwrap().len(), 2);
     std::fs::write(list.path(), "OLD-1\nOLD-2\nNEW-3\n").unwrap();
     for _ in 0..3 {
-        l.core.db.exec("UPDATE triggers SET next_at = '2000'", []).unwrap();
-        settle().await;
+        ask_again(&l).await;
     }
     let r = runs(&l);
     assert_eq!(
@@ -77,10 +95,11 @@ steps:
     )
     .await;
     l.deploy();
-    settle().await;
+    seen("the schedule", || count(&l, "SELECT * FROM triggers") == 1).await;
     assert_eq!(runs(&l).len(), 0);
     // As if the app had been closed for days.
     l.core.db.exec("UPDATE triggers SET next_at = '2026-01-01T00:00:00.000Z'", []).unwrap();
+    seen("the run", || !runs(&l).is_empty()).await;
     settle().await;
     assert_eq!(runs(&l).len(), 1);
 }
@@ -165,7 +184,7 @@ async fn an_extension_can_wait_for_the_outside() {
             "checks are running"
         );
         l.core.db.exec("UPDATE step_runs SET wake_at = '2000'", []).unwrap();
-        settle().await;
+        seen("it is asked again", || count(&l, "SELECT 1 FROM step_runs WHERE wake_at = '2000'") == 0).await;
     }
     l.until(id, "done").await;
     assert_eq!(l.core.db.rows("SELECT * FROM step_runs", []).unwrap().len(), 1, "waiting is one attempt, with one key");
@@ -205,10 +224,15 @@ async fn stop_and_pause_end_the_agent_that_is_working() {
     )
     .await;
     let id = l.start("go");
+    let works = |n: usize| {
+        count(&l, "SELECT * FROM step_runs") == n && count(&l, "SELECT 1 FROM step_runs WHERE status = 'running'") == 1
+    };
+    seen("the agent works", || works(1)).await;
     settle().await;
     l.core.pause(id).await.unwrap();
     assert_eq!(l.run(id)["status"], "paused");
     l.core.resume(id).unwrap();
+    seen("it works again", || works(2)).await;
     settle().await;
     l.core.stop(id).await.unwrap();
     assert_eq!(
@@ -244,10 +268,12 @@ steps:
     let mut bus = l.core.bus.subscribe();
     let id = l.start("go");
     let w = l.asked(id, "approval").await;
-    settle().await;
+    let lines = || std::fs::read_to_string(out.path()).unwrap().lines().count();
+    seen("the first message", || lines() == 1).await;
     assert_eq!(std::fs::read_to_string(out.path()).unwrap(), "all waiting\n");
     l.approve(&w, json!({})).await.unwrap();
     l.until(id, "done").await;
+    seen("the other two", || lines() >= 3).await;
     settle().await;
     let mut told: Vec<String> = std::fs::read_to_string(out.path()).unwrap().lines().map(String::from).collect();
     told.sort();
@@ -423,9 +449,9 @@ async fn a_trigger_that_keeps_failing_is_told_once() {
     .await;
     let mut news = l.core.bus.subscribe();
     l.deploy();
+    seen("the first failure", || count(&l, "SELECT 1 FROM triggers WHERE error IS NOT NULL") == 1).await;
     for _ in 0..5 {
-        settle().await;
-        l.core.db.exec("UPDATE triggers SET next_at = '2000'", []).unwrap();
+        ask_again(&l).await;
     }
     settle().await;
     let mut told = vec![];
