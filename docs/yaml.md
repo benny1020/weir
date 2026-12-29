@@ -130,7 +130,7 @@ A name such as `github/token` belongs to the extension `github`, and nothing els
 | `change.files`, `change.lines`, `change.protected` | From the investigator's list at first, and from the real diff once code is written |
 | `repository.commands.*`, `repository.github` | From the repository settings |
 
-If steps were left out because a change looked small and the real change turns out bigger, Weir runs those steps before it goes on.
+If steps were left out because a change looked small and the real change turns out bigger, Weir runs those steps before it goes on. When a check fails after that and the work goes back on its own, an approval of the plan that was given is not asked for again. When a person sends it back, it is.
 
 A pipeline with `repository: any` can only be started by hand, because a schedule or a ticket cannot say which repository it is about.
 
