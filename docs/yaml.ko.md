@@ -2,10 +2,11 @@
 
 [English](yaml.md)
 
-설정은 모두 `~/Weir` 안의 파일입니다. 앱도 같은 파일을 읽고 쓰며, 여러분이 적은 주석과 띄어쓰기를 지킵니다. 모르는 항목은 줄 번호와 함께 오류가 됩니다. 조용히 무시되는 설정은 없습니다. 앱 없이 확인하려면 `weir check pipeline.yml`.
+설정은 모두 `~/Weir` 안의 파일입니다. 앱도 같은 파일을 읽고 쓰며, 여러분이 적은 주석과 띄어쓰기를 지킵니다. 모르는 항목은 줄 번호와 함께 오류가 됩니다. 조용히 무시되는 설정은 없습니다. 앱 없이 확인하려면 `weir check`(폴더 전체)나 `weir check pipeline.yml`.
 
 ```
 ~/Weir/
+  AGENTS.md, CLAUDE.md          Claude Code와 Codex가 읽는 안내서. Weir가 씁니다
   weir.yml                      이름, 언어, 모델 연결(키 없음)과 접속 방식, 팀 규칙
   pipelines/shop.yml            파이프라인마다 파일 하나
   agents/architect/1.yml        버전마다 파일 하나. 한 번 쓴 버전은 바뀌지 않습니다

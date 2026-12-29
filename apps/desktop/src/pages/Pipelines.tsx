@@ -10,6 +10,15 @@ import { PipelineMap, triggerWord } from "../ui/Map";
 import { ByWords } from "../ui/ByWords";
 import { Button, Dialog, Empty, Labelled, Loading, Switch } from "../ui/parts";
 
+/** What was used last comes first, then the team standard. The demos are at the end. */
+const inOrder = (list: Json[]) => {
+  const rank = (p: Json) => [p.id.startsWith("demo") ? 1 : 0, -(p.recent[0]?.id ?? 0), p.id === "development" ? 0 : 1];
+  return [...list].sort((a, b) => {
+    const [x, y] = [rank(a), rank(b)];
+    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || String(a.name).localeCompare(String(b.name));
+  });
+};
+
 export function PipelinesPage() {
   const { data } = useCore<Json[]>("pipelines.list"),
     [dialog, setDialog] = useState<"" | "new" | "import">(""),
@@ -61,7 +70,7 @@ export function PipelinesPage() {
               </tr>
             </thead>
             <tbody>
-              {data.map((p) => (
+              {inOrder(data).map((p) => (
                 <tr
                   key={p.id}
                   tabIndex={0}
@@ -70,17 +79,17 @@ export function PipelinesPage() {
                     if (e.key === "Enter" && e.target === e.currentTarget) go("pipelines", p.id);
                   }}
                 >
-                  <td>
+                  <td className="roomy">
                     <b style={{ fontWeight: 600 }}>{p.name ?? p.id}</b>
-                    <div className="sub">
-                      {p.steps ?? 0}
-                      {t("개 스텝", " steps")}
-                      {p.standard ? `, ${p.standard}` : ""}
+                    <div className="sub two" title={p.description}>
+                      {p.description || t(`${p.steps ?? 0}개 스텝`, `${p.steps ?? 0} steps`)}
                     </div>
                   </td>
                   <td>
                     {p.repository === "any" ? (
-                      <span className="sub">{t("시작할 때 고름", "Picked at the start")}</span>
+                      <span className="sub" style={{ whiteSpace: "nowrap" }}>
+                        {t("시작할 때 고름", "Picked at the start")}
+                      </span>
                     ) : (
                       p.repository
                     )}

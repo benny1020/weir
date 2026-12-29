@@ -210,6 +210,7 @@ function ModelPick({ a, text, onText }: { a: Agent; text: string; onText: (text:
       <div style={{ width: 190 }}>
         <Text
           mono
+          whole
           autoFocus
           aria-label={t("모델 ID", "Model ID")}
           value={a.model ?? ""}

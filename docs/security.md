@@ -31,6 +31,7 @@ Talking never approves anything, and talking alone changes nothing. An agent you
 - Ways out of the sandbox: writing to the home folder, changing `.git/hooks`, following a link outwards, reading the GitHub sign-in, asking the keychain, putting a `git` of its own on the `PATH`, and pointing the checkout at another Git folder. All were blocked. They run with `cargo test`.
 - `kill -9` at step boundaries and in the middle of steps, seven times in a row: no step was lost or done twice, and an outside step that was cut off came back as a question.
 - The same limits with the real Claude Code (2.1.126 and 2.1.358) against a stand-in model that asked for forbidden things, and with Codex 0.180.0 and a real model.
+- Both tools with an API key and stand-in models, [from beginning to end](../scripts/tools). Only the key of the connection was used, no command of an agent could see it, and it was in no file.
 
 ## Where it ends
 

@@ -1,5 +1,6 @@
 version: 1
 name: 개발
+description: 요구사항부터 병합까지 모든 스텝을 거칩니다. 계획과 최종 결과를 사람이 승인합니다.
 extends: development@1
 triggers:
   - use: core/manual

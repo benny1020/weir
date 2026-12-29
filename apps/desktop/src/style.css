@@ -2023,3 +2023,52 @@ input[type="radio"] {
   border-left: 1px solid var(--line);
   background: var(--raise);
 }
+
+/* How far a piece of work is, on the first page. */
+.item .far {
+  display: flex;
+  flex: 0 1 190px;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 90px;
+}
+.item .when {
+  flex: none;
+  width: 84px;
+  text-align: right;
+}
+.sub.ok {
+  color: var(--go);
+}
+.sub.bad {
+  color: var(--red-ink);
+}
+/* At most two lines, and the rest on hovering. */
+.two {
+  display: -webkit-box;
+  max-width: 460px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.table td.roomy {
+  padding-top: 11px;
+  padding-bottom: 11px;
+}
+
+.table th {
+  white-space: nowrap;
+}
+.names {
+  width: 236px;
+}
+@media (max-width: 1180px) {
+  .names {
+    width: 196px;
+  }
+  .beside {
+    width: 200px;
+    padding: 16px 14px;
+  }
+}

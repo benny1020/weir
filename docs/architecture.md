@@ -5,7 +5,8 @@ crates/weir-core/     files, checks, engine, records, extensions, agent runners,
 crates/weir-cli/      the weir command, and weir serve
 apps/desktop/         the window (React) and the Mac app around it (Tauri)
 extensions/           github, jira-ticket, http-notify
-templates/            what a new team starts with, in Korean and English
+templates/            what a new team starts with, in Korean and English, and the guide for AI tools
+scripts/tools/        the real Claude Code and Codex against stand-in models and a stand-in GitHub
 ```
 
 The window talks to the core through one function, `call(method, params)`, and one stream of events. In the app those are Tauri commands. In `weir serve` they are HTTP on this computer. So the whole window can be tested in an ordinary browser, and the core never knows which one it is talking to.
@@ -25,6 +26,15 @@ Runs, results, approvals, messages and logs are in SQLite, in the app's data fol
 - One event starts one run: the event and the run are saved together, under a unique key.
 - Going back marks later results as stale. They stay readable and no longer count. Steps that were left out because the change looked small, and caught up after it had grown, go with the step they looked at.
 - One process moves runs, whichever holds `engine.lock`. Others can only add to the queue.
+
+### When a step says no
+
+- `on_fail.back_to` names the step that does its work again. It gets the whole task, what it handed in, and what was found. The steps in between run again, approvals too.
+- A review that looks again gets what it said the last time (`prompt::SENT_BACK`), or every round would start from nothing.
+- An agent that breaks down has not said no. Only its own step is tried again.
+- A person who sends the work back does not repeat the findings. `go_back` takes them from the open request.
+- Before code is written again, `keep_up` looks whether the newest base branch still goes together with it. If not, both are merged with the marks of the conflict in the files, and the harness does not let the agent finish while one is left.
+- A run whose work is in the base branch already, however it got there, starts its branch again from the newest base (`merged`, `renew`). Its own branch would conflict with its own changes after a squash.
 
 Why not an existing workflow engine? They bring a server to run next to the app, or replay code that has to be deterministic, and neither fits a list of steps on one laptop. The price is that these guarantees are ours to prove, so `crates/weir-cli/tests/crash.rs` kills the real process again and again.
 

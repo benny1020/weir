@@ -53,6 +53,7 @@ When you are told, open **For you**.
 
 - Pick where there is something to choose. One option is suggested, and you can write your own.
 - If you do not like something, say so in the chat on the right. Select a sentence in the document to talk about that part. You see the exact change first. After **Make this change** the reviews and tests run again, and it comes back to you.
+- When a review or a test says no, the work goes back to the step that builds it, together with what was found. After as many rounds as the pipeline allows you are called. **Go back to Development** takes the findings along, so add only what is missing.
 - Before the last approval, look at the **Code** tab. Protected paths, changed tests and files that steer the checks have to be opened before you can approve.
 
 With a GitHub repository, the pull request is open and its checks have passed before you are asked. Sixty seconds after you approve, exactly that commit is merged. To merge by hand, take the **Merge** step out of the pipeline.
@@ -75,7 +76,7 @@ To go back without talking, press a step and choose **Go back here**. There are 
 | Take this step back and do it again | what changed from this step on is thrown away | starts afresh |
 | Throw everything away and start over | the branch is emptied | everyone starts afresh |
 
-Either way the checks and approvals after it happen again. So do steps in front of it that were left out at first and caught up later, when the new change is large as well. If a step in front was changed on top of the code of this one, that code cannot be taken out from under it. It stays, and you are told. What was merged or changed outside is not undone, so start new work in that case.
+Either way the checks and approvals after it happen again. So do steps in front of it that were left out at first and caught up later, when the new change is large as well. If a step in front was changed on top of the code of this one, that code cannot be taken out from under it. It stays, and you are told. What was changed outside is not undone. Work that was merged goes on from the newest code, with a new pull request.
 
 Talking costs model time as well. It is shown apart from the cost of the run.
 
@@ -87,6 +88,19 @@ Talking costs model time as well. It is shown apart from the cost of the run.
 | "Has used up its limit" | Press **Try this step again** when the limit has reset, or change to an API key under **Model connections** and press it then. Nothing that was done is lost |
 | Tests fail only in the sandbox | Add the folder they write to under the repository's **More folders**. For tests that need a database or Docker, a separate unit test command is better |
 | An agent keeps failing at the same place | Choose **Go back to a step** and say what to do differently |
+| "The pull request conflicts" | Somebody else changed the same lines first. Do the step that builds it again: the newest code is brought in and the agent resolves it |
 | You worry about cost | Lower the pipeline's cost limit (30 dollars to begin with), and give the analysts a smaller model. Codex tells its tokens and not its cost, so a limit in dollars does not hold it. Use the time limit of the agent |
+
+## Ask an AI to make one
+
+You do not have to build pipelines and agents yourself. Open Claude Code or Codex in the settings folder and say what you want. It reads the guide in there (`AGENTS.md`), writes the files and checks them.
+
+```bash
+cd ~/Weir && claude
+```
+
+> Make a pipeline that looks for vulnerable dependencies every morning at nine and, when there is something to fix, opens a pull request after a review.
+
+What it made shows up under **Pipelines**. Look at the map and press **Deploy**.
 
 To share it with your team, put `~/Weir` into a private repository or send a pipeline with **Export**. Keys are in neither.

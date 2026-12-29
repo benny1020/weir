@@ -36,9 +36,8 @@ export function AgentsPage({ id }: { id?: string }) {
       ) : (
         <div className="split">
           <div
-            className="scroll list"
+            className="scroll list names"
             style={{
-              width: 236,
               flex: "none",
               borderRight: "1px solid var(--line)",
               padding: 8,

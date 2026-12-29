@@ -100,3 +100,24 @@ test("a new agent gets its own context, tools and MCP server", async () => {
     await w.close();
   }
 });
+
+test("what is typed can be saved with the next press", async () => {
+  const w = await open();
+  const { page: p, call } = w;
+  try {
+    await w.go("/agents/architect");
+    const words = p.getByLabel("지침", { exact: true });
+    await words.press("Meta+ArrowDown");
+    await words.pressSequentially("새 규칙 하나.\n그리고 ", { delay: 5 });
+    // The button is ready while the cursor is still in the text, and the text stays as it was typed.
+    const save = p.getByRole("button", { name: "v2 저장" });
+    await save.waitFor();
+    assert.ok((await words.inputValue()).endsWith("새 규칙 하나.\n그리고 "));
+    await save.click();
+    const { agent } = await until("it is saved", () => call("agents.get", { id: "architect", version: 2 }));
+    assert.match(agent.instructions, /새 규칙 하나\.\n그리고\n$/);
+    assert.deepEqual(w.problems, []);
+  } finally {
+    await w.close();
+  }
+});

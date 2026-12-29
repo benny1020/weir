@@ -68,6 +68,7 @@ impl Core {
         Ok(json!({
             "id": id,
             "name": p.as_ref().map(|p| p.name.clone()),
+            "description": p.as_ref().map(|p| p.description.clone()),
             "repository": p.as_ref().and_then(|p| p.repository.clone()),
             "standard": std,
             "newer": newer,

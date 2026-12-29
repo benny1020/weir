@@ -2,10 +2,11 @@
 
 [한국어](yaml.ko.md)
 
-Everything you set up is a file in `~/Weir`. The app reads and writes the same files, and keeps your comments and spacing. An unknown key is an error with a line number, never a setting that silently does nothing. Check a file without the app: `weir check pipeline.yml`.
+Everything you set up is a file in `~/Weir`. The app reads and writes the same files, and keeps your comments and spacing. An unknown key is an error with a line number, never a setting that silently does nothing. Check a file without the app: `weir check` (all of the folder) or `weir check pipeline.yml`.
 
 ```
 ~/Weir/
+  AGENTS.md, CLAUDE.md          a guide that Claude Code and Codex read. Weir writes it
   weir.yml                      name, language, model connections (without keys) and which one is used, team rules
   pipelines/shop.yml            one file for each pipeline
   agents/architect/1.yml        one file for each version. A version that was used never changes

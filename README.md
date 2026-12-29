@@ -51,12 +51,14 @@ The history is kept for each pipeline. After you change a pipeline, its versions
 <tr>
 <td valign="middle">
 
-### A harness for every agent
+### An agent is three things
 
-Not instructions that an agent may forget, but limits that Weir checks itself: commands that have to pass, paths it may touch, how large the change may be, what it has to hand in. If one does not hold, the work goes back to the agent. Nothing goes on until all of them do.
+Its instructions, its context and its harness: what to do, what to read and what to keep to. Everything else has a good default and stays folded away until you need it.
+
+A harness is not something an agent may forget. Weir checks it itself: commands that have to pass, paths that may not be touched. What does not hold goes back to the agent, and nothing goes on until all of it does.
 
 </td>
-<td><img src="docs/images/en/harness.gif" alt="Setting an agent's harness, and seeing the checks of a finished step" width="100%" /></td>
+<td><img src="docs/images/en/harness.gif" alt="Setting an agent's instructions, context and harness, and seeing the checks of a finished step" width="100%" /></td>
 </tr>
 <tr>
 <td valign="middle">
@@ -96,7 +98,10 @@ The ways of the two companies are our own renderings of what they have published
 
 **Also in there**
 
-- **Agents of your own**, declared once and placed into steps, several at a time if you like. Each has its own model, effort, instructions, context, tools, MCP servers, limits and versions. See exactly what an agent will be told before you run it.
+- **Back with a reason.** When a review, a test or CI says no, the work goes back to an earlier step together with what was found. Whoever looks again first looks at whether that has been dealt with. After as many rounds as you allow a person is called, who only adds what is missing.
+- **Merges and conflicts.** When somebody else got in first, the newest code is brought in and the agent resolves the conflict. Work that was merged can still go back to a step: it goes on from the newest code, with a new pull request.
+- **Pipelines made by asking.** Pipelines and agents are files, and the settings folder has a guide for AI in it. Open Claude Code or Codex there and say "make a pipeline that checks our dependencies every day". It writes the file and checks it. You look at the map and deploy.
+- **Agents of your own**, declared once and placed into steps, several at a time if you like. Model, effort, tools, MCP servers and limits can differ for each, and you see exactly what one will be told before you run it.
 - **The app's sign-in or an API key.** Agents work with the Claude Code and Codex you are signed in to, or with an API key and your own endpoint. One click in the settings changes every agent and no pipeline. When a limit is reached the run stops, and goes on from there once you have changed it.
 - **Claude and OpenAI models.** Let one company's model review what the other's wrote.
 - **Runs that survive.** Quit in the middle, or lose power: the next start picks up at the right step. Whatever changes something outside is never repeated without asking.
@@ -151,7 +156,7 @@ It lives in `~/Weir` with your agents and rules. Put that folder into Git to sha
 
 Approvals hold back agents and pipelines. They do not hold back other programs on your computer. Agents write only to their own checkout and never commit, push or merge themselves, but they are not in a virtual machine. To be sure about merges, protect your base branch on GitHub. [What is enforced, and how it was tested →](docs/security.md)
 
-This is a first version for one person on one Mac. Codex has taken real work through a whole pipeline, and its agents were asked about it afterwards and changed a step. Claude Code has only been checked against a stand-in model so far, so expect rough edges there. It has no webhooks, team server or signed builds yet, and Windows and Linux are untested.
+This is a first version for one person on one Mac. Real Codex models have taken work through a whole pipeline, and were asked about it afterwards and changed a step. For Claude Code the program was real and the model a stand-in. The four pipelines that come with the app, conversations, going back, failing CI, merges and conflicts have all been run with both tools, and you can [run the same checks](scripts/tools) yourself. No real Claude model has gone through it yet, so expect rough edges there. It has no webhooks, team server or signed builds yet, and Windows and Linux are untested.
 
 ## Under the hood
 

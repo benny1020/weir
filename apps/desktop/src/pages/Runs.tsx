@@ -110,20 +110,26 @@ export function RunsPage({ pipeline }: { pipeline?: string }) {
         <div className="body scroll" style={{ display: "flex", flexDirection: "column", gap: 18, paddingTop: 18 }}>
           {pipeline && !!all?.runs && (
             <div className="facts">
-              {[
+              {(
                 [
-                  t(`최근 ${stats!.days}일`, `Last ${stats!.days} days`),
-                  t(`${all.runs}건`, `${all.runs} run${all.runs > 1 ? "s" : ""}`),
-                ],
-                [t("끝까지 간 비율", "Completion rate"), part(all.done, all.done + all.bad)],
-                [t("사람이 되돌린 비율", "Sent back by people"), part(all.back, all.judged)],
-                [t("보통 걸린 시간", "Typical time"), minutes(all.minutes)],
-                [t("평균 비용", "Average cost"), all.done ? money(all.cost_usd) : t("아직 없음", "none yet")],
-              ].map(([k, x]) => (
-                <span key={k}>
-                  <span className="sub">{k}</span> <b>{x}</b>
-                </span>
-              ))}
+                  [
+                    t(`최근 ${stats!.days}일`, `Last ${stats!.days} days`),
+                    t(`${all.runs}건`, `${all.runs} run${all.runs > 1 ? "s" : ""}`),
+                    true,
+                  ],
+                  [t("끝까지 간 비율", "Completion rate"), part(all.done, all.done + all.bad), all.done + all.bad],
+                  [t("사람이 되돌린 비율", "Sent back by people"), part(all.back, all.judged), all.judged],
+                  [t("보통 걸린 시간", "Typical time"), minutes(all.minutes), all.minutes !== null],
+                  [t("평균 비용", "Average cost"), money(all.cost_usd), all.done],
+                ] as [string, string, unknown][]
+              )
+                // What there is no number for yet says nothing.
+                .filter((x) => x[2])
+                .map(([k, x]) => (
+                  <span key={k}>
+                    <span className="sub">{k}</span> <b>{x}</b>
+                  </span>
+                ))}
             </div>
           )}
           {pipeline && !!stats && stats.versions.length > 1 && <Versions list={stats.versions} />}

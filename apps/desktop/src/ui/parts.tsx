@@ -107,18 +107,24 @@ export const Labelled = ({ label, help, children }: { label: string; help?: Reac
   </label>
 );
 
-/** Saves when the person leaves the field, so that every keystroke is not a new version of the file. */
+/** Saves in the pauses of typing and on leaving the field. A button beside it that waits for a change is ready by then. */
 export function Text({
   value,
   onSave,
   area,
   rows = 3,
+  grow,
+  whole,
   ...rest
 }: {
   value: string;
   onSave: (v: string) => void;
   area?: boolean;
   rows?: number;
+  /** As many rows as there are lines, so that nothing jumps when it is left. */
+  grow?: boolean;
+  /** Half of it means nothing, so it is only saved at the end. */
+  whole?: boolean;
   mono?: boolean;
   placeholder?: string;
   disabled?: boolean;
@@ -126,20 +132,47 @@ export function Text({
   autoFocus?: boolean;
   "aria-label"?: string;
 }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  const [draft, setDraft] = useState(value),
+    inside = useRef(false),
+    own = useRef(false),
+    save = useRef(onSave);
+  save.current = onSave;
+  useLayoutEffect(() => {
+    // What comes back from saving may be tidied up. That must not move the text under the cursor.
+    const back = own.current && inside.current;
+    own.current = false;
+    if (!back) setDraft(value);
+  }, [value]);
+  const hand = (v: string) => {
+    own.current = true;
+    save.current(v);
+  };
+  useEffect(() => {
+    // An empty field often removes something, so that waits until it is left.
+    if (whole || !inside.current || draft === value || !draft.trim()) return;
+    const timer = setTimeout(() => hand(draft), 300);
+    return () => clearTimeout(timer);
+  }, [draft]);
   const { mono, ...attrs } = rest;
   const props = {
     ...attrs,
     className: mono ? "mono" : undefined,
     value: draft,
     onChange: (e: { target: { value: string } }) => setDraft(e.target.value),
+    onFocus: () => {
+      inside.current = true;
+    },
     onBlur: () => {
-      if (draft !== value) onSave(draft);
+      inside.current = own.current = false;
+      if (draft !== value) save.current(draft);
     },
   };
   return area ? (
-    <textarea rows={rows} spellCheck={false} {...props} />
+    <textarea
+      rows={grow ? Math.min(8, Math.max(rows, draft.split("\n").length)) : rows}
+      spellCheck={false}
+      {...props}
+    />
   ) : (
     <input
       type="text"
@@ -167,7 +200,8 @@ export const Lines = ({
 }) => (
   <Text
     area
-    rows={Math.min(8, Math.max(2, value.length))}
+    grow
+    rows={2}
     {...rest}
     value={value.join("\n")}
     onSave={(v) =>

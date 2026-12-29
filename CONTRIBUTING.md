@@ -21,6 +21,8 @@ Open the address it prints, then **See a demo first**. Nothing touches your real
 
 It formats, lints and tests everything, kills the engine in the middle of runs, and presses through the window in a real browser.
 
+If you touch how the tools are run or how work goes back, also run [the real Claude Code and Codex against stand-ins](scripts/tools). It costs nothing.
+
 ## What matters here
 
 - **Extensions first.** A new service belongs in an extension, not in the core. If the contract is missing something you need, open an issue about the contract.

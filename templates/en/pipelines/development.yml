@@ -1,5 +1,6 @@
 version: 1
 name: Development
+description: Every step from the request to the merge. People approve the plan and the result.
 extends: development@1
 triggers:
   - use: core/manual
