@@ -13,19 +13,25 @@ import {
   useKept,
   wrong,
 } from "../lib/core";
-import { useCrew } from "../lib/crew";
+import { useCrew, useStarts } from "../lib/crew";
 import { addStep, freeId, hasStep, moveStep, removeStep, setStep, setTop } from "../lib/edit";
 import { kindOf } from "../lib/map";
 import { DeployDialog, Leaving } from "./Deploy";
 import { PickRepository } from "./Start";
-import type { AgentInfo, Entry, Extension, Issue, Json, Pipeline, Outside, Step } from "../lib/types";
+import type { AgentInfo, Entry, Extension, ExtensionList, Issue, Json, Pipeline, Outside, Step } from "../lib/types";
 import { said } from "../lib/said";
 import { t, with_ } from "../lib/words";
 import { Icon } from "../ui/icons";
-import { KIND_COLOR, KIND_ICON, makeLayout, PipelineMap, toSvg, triggerWord } from "../ui/Map";
+import { KIND_COLOR, KIND_ICON, makeLayout, PipelineMap, toSvg } from "../ui/Map";
 import { Button, Dialog, Form, Labelled, Lines, Loading, Problem, Seg, Switch, Text } from "../ui/parts";
 
 /** Builds a pipeline by pointing at the map. Every change is a change to the YAML file. */
+/** `name=value` on each line. */
+const pairs = (lines: string[]) =>
+  lines.length
+    ? Object.fromEntries(lines.map((x) => [x.split("=")[0].trim(), x.split("=").slice(1).join("=").trim()]))
+    : undefined;
+
 export function EditorPage({ id }: { id: string }) {
   const { data, error } = useCore<Json>("pipelines.get", { id });
   if (error && !data)
@@ -62,7 +68,8 @@ function Editor({ id, data }: { id: string; data: Json }) {
     [asking, setAsking] = useState(false),
     [busy, run] = useAction();
   const crew = useCrew(),
-    { data: ext } = useCore<{ extensions: Extension[] }>("extensions.list"),
+    starts = useStarts(),
+    { data: ext } = useCore<ExtensionList>("extensions.list"),
     { data: agents } = useCore<AgentInfo[]>("agents.list"),
     { data: repos } = useCore<Json[]>("repositories.list"),
     { data: secrets } = useCore<string[]>("secrets.list");
@@ -226,7 +233,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
       if (!r) return;
       const v = with_(`v${r.number}`, "으로", "로");
       setAsking(false);
-      refresh("pipelines.", "overview");
+      refresh("pipelines.", "secrets.", "overview");
       if (back) return toast(t(`v${back}의 내용을 ${v} 배포했습니다`, `Deployed v${back} again, as v${r.number}`));
       toast(
         t(`${v} 배포했습니다. 새 실행부터 적용됩니다.`, `Deployed as v${r.number}. New runs use it.`),
@@ -359,7 +366,11 @@ function Editor({ id, data }: { id: string; data: Json }) {
                       icon="file"
                       name={t("그림으로 저장", "Save as a picture")}
                       onClick={() =>
-                        saveText(`${id}.svg`, toSvg(makeLayout(steps, triggers, crew), p?.name ?? id), "image/svg+xml")
+                        saveText(
+                          `${id}.svg`,
+                          toSvg(makeLayout(steps, triggers, crew, starts), p?.name ?? id),
+                          "image/svg+xml",
+                        )
                       }
                     />
                   </span>
@@ -370,7 +381,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
                 adding && (
                   <AddMenu
                     style={place(adding.at.x, adding.at.y)}
-                    ext={ext?.extensions ?? []}
+                    ext={ext}
                     agents={agents ?? []}
                     onAdd={add}
                     talk={
@@ -395,9 +406,9 @@ function Editor({ id, data }: { id: string; data: Json }) {
               own={hasStep(text, step.id)}
               extended={extended}
               agents={agents ?? []}
-              entry={ext?.extensions
-                .flatMap((x) => x.entries)
-                .find((e) => e.use.split("@")[0] === step.use.split("@")[0])}
+              entry={[...(ext?.host.entries ?? []), ...(ext?.extensions ?? []).flatMap((x) => x.entries)].find(
+                (e) => e.use.split("@")[0] === step.use.split("@")[0],
+              )}
               secrets={secrets ?? []}
               set={(k, v) => change((x) => setStep(x, step.id, k, v))}
               onRemove={() => {
@@ -473,7 +484,7 @@ function AddMenu({
   talk,
 }: {
   style: { left: number; top: number };
-  ext: Extension[];
+  ext?: ExtensionList;
   agents: AgentInfo[];
   onAdd: (s: Partial<Step> & { use: string }, id: string) => void;
   talk?: string;
@@ -536,7 +547,13 @@ function AddMenu({
       () => onAdd({ name: t("기다리기", "Wait"), use: "core/wait", with: { for: "30m" } }, "wait"),
     ],
   ];
-  const more = ext.flatMap((x) => x.entries.filter((e) => e.kind === "step").map((e) => ({ x, e })));
+  // What every host has is offered once. The steps of one of them would only work there.
+  const host = ext?.host.entries.map((e) => ({ e, from: ext.host.title })) ?? [],
+    shared = new Set(host.map(({ e }) => e.id)),
+    offered = (x: Extension) =>
+      x.entries.filter((e) => e.kind === "step" && !(x.provides.includes("host") && shared.has(e.id))),
+    from = (x: Extension) => `${x.title}${x.dev ? t(", 개발 중", ", in development") : ""}`,
+    more = [...host, ...(ext?.extensions ?? []).flatMap((x) => offered(x).map((e) => ({ e, from: from(x) })))];
   return (
     <div className="pop scroll" style={style} role="menu">
       <h4>{t("기본", "Built in")}</h4>
@@ -552,7 +569,7 @@ function AddMenu({
         </button>
       ))}
       <h4>{t("설치한 확장", "Extensions")}</h4>
-      {more.map(({ x, e }) => (
+      {more.map(({ e, from }) => (
         <button
           type="button"
           role="menuitem"
@@ -564,10 +581,7 @@ function AddMenu({
           </i>
           <span>
             <b style={{ fontWeight: 600 }}>{e.title || e.id}</b>
-            <small>
-              {x.title}
-              {x.dev ? t(", 개발 중", ", in development") : ""}
-            </small>
+            <small>{from}</small>
           </span>
         </button>
       ))}
@@ -922,8 +936,8 @@ function Inspector({
             help={
               step.seats === "risk"
                 ? t(
-                    "보호 경로가 없고 작은 변경은 사람 없이 지나갑니다. Weir가 바뀐 파일로 판단합니다.",
-                    "Small changes outside protected paths pass on their own. Weir decides from the files.",
+                    "작은 변경은 사람 없이 지나갑니다. 보호 경로, 의존성, 빌드 설정을 바꾸거나 있던 테스트에서 줄을 지우면 작아도 사람이 봅니다. Weir가 바뀐 파일로 판단합니다.",
+                    "Small changes pass on their own. A person looks at any that touch a protected path, bring in code of others, say how to build, or take lines out of a test. Weir decides from the files.",
                   )
                 : undefined
             }
@@ -947,8 +961,8 @@ function Inspector({
           </Labelled>
           <p className="sub">
             {t(
-              "앱을 쓰는 사람이 승인합니다. 다른 사람의 확인이 필요하면 GitHub에서 리뷰를 필수로 하세요. 병합 스텝이 그 리뷰를 기다립니다.",
-              "The person at this app approves. If someone else has to agree, require a review on GitHub: the merge step waits for it.",
+              "앱을 쓰는 사람이 승인합니다. 다른 사람의 확인이 필요하면 GitHub나 GitLab에서 리뷰를 필수로 하세요. 병합 스텝이 그 리뷰를 기다립니다.",
+              "The person at this app approves. If someone else has to agree, require a review on GitHub or GitLab: the merge step waits for it.",
             )}
           </p>
         </>
@@ -971,14 +985,21 @@ function Inspector({
             <Lines
               mono
               value={Object.entries(withs.env ?? {}).map(([k, v]) => `${k}=${v}`)}
-              onSave={(l) =>
-                put(
-                  "env",
-                  l.length
-                    ? Object.fromEntries(l.map((x) => [x.split("=")[0].trim(), x.split("=").slice(1).join("=").trim()]))
-                    : undefined,
-                )
-              }
+              onSave={(l) => put("env", pairs(l))}
+            />
+          </Labelled>
+          <Labelled
+            label={t("비밀값", "Secrets")}
+            help={t(
+              "한 줄에 하나씩, 변수 이름=저장한 비밀값 이름. 이 명령만 받고 로그에서는 가려집니다. 에이전트가 쓴 테스트도 이 값을 읽을 수 있으니 꼭 필요한 스텝에만 넣으세요.",
+              "One on each line: variable=name of a saved secret. Only this command gets it, and it is hidden in the log. Tests that an agent wrote can read it too, so give it only to the step that needs it.",
+            )}
+          >
+            <Lines
+              mono
+              value={Object.entries(withs.secrets ?? {}).map(([k, v]) => `${k}=${v}`)}
+              placeholder="REGISTRY_PASSWORD=registry"
+              onSave={(v) => put("secrets", pairs(v))}
             />
           </Labelled>
         </>
@@ -1335,6 +1356,7 @@ function Whole({
         ))}
       </div>
     );
+  const starts = useStarts();
   const triggers = p.triggers ?? [],
     put = (i: number, v: Json) =>
       set("triggers", v ? triggers.map((x, j) => (j === i ? v : x)) : triggers.filter((_, j) => j !== i));
@@ -1374,7 +1396,7 @@ function Whole({
             <div key={i} className="card col" style={{ padding: 13 }}>
               <div className="row">
                 <b className="grow" style={{ fontWeight: 600 }}>
-                  {e?.title || triggerWord(x.use)}
+                  {starts(x.use)}
                 </b>
                 <Button small kind="ghost" icon="x" name={t("빼기", "Remove")} onClick={() => put(i, null)} />
               </div>
@@ -1458,9 +1480,9 @@ function Whole({
         >
           <option value="">{t("+ 시작 조건 더하기", "+ Add a trigger")}</option>
           {!triggers.some((x) => x.use === "core/manual") && (
-            <option value="core/manual">{triggerWord("core/manual")}</option>
+            <option value="core/manual">{starts("core/manual")}</option>
           )}
-          <option value="core/schedule">{triggerWord("core/schedule")}</option>
+          <option value="core/schedule">{starts("core/schedule")}</option>
           {able.map((a) => (
             <option key={a.use} value={a.use}>
               {a.title || a.id}

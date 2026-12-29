@@ -5,8 +5,9 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-const main = new URL("../github/main.mjs", import.meta.url).pathname;
+const main = fileURLToPath(new URL("../github/main.mjs", import.meta.url));
 const PR = { number: 7, url: "https://github.com/a/b/pull/7", state: "OPEN", isDraft: false, headRefOid: "aaa" };
 
 function ask(method, answers, { config = {}, run = {}, report = "", prepare = () => {} } = {}) {
@@ -60,6 +61,28 @@ test("every check has to pass, those that start later as well", () => {
   assert.deepEqual(ask("run:checks", checks([ok], 600, [{ status: "completed" }])).result.output, { passed: 1 });
   assert.match(ask("run:checks", checks([ok, { name: "lint", conclusion: "FAILURE" }])).error.message, /lint/);
 });
+test("a check that never ran is not the fault of the code", () => {
+  const link = "https://github.com/a/b/actions/runs/1/job/5",
+    lint = { name: "lint", conclusion: "FAILURE", detailsUrl: link };
+  const job = (steps) => ({ "api repos/{owner}/{repo}/actions/jobs/5": { steps }, "run view": "" });
+  for (const said of [
+    { ...checks([ok, { ...lint, conclusion: "CANCELLED" }]), ...job([]) },
+    { ...checks([ok, lint]), ...job([]) },
+    checks([{ name: "lint", conclusion: "STARTUP_FAILURE", detailsUrl: link }]),
+  ]) {
+    const { wait } = ask("run:checks", said);
+    assert.equal(wait?.reason, `GitHub did not run lint. Run it again there: ${link}`);
+    assert.equal(wait.person, true);
+  }
+  // A test that hangs until its time is up is stopped by GitHub too, after some steps.
+  const hung = { ...checks([{ ...lint, conclusion: "CANCELLED" }]), ...job([{ name: "test" }]) };
+  assert.match(ask("run:checks", hung).error.message, /These checks failed:\n- lint/);
+  // One that did run is told to the agent, and those that were stopped because of it are not.
+  const both = { ...checks([lint, { name: "e2e", conclusion: "CANCELLED" }]), ...job([{ name: "test" }]) };
+  const { error } = ask("run:checks", both);
+  assert.match(error.message, /These checks failed:\n- lint/);
+  assert.ok(!error.message.includes("e2e"), error.message);
+});
 test("a check that ran again counts with its newest result", () => {
   const at = (minute, more) => ({
     name: "test",
@@ -83,6 +106,15 @@ test("only the approved commit is merged", () => {
   const moved = ask("run:merge", said, { config, run: { sha: "aaa", approved: "ccc" } });
   assert.match(moved.error.message, /not approved/);
   assert.ok(!moved.asked.some((a) => a.startsWith("pr merge")));
+});
+test("one that was merged with other commits is no success", () => {
+  const list = { "pr list": [{ ...PR, state: "MERGED" }] };
+  assert.equal(ask("run:merge", list, { run: { approved: "aaa" } }).result.output.merged, true);
+  assert.match(ask("run:merge", list, { run: { approved: "bbb" } }).error.message, /merged with commits/);
+});
+test("only a pull request into the base branch is this run's", () => {
+  const { asked } = ask("run:checks", checks([ok]), { run: { base: "main" } });
+  assert.ok(asked[0].includes("--head weir/1 --base main"), asked[0]);
 });
 test("an issue has the same id however often it is edited", () => {
   const config = { repo: "a/b", label: "weir" };

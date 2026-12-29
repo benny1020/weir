@@ -117,8 +117,8 @@ export function SetupPage({ first }: { first: boolean }) {
             </div>
             <small>
               {t(
-                "둘 다 쓰면 만든 쪽과 검토하는 쪽이 서로 다른 회사의 모델이 됩니다. 나중에 에이전트마다 바꿀 수 있습니다.",
-                "With both, one company's model reviews what the other one made. You can change this for each agent later.",
+                "둘 다 쓰면 만든 쪽과 검토하는 쪽이 서로 다른 제공자의 모델이 됩니다. 나중에 에이전트마다 바꿀 수 있습니다.",
+                "With both, a model of one provider reviews what the other one made. You can change this for each agent later.",
               )}
             </small>
           </div>
@@ -129,7 +129,7 @@ export function SetupPage({ first }: { first: boolean }) {
           </div>
           <p className="sub">
             {t(
-              "앱 로그인 대신 API 키나 사내 엔드포인트를 쓰려면 설정의 모델 연결에서 바꿉니다.",
+              "앱 로그인 대신 API 키나 직접 정한 엔드포인트를 쓰려면 설정의 모델 연결에서 바꿉니다.",
               "To use an API key or your own endpoint instead of the app's sign-in, change it under Settings, Model connections.",
             )}
           </p>

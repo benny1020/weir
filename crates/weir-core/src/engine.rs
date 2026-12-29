@@ -6,7 +6,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,18 +15,20 @@ use anyhow::{Context as _, Result, bail};
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::{Semaphore, broadcast, mpsc};
+use tokio::runtime::{Handle, RuntimeFlavor};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::address;
-use crate::check::{carried, duration, http_secrets, with_defaults};
+use crate::agents::{brings_in, is_test, steers_checks};
+use crate::check::{carried, command_secrets, duration, http_secrets, with_defaults};
 use crate::expr::{self, text};
-use crate::ext::{Call, call, split};
+use crate::ext::{self, Call, Extension, Waiting, call, split};
 use crate::git;
 use crate::model::*;
 use crate::proc::{self, End, Job, Redact, Track};
 use crate::prompt;
-use crate::sandbox::Walls;
+use crate::sandbox::{Room, Walls, expand};
 use crate::secrets::{Secrets, refused};
 use crate::store::{Store, after, now, row};
 use crate::talk::Talk;
@@ -69,10 +72,7 @@ pub enum Outcome {
         failed: Option<String>,
     },
     Failed(String),
-    Sleep {
-        seconds: u64,
-        reason: String,
-    },
+    Sleep(Waiting),
     Ask {
         questions: Value,
         artifact: Value,
@@ -91,6 +91,33 @@ pub struct Options {
     pub tick: Duration,
 }
 
+/// A command that the core runs itself, in the sandbox.
+pub(crate) struct Line<'a> {
+    pub cmd: &'a str,
+    pub env: BTreeMap<String, String>,
+    /// What must not be seen in what it prints.
+    pub hide: Redact,
+    pub minutes: f64,
+    /// Whose line it is in the log.
+    pub source: &'a str,
+}
+impl<'a> Line<'a> {
+    pub fn new(cmd: &'a str, source: &'a str) -> Self {
+        Line { cmd, env: BTreeMap::new(), hide: Redact::new([]), minutes: 15.0, source }
+    }
+}
+
+/// What an entry of an extension is called with.
+pub(crate) struct Ready {
+    /// Its part of the pipeline, with the values of secrets that it names.
+    pub config: Value,
+    /// What is filled in once for the whole extension.
+    pub settings: Obj,
+    pub secrets: BTreeMap<String, String>,
+    /// Takes the secrets out of whatever it says.
+    pub hide: Redact,
+}
+
 pub struct Core {
     pub ws: Workspace,
     pub data: PathBuf,
@@ -98,7 +125,8 @@ pub struct Core {
     pub bus: broadcast::Sender<Value>,
     pub secrets: Arc<dyn Secrets>,
     pub demo: Mutex<Value>,
-    pub(crate) agents: Semaphore,
+    /// How many agents may work at the same time. Another number is another one: who sits on the old one stays there.
+    seats: Mutex<(usize, Arc<Semaphore>)>,
     live: Mutex<HashMap<i64, CancellationToken>>,
     /// Answers that are being written, by message.
     talks: Mutex<HashMap<i64, Talk>>,
@@ -112,10 +140,12 @@ pub struct Core {
     pub(crate) going_on: Mutex<()>,
     /// Triggers that are being asked right now.
     pub(crate) asking: Mutex<std::collections::HashSet<String>>,
+    /// How often in a row a trigger could not be asked.
+    pub(crate) failing: Mutex<HashMap<String, u32>>,
     logs: mpsc::UnboundedSender<(i64, i64, String, String)>,
     /// Held for as long as this process is the one that moves runs.
     lock: Mutex<Option<std::fs::File>>,
-    max_runs: usize,
+    max_runs: AtomicUsize,
     me: std::sync::Weak<Core>,
     awake: Mutex<Option<std::process::Child>>,
 }
@@ -132,6 +162,24 @@ impl Drop for Core {
 fn claim(path: &std::path::Path) -> Option<std::fs::File> {
     let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path).ok()?;
     (unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&f), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(f)
+}
+
+/// Where the app keeps its runs and records.
+pub const DATA: &str = "~/Library/Application Support/Weir";
+
+/// How many bytes can still be written in a folder.
+fn room_on_disk(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut out = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: the path ends in a zero, and `out` has the size that the call fills.
+    let said = unsafe { libc::statvfs(path.as_ptr(), out.as_mut_ptr()) };
+    if said != 0 {
+        return None;
+    }
+    // SAFETY: the call has filled it.
+    let s = unsafe { out.assume_init() };
+    Some(u64::from(s.f_bavail) * s.f_frsize)
 }
 
 impl Core {
@@ -153,7 +201,7 @@ impl Core {
             secrets: o.secrets,
             demo: Mutex::new(o.demo),
             bus: broadcast::channel(4096).0,
-            agents: Semaphore::new(s.max_agents.unwrap_or(4).clamp(1, 32)),
+            seats: Mutex::new((0, Arc::new(Semaphore::new(1)))),
             live: Default::default(),
             talks: Default::default(),
             looks: Default::default(),
@@ -161,14 +209,18 @@ impl Core {
             deployed: Default::default(),
             going_on: Default::default(),
             asking: Default::default(),
+            failing: Default::default(),
             logs: tx,
             lock: Mutex::new(claim(&data.join("engine.lock"))),
-            max_runs: s.max_runs.unwrap_or(4).clamp(1, 32),
+            max_runs: Default::default(),
             data,
         });
+        core.make_room(&s);
         tokio::spawn(write_logs(Arc::downgrade(&core), rx));
         if core.leads() {
             core.recover()?;
+            let roots = core.tree_roots();
+            std::thread::spawn(move || roots.iter().for_each(|r| git::sweep(r)));
             // This program may be a newer one, or have moved since.
             if core.ws.home.join("weir.yml").exists() {
                 let _ = core.write_guide().and_then(|_| core.install_bundled());
@@ -236,6 +288,22 @@ impl Core {
     }
     fn live(&self) -> std::sync::MutexGuard<'_, HashMap<i64, CancellationToken>> {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How much goes on at the same time, as the settings say now.
+    pub(crate) fn make_room(&self, s: &Settings) {
+        self.max_runs.store(s.max_runs.unwrap_or(4).clamp(1, 32), Relaxed);
+        let many = s.max_agents.unwrap_or(4).clamp(1, 32);
+        let mut seats = self.seats.lock().unwrap_or_else(|e| e.into_inner());
+        // The ones who wait for a seat keep their place, unless there is another number of them now.
+        if seats.0 != many {
+            *seats = (many, Arc::new(Semaphore::new(many)))
+        }
+    }
+    /// A seat for one agent, as soon as there is one.
+    pub(crate) async fn seat(&self) -> Result<OwnedSemaphorePermit> {
+        let seats = self.seats.lock().unwrap_or_else(|e| e.into_inner()).1.clone();
+        Ok(seats.acquire_owned().await?)
     }
 
     pub(crate) fn talks(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Talk>> {
@@ -311,14 +379,18 @@ impl Core {
             busy += 1;
             self.drive(r["id"].as_i64().unwrap());
         }
-        for r in self.db.rows(
-            "SELECT id FROM runs WHERE status = 'queued' ORDER BY id LIMIT ?1",
-            [self.max_runs.saturating_sub(busy) as i64],
-        )? {
-            let id = r["id"].as_i64().unwrap();
+        while busy < self.max_runs.load(Relaxed) {
+            // The pipeline with the least going on comes first, so that one with a lot to do does not hold up the others.
+            let next = self.db.row(
+                "SELECT id FROM runs q WHERE status = 'queued' ORDER BY (SELECT count(*) FROM runs r \
+                 WHERE r.status = 'running' AND r.pipeline = q.pipeline), id LIMIT 1",
+                [],
+            )?;
+            let Some(id) = next.and_then(|r| r["id"].as_i64()) else { break };
             if self.db.exec("UPDATE runs SET status = 'running' WHERE id = ?1 AND status = 'queued'", [id])? == 1 {
                 self.drive(id)
             }
+            busy += 1;
         }
         for w in self.db.rows("SELECT id FROM waits WHERE status = 'approved' AND effective_at <= ?1", [now()])? {
             self.proceed(w["id"].as_i64().unwrap())?;
@@ -437,7 +509,7 @@ impl Core {
             if run["status"] != "running" {
                 return Ok(());
             }
-            self.prepare_tree(&run, &snap, false)?;
+            heavy(|| self.prepare_tree(&run, &snap, false))?;
             let (run, ..) = self.run(id)?;
             let steps = &snap.pipeline.steps;
             let idx = match st.late.first() {
@@ -485,7 +557,7 @@ impl Core {
                         self.asked(&run["title"], id, w, "failed");
                         return Ok(());
                     }
-                    if step.writes_code() && step.is_agent() && self.keep_up(&run, &snap, step, &mut st)? {
+                    if step.writes_code() && step.is_agent() && heavy(|| self.keep_up(&run, &snap, step, &mut st))? {
                         self.db.tx(|t| save_state(t, id, &st))?;
                         continue;
                     }
@@ -500,8 +572,9 @@ impl Core {
         }
     }
 
-    /// Other people went on while this run was at work. When code is written again and theirs does not go together with
-    /// it, their newest is brought in and the agent is told where to look. An agent cannot do that by itself.
+    /// Other people went on while this run was at work. When code is written again their newest is brought in, so that
+    /// what is checked from here on is what would be merged. Some projects take nothing else. An agent cannot do that by
+    /// itself. It is told where to look when the two do not go together.
     fn keep_up(&self, run: &Value, snap: &Snapshot, step: &Step, st: &mut State) -> Result<bool> {
         let id = run["id"].as_i64().unwrap();
         let (Some(repo), Some(w), Some(base)) = (&snap.repository, run["worktree"].as_str(), run["base_sha"].as_str())
@@ -512,15 +585,16 @@ impl Core {
             "SELECT 1 AS yes FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status != 'skipped' LIMIT 1",
             params![id, step.id],
         )?;
-        let Ok(newest) = git::base(&crate::sandbox::expand(&repo.path), &repo.base) else { return Ok(false) };
+        let Ok(newest) = git::base(&expand(&repo.path), &repo.base) else { return Ok(false) };
         if before.is_none() || newest == base || git::holds(w.as_ref(), &newest) {
             return Ok(false);
         }
-        let files = git::merge_conflict(w.as_ref(), &newest, &format!("Merge {} into weir run {id}", repo.base))?;
-        if files.is_empty() {
-            return Ok(false);
-        }
+        let message = format!("Merge {} into weir run {id}", repo.base);
+        let Some(files) = git::bring_in(w.as_ref(), &newest, &message)? else { return Ok(false) };
         self.db.exec("UPDATE runs SET base_sha = ?2 WHERE id = ?1", params![id, newest])?;
+        if files.is_empty() {
+            return Ok(true);
+        }
         st.marked = files.clone();
         st.feedback.entry(step.id.clone()).or_default().push(format!(
             "`{}` has moved on, and it conflicts with this change. Both are merged now, with the marks of the conflict \
@@ -566,7 +640,7 @@ impl Core {
     pub(crate) fn prepare_tree(&self, run: &Value, snap: &Snapshot, afresh: bool) -> Result<()> {
         let Some(repo) = &snap.repository else { return Ok(()) };
         let id = run["id"].as_i64().unwrap();
-        let path = crate::sandbox::expand(&repo.path);
+        let path = expand(&repo.path);
         if let Some(w) = run["worktree"].as_str().map(std::path::Path::new).filter(|w| w.join(".git").exists()) {
             if !git::on_no_branch(w) {
                 return Ok(());
@@ -574,8 +648,13 @@ impl Core {
             // Put back only to be read. Work goes onto the branch.
             git::remove_worktree(&path, w)
         }
-        let (dir, branch) =
-            (self.data.join("trees").join(id.to_string()), git::branch(id, run["title"].as_str().unwrap_or("")));
+        let (dir, branch) = (self.trees().join(id.to_string()), branch_of(run));
+        let up = self.trees();
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&up)?;
+        // A disk that fills up in the middle of a run breaks more than this run.
+        if let Some(free) = room_on_disk(&up).filter(|free| *free < 1 << 30) {
+            bail!("only {} MB are free where the checkouts are made. Make room, then try this again", free >> 20)
+        }
         let base = match run["base_sha"].as_str() {
             Some(s) => s.to_string(),
             None => git::base(&path, &repo.base)?,
@@ -601,7 +680,7 @@ impl Core {
     /// conflict with the very same changes.
     pub(crate) fn merged(&self, run: &Value, snap: &Snapshot) -> Result<Option<String>> {
         let (Some(repo), Some(base)) = (&snap.repository, run["base_sha"].as_str()) else { return Ok(None) };
-        let path = crate::sandbox::expand(&repo.path);
+        let path = expand(&repo.path);
         let fresh = git::fetch(&path, &repo.base);
         let (Some(work), Ok(newest)) = (self.work_left(run, &path)?, git::newest(&path, &repo.base)) else {
             return Ok(None);
@@ -622,10 +701,10 @@ impl Core {
     /// Starts the branch of a run again from another commit.
     pub(crate) fn renew(&self, run: &Value, snap: &Snapshot, from: &str) -> Result<()> {
         let Some(repo) = &snap.repository else { return Ok(()) };
-        let (id, path) = (run["id"].as_i64().unwrap(), crate::sandbox::expand(&repo.path));
-        let dir = self.data.join("trees").join(id.to_string());
+        let (id, path) = (run["id"].as_i64().unwrap(), expand(&repo.path));
+        let dir = self.tree(run);
         git::remove_worktree(&path, &dir);
-        self.check_out(id, &path, &dir, &git::branch(id, run["title"].as_str().unwrap_or("")), from, from)
+        self.check_out(id, &path, &dir, &branch_of(run), from, from)
     }
 
     fn check_out(
@@ -656,11 +735,46 @@ impl Core {
         match run["worktree"].as_str() {
             Some(w) => w.into(),
             None => {
-                let d = self.data.join("trees").join(format!("{}-plain", run["id"]));
+                let own = |root: &PathBuf| root.join(format!("{}-plain", run["id"]));
+                // It stays where it was made, wherever new ones are made by now.
+                let there = self.tree_roots().iter().map(own).find(|d| d.exists());
+                let d = there.unwrap_or_else(|| own(&self.trees()));
                 let _ = std::fs::create_dir_all(&d);
                 d
             }
         }
+    }
+    /// Where the checkouts of runs are made.
+    pub(crate) fn trees(&self) -> PathBuf {
+        // The file can be written by hand, or come from somebody else through Git.
+        let chosen = self.ws.settings().map(|s| expand(&s.trees)).unwrap_or_default();
+        if self.apart(&chosen) { chosen } else { self.own_trees() }
+    }
+    /// Where they are when nobody has chosen. `Application Support` has a space in it, and many scripts and build tools
+    /// stumble over that, so the app keeps them beside it.
+    pub(crate) fn own_trees(&self) -> PathBuf {
+        if self.data == expand(DATA) { expand("~/.weir/trees") } else { self.data.join("trees") }
+    }
+    /// Whether a folder can be for checkouts alone: not around, and not in, what is Weir's own or holds programs. All of
+    /// it is closed to every run.
+    pub(crate) fn apart(&self, dir: &Path) -> bool {
+        let mut own = crate::sandbox::programs();
+        own.extend([self.ws.home.clone(), self.data.clone()]);
+        dir == self.own_trees()
+            || dir.is_absolute()
+                && !expand("~/").starts_with(dir)
+                && !own.iter().any(|p| p.starts_with(dir) || dir.starts_with(p))
+    }
+    /// The same, with every other place that still has one: somebody can choose another folder at any time.
+    pub(crate) fn tree_roots(&self) -> Vec<PathBuf> {
+        let mut out = vec![self.trees(), self.own_trees(), self.data.join("trees")];
+        let there = self.db.rows("SELECT DISTINCT worktree FROM runs WHERE worktree IS NOT NULL", []);
+        for w in there.unwrap_or_default() {
+            out.extend(w["worktree"].as_str().and_then(|w| Path::new(w).parent()).map(PathBuf::from))
+        }
+        out.sort();
+        out.dedup();
+        out
     }
     pub(crate) fn walls(&self, run: &Value, snap: &Snapshot) -> Walls {
         let hide = ["weir.db", "weir.db-wal", "weir.db-shm", "engine.lock", "secrets.json", "token", "tmp"]
@@ -668,13 +782,22 @@ impl Core {
             .map(|f| self.data.join(f))
             .chain([self.ws.home.clone(), git::pin(&self.tree(run))])
             .collect();
+        let named = |list: fn(&Repository) -> &Vec<String>| -> Vec<PathBuf> {
+            snap.repository.iter().flat_map(list).map(|p| expand(p)).collect()
+        };
         Walls {
             tree: self.tree(run),
+            trees: self.tree_roots(),
             hidden: hide,
             store: git::store(&self.tree(run)),
             given: vec![git::given(&self.tree(run))],
-            writable: snap.repository.iter().flat_map(|r| &r.writable).map(|p| crate::sandbox::expand(p)).collect(),
+            writable: named(|r| &r.writable),
+            readable: named(|r| &r.readable),
+            room: Some(self.room(run["id"].as_i64().unwrap_or(0)).open()),
         }
+    }
+    pub(crate) fn room(&self, run: i64) -> Room {
+        Room::of(&self.data, run)
     }
 
     fn begin(&self, run: &Value, step: &Step) -> Result<i64> {
@@ -732,8 +855,10 @@ impl Core {
         let change = self.change(run, snap)?;
         let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
         let repository = repo.map(|r| {
-            let github = git::github(&crate::sandbox::expand(&r.path)).is_some();
-            json!({"name": r.name, "base": r.base, "commands": r.commands, "github": github})
+            // Runs from before there was a choice know only by looking.
+            let host = snap.host.clone().or_else(|| self.ws.host_of(r).map(|x| x.manifest.name));
+            let github = host.as_deref() == Some("github");
+            json!({"name": r.name, "base": r.base, "commands": r.commands, "host": host, "github": github})
         });
         Ok(json!({
             "steps": steps,
@@ -806,9 +931,21 @@ impl Core {
         let few = files.len() <= snap.settings.small_files.unwrap_or(3) && lines <= 200;
         // Work that nobody asked for by hand always takes the full path.
         let small = !files.is_empty() && few && hit.is_empty() && binary.is_empty() && run["source"] == "manual";
+        // A small change to one of these can do a lot: what the checks do, whose code comes in, what a test expects.
+        // New lines in a test are not among them.
+        // A script can be called anything. So those that a command names count, and every other script of a shell.
+        let commands = snap.repository.iter().flat_map(|r| r.commands.values().map(String::as_str));
+        let runs = snap.pipeline.steps.iter().filter_map(|s| s.with.get("run").and_then(Value::as_str));
+        let called: Vec<&str> = commands.chain(runs).flat_map(|c| c.split([' ', '\n', ';', '"', '\'', '='])).collect();
+        let script = |f: &str| {
+            [".sh", ".bash", ".zsh"].iter().any(|end| f.ends_with(end))
+                || called.iter().any(|c| c.strip_prefix("./").unwrap_or(c) == f)
+        };
+        let steers = files.iter().any(|f| steers_checks(f) || brings_in(f) || script(f))
+            || real.iter().any(|c| c.removed > 0 && is_test(&c.path));
         let risk = if !hit.is_empty() || !binary.is_empty() || lines > 800 {
             "high"
-        } else if few && !files.is_empty() {
+        } else if few && !files.is_empty() && !steers {
             "low"
         } else {
             "medium"
@@ -880,19 +1017,33 @@ impl Core {
                     step.with["run"].as_str().unwrap_or(""),
                     &json!({"repository": ctx["repository"]}),
                 )?);
+                // As they are written in the step, whatever the values that were filled in say.
+                if let Some(why) = command_secrets(&step.with).into_iter().next() {
+                    return Ok(Outcome::Failed(why));
+                }
                 let mut env = BTreeMap::new();
                 for (k, v) in step.with.get("env").and_then(Value::as_object).into_iter().flatten() {
                     env.insert(k.clone(), text(&expr::fill_all(v, ctx)?));
+                }
+                let mut hide = vec![];
+                for (k, name) in carried(&step.with).unwrap_or_default() {
+                    let Some(v) = self.secrets.get(name) else {
+                        return Ok(Outcome::Failed(format!("secret `{name}` is not saved")));
+                    };
+                    hide.push(v.clone());
+                    env.insert(k.into(), v);
                 }
                 let (end, tail) = self
                     .command(
                         run,
                         snap,
-                        &cmd,
-                        env,
-                        step.limits.as_ref().and_then(|l| l.minutes).unwrap_or(30.0),
+                        Line {
+                            env,
+                            hide: Redact::new(hide),
+                            minutes: step.limits.as_ref().and_then(|l| l.minutes).unwrap_or(30.0),
+                            ..Line::new(&cmd, "command")
+                        },
                         sr,
-                        "command",
                         token,
                     )
                     .await?;
@@ -930,7 +1081,7 @@ impl Core {
                 if woke {
                     Outcome::Done { output: json!({}), artifact: None, failed: None }
                 } else {
-                    Outcome::Sleep { seconds: d.num_seconds() as u64, reason: String::new() }
+                    Outcome::Sleep(Waiting { seconds: d.num_seconds() as u64, ..Default::default() })
                 }
             }
             _ => self.extension_step(run, snap, st, step, ctx, sr, token).await?,
@@ -950,7 +1101,7 @@ impl Core {
                 }
                 git::commit_all(w.as_ref(), &format!("{}\n\nWeir run {id}, step {}", step.title(), step.id))?;
             }
-            Outcome::Sleep { .. } => {}
+            Outcome::Sleep(_) => {}
             _ => {
                 if !start.is_empty() {
                     git::reset(w.as_ref(), &start)?
@@ -992,15 +1143,13 @@ impl Core {
         self: &Arc<Self>,
         run: &Value,
         snap: &Snapshot,
-        cmd: &str,
-        env: BTreeMap<String, String>,
-        minutes: f64,
+        Line { cmd, env, hide, minutes, source }: Line<'_>,
         sr: i64,
-        source: &str,
         token: &CancellationToken,
     ) -> Result<(End, String)> {
         let id = run["id"].as_i64().unwrap();
         let walls = self.walls(run, snap);
+        let env = walls.room.iter().flat_map(Room::env).chain(env).collect();
         self.note(id, sr, source, format!("$ {cmd}"));
         let mut tail = std::collections::VecDeque::new();
         let job = Job {
@@ -1011,15 +1160,23 @@ impl Core {
             track: Some(self.track(sr)),
             ..Default::default()
         };
+        let mut closed = None;
         let end = proc::run(job, token, |_, l| {
+            let l = hide.text(l);
+            closed = closed.take().or_else(|| crate::sandbox::closed(&l));
             if tail.len() == 80 {
                 tail.pop_front();
             }
-            tail.push_back(prompt::cut(l, 2000));
-            self.note(id, sr, source, l.into());
+            tail.push_back(prompt::cut(&l, 2000));
+            self.note(id, sr, source, l);
             false
         })
         .await?;
+        if let (Some(path), true) = (closed, end != End::Exit(0)) {
+            tail.push_back(format!(
+                "\nThe sandbox keeps `{path}` closed. If this needs it, open it in the settings of the repository."
+            ))
+        }
         Ok((end, tail.into_iter().collect::<Vec<_>>().join("\n")))
     }
 
@@ -1121,8 +1278,8 @@ impl Core {
         Ok(Outcome::Done { output: json!({"code": code, "body": body}), artifact: None, failed })
     }
 
-    #[allow(clippy::too_many_arguments)] // one step of one run, with everything it needs
-    /// The commit a person approved last, unless code was written after that.
+    /// The commit a person approved last. None when nobody was asked about the code as it is now: whether it needs that is
+    /// for the pipeline to say.
     fn approved(&self, run: i64) -> Result<Value> {
         let row = self.db.row(
             "SELECT json_extract(a.output, '$.sha') AS sha FROM step_runs a WHERE a.run_id = ?1 AND a.stale = 0 \
@@ -1146,6 +1303,10 @@ impl Core {
         token: &CancellationToken,
     ) -> Result<Outcome> {
         let (name, entry) = split(&step.uses).context("bad step")?;
+        if name == crate::host::HOST {
+            let why = "this repository is at no code host that is known. Choose one in its settings";
+            return Ok(Outcome::Failed(why.into()));
+        }
         let x =
             self.ws.extension(name, snap.ext.get(name).context("this extension is not in the deployed version")?)?;
         let (_, e) = x.entry(entry).with_context(|| format!("extension `{name}` no longer has `{entry}`"))?;
@@ -1156,18 +1317,12 @@ impl Core {
                 return Ok(Outcome::Failed(why));
             }
         }
-        let cfg =
-            with_defaults(expr::fill_all(&Value::Object(step.with.clone()), ctx)?.as_object().unwrap(), &e.config);
-        let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
-        let hide = Redact::new(secrets.values().cloned());
-        let config = match self.with_secrets(name, cfg, &e.config) {
-            Ok(c) => c,
+        let with = expr::fill_all(&Value::Object(step.with.clone()), ctx)?;
+        let Ready { config, settings, secrets, hide } = match self.ready(&x, e, with.as_object().unwrap()) {
+            Ok(r) => r,
             Err(why) => return Ok(Outcome::Failed(why.to_string())),
         };
-        let attempt = self
-            .db
-            .row("SELECT attempt FROM step_runs WHERE id = ?1", [sr])?
-            .map_or(json!(1), |s| s["attempt"].clone());
+        let own = self.db.row("SELECT attempt, started_at FROM step_runs WHERE id = ?1", [sr])?.unwrap_or_default();
         // The same key until the step has once succeeded, so that the other side can tell a repeat from new work.
         let turn = self
             .db
@@ -1179,12 +1334,14 @@ impl Core {
         let report = self.report(run, snap, st)?;
         let params = json!({
             "config": config,
+            "settings": settings,
             "dry_run": run["test"] == 1,
             "report": report,
             "context": {
                 "run_id": id,
                 "step_id": step.id,
-                "attempt": attempt,
+                "attempt": own["attempt"],
+                "waited": since(&own["started_at"]),
                 "idempotency_key": format!("weir-{id}-{}-{turn}", step.id),
             },
             "run": {
@@ -1220,9 +1377,8 @@ impl Core {
             )
             .await
             {
-                Ok(r) if r.wait.is_some() => {
-                    let (seconds, reason) = r.wait.unwrap();
-                    return Ok(Outcome::Sleep { seconds, reason: hide.text(&reason) });
+                Ok(ext::Reply { wait: Some(w), .. }) => {
+                    return Ok(Outcome::Sleep(Waiting { reason: hide.text(&w.reason), ..w }));
                 }
                 Ok(r) => {
                     let mut v = hide.value(&r.result);
@@ -1242,6 +1398,16 @@ impl Core {
                 Err(e2) => return Ok(Outcome::Failed(hide.text(&e2.message))),
             }
         }
+    }
+
+    /// Fills in what an entry is called with.
+    pub(crate) fn ready(&self, x: &Extension, e: &Entry, with: &Obj) -> Result<Ready> {
+        let config = with_defaults(with, &e.config);
+        let settings = self.ws.values(&x.manifest)?;
+        let secrets = self.ext_secrets(&x.manifest, &config, &e.config);
+        let config = self.with_secrets(&x.manifest.name, config, &e.config)?;
+        let hide = Redact::new(secrets.values().cloned());
+        Ok(Ready { config, settings, secrets, hide })
     }
 
     pub(crate) fn ext_secrets(
@@ -1377,6 +1543,7 @@ impl Core {
         let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
         let (observe, effect) = (step.mode == Some(Mode::Observe), self.changes_outside(snap, step));
         let mut told: Option<(i64, &str)> = None;
+        let mut held = false;
         let more = self.db.tx(|t| {
             let close = |status: &str, output: Option<&Value>, error: Option<&str>| {
                 t.execute(
@@ -1397,12 +1564,18 @@ impl Core {
             }
             match out {
                 Outcome::Cancelled => unreachable!("dealt with above"),
-                Outcome::Sleep { seconds, reason } => {
+                Outcome::Sleep(Waiting { seconds, reason, person }) => {
+                    let was = row(t, "SELECT output, started_at FROM step_runs WHERE id = ?1", params![sr])?;
+                    let was = was.unwrap_or_default();
+                    // Once, when somebody has to do something elsewhere, or when it takes so long that something is wrong.
+                    let told = was["output"]["told"] == true;
+                    let tell = !told && !reason.is_empty() && (person || since(&was["started_at"]) > 2 * 60 * 60);
+                    held = tell;
                     t.execute(
                         "UPDATE step_runs SET status = 'sleeping', output = ?2, wake_at = ?3 WHERE id = ?1",
                         params![
                             sr,
-                            json!({"slept": true, "reason": reason}).to_string(),
+                            json!({"slept": true, "reason": reason, "told": told || tell}).to_string(),
                             after(chrono::Duration::seconds(seconds as i64))
                         ],
                     )?;
@@ -1487,6 +1660,9 @@ impl Core {
         if let Some((w, what)) = told {
             self.asked(&run["title"], id, w, what)
         }
+        if held {
+            self.notify("waiting", &run["title"], id, None, "outside")
+        }
         self.say(json!({"type": "run", "run": id}));
         // The change turned out bigger than the plan said: the steps that were left out run now.
         if more && step.writes_code() {
@@ -1518,8 +1694,9 @@ impl Core {
         )?;
         // The branch keeps the commits, so the folder can go, unless someone talks about it with an agent.
         if let (Some(r), Some(w), false) = (&snap.repository, run["worktree"].as_str(), self.looked_at(id)) {
-            git::remove_worktree(&crate::sandbox::expand(&r.path), w.as_ref())
+            heavy(|| git::remove_worktree(&expand(&r.path), w.as_ref()))
         }
+        self.room(id).clear();
         Ok(())
     }
 
@@ -1535,6 +1712,27 @@ impl Core {
         }
         false
     }
+}
+
+/// The branch of a run. One that has begun keeps the name it had.
+fn branch_of(run: &Value) -> String {
+    let own = |k: &str| run[k].as_str().unwrap_or("");
+    match own("branch") {
+        "" => git::branch(run["id"].as_i64().unwrap_or(0), own("title"), own("created_at")),
+        name => name.into(),
+    }
+}
+
+/// Seconds since a time in the record.
+fn since(at: &Value) -> i64 {
+    let then = at.as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+    then.map_or(0, |t| (chrono::Utc::now() - t.to_utc()).num_seconds().max(0))
+}
+
+/// Work that keeps a thread busy for long, such as a checkout of a large repository. The others go on beside it.
+fn heavy<T>(work: impl FnOnce() -> T) -> T {
+    let many = Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::MultiThread);
+    if many { tokio::task::block_in_place(work) } else { work() }
 }
 
 pub(crate) fn advance(st: &mut State) {
@@ -1645,7 +1843,7 @@ fn failed_step(
         *used += 1;
         let to = f.back_to.clone().unwrap_or_else(|| step.id.clone());
         let b = snap.pipeline.steps.iter().position(|s| s.id == to).context("`back_to` names a missing step")?;
-        st.feedback.entry(to).or_default().push(format!("{} ({}):\n{message}", step.title(), step.id));
+        st.feedback.entry(to).or_default().push(prompt::sent_back(step, &message));
         stale(t, id, &snap.pipeline.steps[b..=idx])?;
         // Those from there on come in their own order again.
         st.caught.retain(|c| snap.pipeline.steps[..b].iter().any(|s| &s.id == c));

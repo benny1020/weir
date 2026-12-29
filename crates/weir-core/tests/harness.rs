@@ -37,7 +37,7 @@ fn rounds(l: &Lab) -> Vec<Vec<(String, bool)>> {
         .collect()
 }
 fn files(l: &Lab, id: i64) -> String {
-    git::git(&l.repo(), &["ls-tree", "-r", "--name-only", &format!("weir/{id}-go")]).unwrap()
+    git::git(&l.repo(), &["ls-tree", "-r", "--name-only", &l.branch(id)]).unwrap()
 }
 
 #[tokio::test]
@@ -145,7 +145,7 @@ async fn a_reader_cannot_change_code() {
     let l = Lab::new(p, json!({"look": [writes(json!({"src/order.txt": "changed\n"}))]})).await;
     let id = l.start("go");
     l.until(id, "done").await;
-    assert_eq!(git::git(&l.repo(), &["show", &format!("weir/{id}-go:src/order.txt")]).unwrap(), "cancel()");
+    assert_eq!(git::git(&l.repo(), &["show", &format!("{}:src/order.txt", l.branch(id))]).unwrap(), "cancel()");
 }
 
 #[tokio::test]
@@ -164,6 +164,9 @@ async fn a_planted_git_hook_never_runs() {
 
 #[tokio::test]
 async fn a_check_runs_behind_the_walls() {
+    if weir_core::sandbox::within_another() {
+        return eprintln!("left out: there is no sandbox in a sandbox");
+    }
     // The change itself is a check script that tries to approve its own work.
     let l = lab(
         "  checks: [sh src/check.sh]\n  max_rounds: 0\n",

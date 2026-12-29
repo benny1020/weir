@@ -1,6 +1,6 @@
 api: 1
 name: github
-version: 1.0.2
+version: 1.2.0
 title: GitHub
 description:
   {
@@ -8,6 +8,7 @@ description:
     ko: "gh 명령으로 PR, 검사, 이슈를 다룹니다.",
   }
 run: [node, main.mjs]
+provides: [host]
 
 triggers:
   - id: issue
@@ -55,12 +56,17 @@ steps:
           title: { en: "Go on when the repository has no checks", ko: "검사가 없는 레포지토리면 그냥 이어 감" },
           default: true,
         }
+    output:
+      passed: { type: number }
   - id: merge
     title: { en: "Merge the pull request", ko: "PR 병합" }
     description: { en: "Merges exactly the commit that was approved", ko: "승인한 그 커밋만 병합합니다" }
     changes_outside: true
     config:
       method: { type: string, title: { en: "How", ko: "방식" }, enum: [squash, merge, rebase], default: squash }
+    output:
+      merged: { type: boolean }
+      url: { type: string }
 
 permissions:
   network: [github.com, api.github.com]

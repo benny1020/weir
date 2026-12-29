@@ -51,11 +51,11 @@ steps:
   - id: pr
     name: PR 만들기
     group: 구현
-    use: github/pr@1
-    when: ${{ repository.github }}
+    use: host/pr@1
+    when: ${{ repository.host }}
   - { id: code-approval, name: 코드 승인, group: 구현, use: core/approval, show: [build, review], chat_with: build }
   - id: merge
     name: 병합
     group: 구현
-    use: github/merge@1
-    when: ${{ repository.github }}
+    use: host/merge@1
+    when: ${{ repository.host }}

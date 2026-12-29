@@ -45,21 +45,38 @@ pub(super) fn starter(language: &str) -> &'static Starter {
 
 macro_rules! extension_files {
     ($($n:literal),* $(,)?) => {
-        [$(($n, include_str!(concat!("../../../../extensions/", $n)))),*]
+        &[$(($n, include_str!(concat!("../../../../extensions/", $n)))),*]
     };
 }
-/// Extensions that come with the app, as (path, content).
-const EXTENSIONS: [(&str, &str); 12] = extension_files![
+/// The extensions that come with the app.
+pub const BUNDLED: [&str; 3] = ["github", "gitlab", "http-notify"];
+/// Their files, as (path, content).
+const EXTENSIONS: &[(&str, &str)] = extension_files![
     "github/extension.yml",
     "github/main.mjs",
+    "github/weir.d.mts",
     "github/weir.mjs",
+    "github/fixtures/checks.dry.json",
+    "github/fixtures/issue.example.json",
+    "github/fixtures/merge.dry.json",
     "github/fixtures/pr.dry.json",
-    "jira-ticket/extension.yml",
-    "jira-ticket/main.mjs",
-    "jira-ticket/weir.mjs",
-    "jira-ticket/fixtures/ticket.example.json",
+    "gitlab/extension.yml",
+    "gitlab/gitlab.mjs",
+    "gitlab/main.mjs",
+    "gitlab/weir.d.mts",
+    "gitlab/weir.mjs",
+    "gitlab/fixtures/checks.dry.json",
+    "gitlab/fixtures/checks.failed.json",
+    "gitlab/fixtures/issue.example.json",
+    "gitlab/fixtures/issue.refused.json",
+    "gitlab/fixtures/merge.dry.json",
+    "gitlab/fixtures/merge.example.json",
+    "gitlab/fixtures/merge.held.json",
+    "gitlab/fixtures/pr.dry.json",
+    "gitlab/fixtures/pr.example.json",
     "http-notify/extension.yml",
     "http-notify/main.mjs",
+    "http-notify/weir.d.mts",
     "http-notify/weir.mjs",
     "http-notify/fixtures/post.waiting.json",
 ];
@@ -139,7 +156,7 @@ impl Core {
             let version = text.lines().find_map(|l| l.strip_prefix("version: ")).unwrap_or("");
             self.ws.extension_dir(name, version).join("extension.yml").exists()
         };
-        if ["github", "jira-ticket", "http-notify"].into_iter().all(there) {
+        if BUNDLED.into_iter().all(there) {
             return Ok(());
         }
         // Not in the usual temporary folder: commands of agents may write there, and these run outside the sandbox.
@@ -147,7 +164,7 @@ impl Core {
         for (f, t) in EXTENSIONS {
             crate::ws::write(&tmp.join(f), t)?;
         }
-        for n in ["github", "jira-ticket", "http-notify"] {
+        for n in BUNDLED {
             let x = Extension::load(&tmp.join(n), false)?;
             if !self.ws.extension_dir(n, &x.manifest.version).exists() {
                 self.ws.install(&tmp.join(n))?;
@@ -265,6 +282,25 @@ fn for_provider(t: &str, provider: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_file_of_a_bundled_extension_comes_along() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions");
+        let mut here = vec![];
+        for name in BUNDLED {
+            for folder in ["", "fixtures/"] {
+                for e in std::fs::read_dir(root.join(name).join(folder)).unwrap().flatten() {
+                    if e.path().is_file() {
+                        here.push(format!("{name}/{folder}{}", e.file_name().to_string_lossy()))
+                    }
+                }
+            }
+        }
+        let mut listed: Vec<_> = EXTENSIONS.iter().map(|(f, _)| f.to_string()).collect();
+        here.sort();
+        listed.sort();
+        assert_eq!(here, listed);
+    }
     use crate::check::parse;
 
     /// Everything but the words has to be the same in both languages.

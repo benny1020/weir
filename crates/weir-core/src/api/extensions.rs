@@ -1,5 +1,6 @@
 //! Extensions: the list, installing, making a new one and trying one out.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
@@ -7,19 +8,46 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use super::P;
-use crate::check::{self, with_defaults};
-use crate::engine::Core;
+use crate::address;
+use crate::check;
+use crate::engine::{Core, Ready};
 use crate::ext::{Call, Extension, call, method, self_check, split};
+use crate::host;
 use crate::model::*;
 use crate::sandbox::{expand, tilde};
 use crate::scaffold;
+use crate::ws::Shelf;
 
 impl Core {
     pub(super) fn list_extensions(&self) -> Value {
-        let (ok, broken) = self.ws.extensions();
-        let extensions: Vec<Value> = ok.iter().map(|x| self.ext_view(x)).collect();
-        let broken: Vec<Value> = broken.iter().map(|(d, e)| json!({"dir": d, "error": e})).collect();
-        json!({"extensions": extensions, "broken": broken})
+        let here = self.here();
+        let extensions: Vec<Value> = here.shelf.all.iter().map(|x| ext_view(x, &here)).collect();
+        let broken: Vec<Value> = here.shelf.broken.iter().map(|(d, e)| json!({"dir": d, "error": e})).collect();
+        // The interface of a host is no extension itself, but its steps are what a pipeline is made of.
+        let m = host::contract();
+        let mut host =
+            json!({"name": m.name, "title": m.title, "description": m.description, "entries": entries(m, 1)});
+        in_language(&mut host, &here.shelf.settings.language);
+        json!({"extensions": extensions, "broken": broken, "host": host})
+    }
+
+    /// What the pages show about extensions beside their own files, read once for all of them.
+    fn here(&self) -> Here {
+        let shelf = self.ws.shelf();
+        let mut used: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for id in self.ws.pipelines() {
+            let Ok(text) = self.ws.pipeline_text(&id) else { continue };
+            let Some(p) = self.ws.resolve_with(&text, &shelf).0 else { continue };
+            let host = p.repository.as_deref().and_then(|r| self.ws.repository(r).ok());
+            let host = host.and_then(|r| host::of(&r, &shelf.all, &shelf.settings)).map(|x| x.manifest.name.as_str());
+            let uses = p.triggers.iter().map(|t| &t.uses).chain(p.notify.iter().map(|n| &n.uses));
+            let uses = uses.chain(p.steps.iter().map(|s| &s.uses)).filter_map(|u| split(u));
+            let names = uses.filter_map(|(name, _)| if name == host::HOST { host } else { Some(name) });
+            for name in names.collect::<BTreeSet<_>>() {
+                used.entry(name.into()).or_default().push(id.clone())
+            }
+        }
+        Here { shelf, used, secrets: self.secrets.names() }
     }
 
     pub(super) async fn check_extension(&self, dir: &str) -> Result<Value> {
@@ -29,21 +57,45 @@ impl Core {
     /// A folder as an extension, and the version that is installed now.
     pub(super) fn inspect_extension(&self, dir: &str) -> Result<Value> {
         let x = Extension::load(&expand(dir), false)?;
-        let extension = self.ext_view(&x);
-        let installed = self
-            .ws
-            .extensions()
-            .0
-            .iter()
-            .find(|y| y.manifest.name == x.manifest.name)
-            .map(|y| y.manifest.version.clone());
+        let here = self.here();
+        let extension = ext_view(&x, &here);
+        let installed =
+            here.shelf.all.iter().find(|y| y.manifest.name == x.manifest.name).map(|y| y.manifest.version.clone());
         Ok(json!({"extension": extension, "installed": installed}))
     }
 
     pub(super) fn install_extension(&self, dir: &str) -> Result<Value> {
         let x = self.ws.install(&expand(dir))?;
         self.undevelop(&x.manifest.name)?;
-        Ok(self.ext_view(&x))
+        Ok(ext_view(&x, &self.here()))
+    }
+
+    /// What a person fills in once for an extension. A pipeline that came from somebody else cannot do that.
+    pub(super) fn save_extension_settings(&self, p: &P) -> Result<Value> {
+        let name = p.s("name")?;
+        let x = self.ws.extensions().0.into_iter().find(|x| x.manifest.name == name).context("not installed")?;
+        let mut values = Obj::new();
+        for (k, f) in x.manifest.settings.iter().filter(|(_, f)| f.kind != "secret") {
+            let v = &p.0["values"][k];
+            if v.is_null() || v == "" || *v == f.default {
+                continue;
+            }
+            if k == "url" {
+                host::may_go(v.as_str().unwrap_or(""), p.b(host::PLAIN))?;
+                if host::may_go(v.as_str().unwrap_or(""), false).is_err() {
+                    values.insert(host::PLAIN.into(), true.into());
+                }
+            }
+            values.insert(k.clone(), v.clone());
+        }
+        let mut s = self.ws.settings()?;
+        if values.is_empty() {
+            s.extensions.remove(name);
+        } else {
+            s.extensions.insert(name.into(), values);
+        }
+        self.ws.save_settings(&s)?;
+        Ok(json!({}))
     }
 
     /// Use an extension straight from its folder while it is being written.
@@ -57,59 +109,6 @@ impl Core {
             self.ws.save_settings(&s)?;
         }
         Ok(json!({}))
-    }
-
-    fn ext_view(&self, x: &Extension) -> Value {
-        let names = self.secrets.names();
-        let used: Vec<String> = self
-            .ws
-            .pipelines()
-            .into_iter()
-            .filter(|p| {
-                let Some(p) = self.ws.pipeline_text(p).ok().and_then(|t| check::parse::<Pipeline>(&t).ok()) else {
-                    return false;
-                };
-                let uses = p.triggers.iter().map(|t| &t.uses).chain(p.notify.iter().map(|n| &n.uses));
-                uses.chain(p.steps.iter().map(|s| &s.uses)).any(|u| split(u).is_some_and(|s| s.0 == x.manifest.name))
-            })
-            .collect();
-        let language = self.ws.settings().map(|s| s.language).unwrap_or_default();
-        let title = Some(x.manifest.title.to(&language)).filter(|t| !t.is_empty()).unwrap_or(&x.manifest.name);
-        let secrets: Vec<Value> = x
-            .manifest
-            .permissions
-            .secrets
-            .iter()
-            .map(|s| {
-                let saved = names.contains(&format!("{}/{s}", x.manifest.name));
-                json!({"name": s, "saved": saved})
-            })
-            .collect();
-        let entries: Vec<Value> = x
-            .entries()
-            .map(|(k, e)| {
-                let mut v = serde_json::to_value(e).unwrap();
-                v["kind"] = json!(k);
-                v["use"] = format!("{}/{}@{}", x.manifest.name, e.id, x.major()).into();
-                v
-            })
-            .collect();
-        let mut view = json!({
-            "name": x.manifest.name,
-            "title": title,
-            "description": x.manifest.description,
-            "version": x.manifest.version,
-            "major": x.major(),
-            "dev": x.dev,
-            "dir": tilde(&x.dir),
-            "run": x.manifest.run,
-            "permissions": x.manifest.permissions,
-            "secrets": secrets,
-            "entries": entries,
-            "used": used,
-        });
-        in_language(&mut view, &language);
-        view
     }
 
     pub(super) fn new_extension(&self, p: &P) -> Result<Value> {
@@ -138,14 +137,13 @@ impl Core {
         let (name, id) = split(uses).context("which part?")?;
         let x = self.ws.extensions().0.into_iter().find(|x| x.manifest.name == name).context("not installed")?;
         let (kind, e) = x.entry(id).context("no such part")?;
-        let cfg = with_defaults(p.0["config"].as_object().unwrap_or(&Obj::new()), &e.config);
-        let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
-        let config = self.with_secrets(name, cfg, &e.config)?;
-        let hide = crate::proc::Redact::new(secrets.values().cloned());
+        let Ready { config, settings, secrets, hide } =
+            self.ready(&x, e, p.0["config"].as_object().unwrap_or(&Obj::new()))?;
         let none = CancellationToken::new();
         let mut said = vec![];
         let params = json!({
             "config": config,
+            "settings": settings,
             "cursor": null,
             "dry_run": kind != check::Kind::Trigger,
             "context": {"run_id": null, "step_id": null, "attempt": 1, "idempotency_key": "try"},
@@ -180,6 +178,63 @@ impl Core {
             Err(e) => json!({"ok": false, "error": hide.text(&e.message), "log": hide.value(&json!(said))}),
         })
     }
+}
+
+struct Here {
+    shelf: Shelf,
+    /// The pipelines that use an extension, by its name.
+    used: BTreeMap<String, Vec<String>>,
+    /// Names of the saved secrets.
+    secrets: Vec<String>,
+}
+
+fn ext_view(x: &Extension, here: &Here) -> Value {
+    let m = &x.manifest;
+    let language = &here.shelf.settings.language;
+    let title = Some(m.title.to(language)).filter(|t| !t.is_empty()).unwrap_or(&m.name);
+    let secrets = m.permissions.secrets.iter().map(|s| {
+        let saved = here.secrets.contains(&format!("{}/{s}", m.name));
+        json!({"name": s, "saved": saved})
+    });
+    let values = host::values(m, &here.shelf.settings);
+    // `${{ settings.url }}` is a place that a person has filled in.
+    let network = m.permissions.network.iter().map(|n| {
+        let named = n.strip_prefix("${{").and_then(|n| n.strip_suffix("}}")).map(str::trim);
+        let value = named.and_then(|n| values.get(n.strip_prefix("settings.")?)?.as_str());
+        value.map_or_else(|| n.clone(), address::shown)
+    });
+    let permissions = Permissions { network: network.collect(), ..m.permissions.clone() };
+    let mut view = json!({
+        "name": m.name,
+        "title": title,
+        "description": m.description,
+        "version": m.version,
+        "major": x.major(),
+        "dev": x.dev,
+        "dir": tilde(&x.dir),
+        "run": m.run,
+        "permissions": permissions,
+        "provides": m.provides,
+        "settings": m.settings,
+        "values": values,
+        "secrets": secrets.collect::<Vec<_>>(),
+        "entries": entries(m, x.major()),
+        "used": here.used.get(&m.name).cloned().unwrap_or_default(),
+    });
+    in_language(&mut view, language);
+    view
+}
+
+/// The entries of a manifest, with what a pipeline writes to use them.
+fn entries(m: &Manifest, major: u32) -> Vec<Value> {
+    m.entries()
+        .map(|(k, e)| {
+            let mut v = serde_json::to_value(e).unwrap();
+            v["kind"] = json!(k);
+            v["use"] = format!("{}/{}@{major}", m.name, e.id).into();
+            v
+        })
+        .collect()
 }
 
 /// Puts one text where an extension gives it in several languages.

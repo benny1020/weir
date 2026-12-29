@@ -10,19 +10,25 @@ One small piece of work in a real repository. Ten minutes are enough.
 claude auth login
 ```
 
+With GitHub:
+
 ```bash
 gh auth login
 ```
+
+With GitLab, you are asked for its address and an access token when you add a repository. Make one with the scope `api` under **Preferences → Access tokens** on GitLab.
 
 With Codex, run `codex login` as well. **Settings → Model connections → Test** asks the model something short, so you know that it answers. To use an API key or your own gateway instead of the app's sign-in, press **Add an API key** on the same page and choose for each tool which way it works. One click changes every agent, and one click takes it back.
 
 ## 2. Add a repository
 
-Press **Add** on the left and choose a Git folder you already have. The base branch and the test and lint commands are filled in for you. Look at three things:
+Press **Add** on the left and choose a Git folder you already have. The base branch, the test command and the code host are filled in for you. Look at four things:
 
-- **The test command.** Every run starts from a fresh checkout, without `node_modules` and the like. Include installing if it is needed: `npm ci && npm test`. It runs in a sandbox: it has internet, but outside the repository it can only write to package caches.
+- **The code host.** The address of `origin` tells GitHub from GitLab. If it does not know yours, choose it, and fill in its address and a token right below. That is only needed once.
+- **The test command.** This is the only command you need. Every run starts from a fresh checkout, without `node_modules` and the like. Include installing if it is needed: `npm ci && npm test`. It runs in a sandbox: it has internet, but of your home folder it only reads and writes its own checkout and the tools for builds.
+- **Your settings for build tools.** When you have a `~/.npmrc`, `~/.gradle/gradle.properties` or `~/.m2/settings.xml` that this repository looks like it needs, it is listed. They can have passwords in them, so they are closed until you tick them. If a password is all that is needed, give it to the test step of the pipeline as a secret instead.
 - **Protected paths.** What a person always has to see, such as payments, permissions or database changes: `src/payment/**`, `migrations/**`.
-- **Rules.** A few lines that agents always have to know, or documents from the repository.
+- **Rules.** `CLAUDE.md` and `AGENTS.md` of the repository are read on their own. Add a few lines, or other documents, if there is more to know.
 
 **Add** takes you straight to **New work**.
 
@@ -37,7 +43,7 @@ Four pipelines are ready to use. They work in any repository.
 | Claude Code team | When trying a prototype is faster than describing it |
 | OpenAI harness engineering | To let it run to the end in a repository with good tests and documents |
 
-The map of the one you pick is drawn beside it. To change it, open it under **Pipelines**, edit its steps and press **Deploy**. **New pipeline** makes one for a single repository.
+The map of the one you pick is drawn beside it. To change it, open it under **Pipelines**, edit its steps and press **Deploy**. **New pipeline** makes one for a single repository, which you choose first. One that starts by itself, from tickets or on a schedule, needs that. **Add** on the page of a repository goes there with that one chosen.
 
 ## 4. Start work
 
@@ -56,7 +62,7 @@ When you are told, open **For you**.
 - When a review or a test says no, the work goes back to the step that builds it, together with what was found. After as many rounds as the pipeline allows you are called. **Go back to Development** takes the findings along, so add only what is missing.
 - Before the last approval, look at the **Code** tab. Protected paths, changed tests and files that steer the checks have to be opened before you can approve.
 
-With a GitHub repository, the pull request is open and its checks have passed before you are asked. Sixty seconds after you approve, exactly that commit is merged. To merge by hand, take the **Merge** step out of the pipeline.
+With a repository on GitHub or GitLab, the pull request is open and its checks have passed before you are asked. Sixty seconds after you approve, exactly that commit is merged. To merge by hand, take the **Merge** step out of the pipeline.
 
 ## 6. Ask and adjust afterwards
 
@@ -80,16 +86,32 @@ Either way the checks and approvals after it happen again. So do steps in front 
 
 Talking costs model time as well. It is shown apart from the cost of the run.
 
+## 7. Not the same finding again
+
+Agents forget everything when a run ends. What stays is the rules. Press **Make it a rule** beside something that a review found, or beside your own reason for sending work back. Word it so that it fits other work, and choose who follows it: the team, this repository or one agent. You are asked which deployed pipelines should take it over right away.
+
 ## When it gets stuck
 
 | What you see | What to do |
 | --- | --- |
 | "Not signed in, or its sign-in has expired" | Run the command on the page in a terminal, then **Try this step again** |
 | "Has used up its limit" | Press **Try this step again** when the limit has reset, or change to an API key under **Model connections** and press it then. Nothing that was done is lost |
-| Tests fail only in the sandbox | Add the folder they write to under the repository's **More folders**. For tests that need a database or Docker, a separate unit test command is better |
+| Tests fail only in the sandbox | The end of the error says which file is closed. If it is really needed, add it under **More to open** on the page of the repository. `npx` with a package that is not installed is refused too, so add it to devDependencies. A 401 or 404 from a private registry can mean that a file such as `~/.npmrc` is closed. For tests that need a database or Docker, a separate unit test command is better |
 | An agent keeps failing at the same place | Choose **Go back to a step** and say what to do differently |
+| "does not accept GITLAB_TOKEN" | The token has expired or does not have the scope `api`. Enter a new one under **Extensions**, GitLab, then **Try this step again** |
+| The repository is at one server and the GitLab in the settings is another | Change the address under **Code host** on the page of the repository. The token has to come from that GitLab too |
+| A server of your own has a certificate that is not trusted | It works when the certificate is in the keychain of this Mac and Node is 24.6 or newer. [Proxies and certificates](extensions.md#proxies-and-certificates) has more |
+| A new ticket or issue starts nothing | The list of **Pipelines** says why, under what it starts with. Whatever was there before you switched it on does not start |
 | "The pull request conflicts" | Somebody else changed the same lines first. Do the step that builds it again: the newest code is brought in and the agent resolves it |
 | You worry about cost | Lower the pipeline's cost limit (30 dollars to begin with), and give the analysts a smaller model. Codex tells its tokens and not its cost, so a limit in dollars does not hold it. Use the time limit of the agent |
+
+## With a team
+
+- **Runs and their records are on each person's Mac.** There is no server, so nobody can see or approve the runs of somebody else. When the Mac is off a run stops, and goes on the next time.
+- **Whoever uses that Mac approves.** If a second person has to look, protect the base branch on GitHub or GitLab and require a review. Weir waits for that review before it merges.
+- **Git keeps the way of working the same.** Share `~/Weir` as a private repository, and pipelines, agents and rules are the same for everybody. Nobody can weaken a step that the standard locks.
+- **Start small.** Take one repository and a few pieces of work that fit into a day, look at what they cost and how often they came back, then go further. One run is one change. Work of more than 1500 lines gets better, and is easier to approve, when it is split.
+- **Watch the disk.** Every run builds in a new checkout. It is deleted at the end, but stays while a run waits. Set **Settings → Runs at once** to what your disk can hold.
 
 ## Ask an AI to make one
 

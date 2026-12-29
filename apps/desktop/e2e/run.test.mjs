@@ -51,7 +51,7 @@ test("a person takes the demo from the first start to the end", async () => {
     // The end says what came out, and where to go on.
     const outcome = p.getByRole("region", { name: "결과" });
     await outcome.getByText(/파일 \d개를 바꿨습니다/).waitFor();
-    await outcome.getByText("weir/1").waitFor();
+    await outcome.getByText(/^weir\/1-/).waitFor();
     await outcome.getByRole("button", { name: "내 레포지토리로 시작하기" }).waitFor();
 
     const record = await call("record", { run: 1 });

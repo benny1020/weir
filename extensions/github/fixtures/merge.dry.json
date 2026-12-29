@@ -1,0 +1,4 @@
+{
+  "params": { "run": { "branch": "weir/1", "sha": "b", "approved": "a" } },
+  "expect": { "output": { "merged": false, "would_merge": "a" } }
+}

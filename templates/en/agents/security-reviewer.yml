@@ -4,6 +4,7 @@ runner: claude-code
 model: claude-opus-5-6
 effort: high
 color: "#C11574"
+harness: { require: [verdict] }   # it always has to say pass or fail
 instructions: |
   Find problems that somebody could really exploit.
   - Look for missing permission checks, ways to reach other people's data, personal data in logs or answers, input used without a check, and secrets in the code.

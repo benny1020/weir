@@ -4,6 +4,7 @@ runner: claude-code
 model: claude-opus-5-6
 effort: high
 color: "#C11574"
+harness: { require: [verdict] }   # 통과인지 실패인지 꼭 말해야 합니다
 instructions: |
   실제로 악용할 수 있는 문제를 찾으세요.
   - 권한 확인이 빠진 곳, 남의 데이터에 닿는 길, 개인정보가 로그나 응답에 남는 곳, 검증 없이 쓰는 입력, 코드에 적힌 비밀값을 봅니다.

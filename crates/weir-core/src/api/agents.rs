@@ -54,9 +54,10 @@ impl Core {
     /// By agent, the pipeline steps that use it and which version each one asks for.
     fn uses(&self) -> BTreeMap<String, Vec<Value>> {
         let mut out = BTreeMap::<String, Vec<Value>>::new();
+        let shelf = self.ws.shelf();
         for id in self.ws.pipelines() {
             let Ok(text) = self.ws.pipeline_text(&id) else { continue };
-            let Some(p) = self.ws.resolve(&text).0 else { continue };
+            let Some(p) = self.ws.resolve_with(&text, &shelf).0 else { continue };
             for (s, u) in p.steps.iter().flat_map(|s| s.agents.iter().map(move |u| (s, u))) {
                 let (agent, version) = at(&u.uses);
                 let use_ = json!({"pipeline": id, "name": p.name, "step": s.title(), "version": version});
@@ -150,6 +151,7 @@ impl Core {
             docs,
             ext: BTreeMap::new(),
             yaml: "".into(),
+            host: None,
             repository: repository.clone(),
         };
         let base = repository

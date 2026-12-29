@@ -4,9 +4,9 @@
 crates/weir-core/     files, checks, engine, records, extensions, agent runners, approvals
 crates/weir-cli/      the weir command, and weir serve
 apps/desktop/         the window (React) and the Mac app around it (Tauri)
-extensions/           github, jira-ticket, http-notify
+extensions/           github, gitlab, http-notify
 templates/            what a new team starts with, in Korean and English, and the guide for AI tools
-scripts/tools/        the real Claude Code and Codex against stand-in models and a stand-in GitHub
+scripts/tools/        the real Claude Code and Codex against stand-in models, a stand-in GitHub and a stand-in GitLab
 ```
 
 The window talks to the core through one function, `call(method, params)`, and one stream of events. In the app those are Tauri commands. In `weir serve` they are HTTP on this computer. So the whole window can be tested in an ordinary browser, and the core never knows which one it is talking to.
@@ -38,7 +38,22 @@ Runs, results, approvals, messages and logs are in SQLite, in the app's data fol
 
 Why not an existing workflow engine? They bring a server to run next to the app, or replay code that has to be deterministic, and neither fits a list of steps on one laptop. The price is that these guarantees are ours to prove, so `crates/weir-cli/tests/crash.rs` kills the real process again and again.
 
+### Runs side by side
+
+| What a run has to itself | Where |
+| --- | --- |
+| Checkout | `<run>` in the folder for checkouts (`trees` in `weir.yml`, or else `~/.weir/trees`, because many build tools stumble over the space in `Application Support`), a Git worktree. The folder of the person is only read |
+| Branch | `weir/<run>-<title>-<mark>`. Runs are counted on every computer, so the mark tells run 12 of two people apart on the same server |
+| Temporary folder | `TMPDIR`, one for each run. The sandbox closes those of the others |
+| Results, conversations, logs, cost | Rows with the number of the run |
+
+- Making a checkout and fetching wait for each other within one repository. Runs that begin together share one `git fetch`, so none of them starts from an old state (`git::fetch`).
+- `max_runs` says how many go on at the same time. The next one comes from the pipeline with the least going on. A run that waits for a person, a timer or CI takes no place. `max_agents` is a second limit, for all runs together. Both can be changed while runs go on.
+- What takes long, such as the checkout of a large repository, is done apart from the threads that answer the window (`heavy`). A checkout that is no longer needed is moved out of the way first and deleted afterwards.
+
 ## Agents
+
+`sandbox.rs` says once what a run may read and write (`Walls`), and says it three ways: as rules for `sandbox-exec`, which Weir puts around tests and harness checks, as settings for Claude Code, and as a permission profile for Codex. The home folder is closed. `TOOLS` lists what builds start from, `ASKED` the settings with passwords that a person is asked about, `PRIVATE` what no setting opens. The last two stay closed whatever is open around them, so a tool whose folder holds a sign-in can be opened without it.
 
 `runner/` starts Claude Code or Codex for each call and reads their event streams. Both implement one small interface, `Cli`: what to start, what a line of output means, and what came of it. Starting, reading, stopping and time limits are written once, in `runner/cli.rs`. One more tool is a type with `Cli`, a line in `tools::TOOLS` and a line in `runner::run`, or an extension without touching the core.
 
@@ -49,9 +64,11 @@ Why not an existing workflow engine? They bring a server to run next to the app,
 | `AppLogin` | The account Claude Code or Codex is signed in to. There is no endpoint, and Weir never sees the token |
 | `ApiKey` | A key from the keychain, for the provider's API or an address of your own, with other model names and a monthly limit |
 
-`access::of` is the only place that picks one: what the agent says, then what `access` in `weir.yml` says for its tool, then the sign-in. It is asked each time an agent starts and is not part of the snapshot, so that a run that waits because of a limit or a key goes on with what a person has changed. A company's vault would be a third type and one more line there. A cloud provider that wants its requests signed also needs a kind of endpoint of its own, and a line in each runner that can use it.
+`access::of` is the only place that picks one: what the agent says, then what `access` in `weir.yml` says for its tool, then the sign-in. It is asked each time an agent starts and is not part of the snapshot, so that a run that waits because of a limit or a key goes on with what a person has changed. A vault would be a third type and one more line there. A cloud provider that wants its requests signed also needs a kind of endpoint of its own, and a line in each runner that can use it.
 
 Every agent hands in the same shape: `title`, `conclusion`, `body`, `decisions`, `risks`, `checks`, `files`, `questions`, `findings`, `verdict`. The window is built from those fields and never from guesses about text.
+
+`guides.rs` reads what the repository itself tells agents: `CLAUDE.md` and `AGENTS.md` on the base commit, with the files they bring in. Neither tool reads them on its own here, or a change could rewrite its own rules.
 
 `agents.rs` puts the instructions together in layers (Weir, team, repository, pipeline, agent, step), lets the agent work, and then checks the harness: paths, tests, size, secrets, required parts, commands. What fails goes back into the same conversation, up to `max_rounds` times.
 
@@ -75,7 +92,13 @@ The window gets the answer as the events of [AG-UI](https://docs.ag-ui.com/conce
 
 ## Extensions
 
-`ext.rs` starts a program for each call and speaks JSON lines with it. [Writing extensions](extensions.md) is the whole contract. The bundled ones have no private way in.
+`ext.rs` starts a program for each call and speaks JSON lines with it. [Writing extensions](extensions.md) is the whole contract. The bundled ones have no private way in. The kit in `templates/scaffold/` turns the lines into interfaces (`Trigger`, `Step`, `Notifier`, `Runner`, `Host`), and every extension carries a copy of it.
+
+What a person fills in for a whole extension is in `weir.yml`. It is read when the extension is called and is not part of a snapshot, and an imported pipeline cannot bring it along.
+
+## Code hosts
+
+A pipeline says `host/pr@1`. `host.yml` is that interface, written like the manifest of an extension, and an extension with `provides: [host]` is compared with it. `host::of` finds the one for a repository: what the repository says, then the address in the settings of an extension, then the name of the server. When a run begins, `Workspace::at_host` puts the extension into its snapshot, in the version that was deployed. So a run never changes its host, and one pipeline works for repositories on several.
 
 ## The map
 

@@ -7,6 +7,7 @@ use anyhow::{Result, bail};
 use crate::check::valid_id;
 
 const MJS: &str = include_str!("../../../templates/scaffold/weir.mjs");
+const TYPES: &str = include_str!("../../../templates/scaffold/weir.d.mts");
 const PY: &str = include_str!("../../../templates/scaffold/weir.py");
 
 pub fn create(dir: &Path, name: &str, kind: &str, lang: &str) -> Result<PathBuf> {
@@ -24,7 +25,14 @@ pub fn create(dir: &Path, name: &str, kind: &str, lang: &str) -> Result<PathBuf>
         _ => bail!("the language is js, python or shell"),
     };
     let kind = template(kind)?;
-    let (entry, id) = (kind.entry, kind.id);
+    let code = match lang {
+        "js" => kind.js,
+        "python" => kind.python,
+        _ => kind.shell,
+    };
+    if code.is_empty() {
+        bail!("this kind starts out in js or python")
+    }
     let manifest = format!(
         r#"api: 1
 name: {name}
@@ -33,19 +41,36 @@ title: {name}
 description: What this extension is for, in one line
 run: {run}
 
-{entry}
+{}
 permissions:
-  network: []              # hosts it talks to, shown to whoever installs it
-  secrets: []              # names of saved secrets it needs, such as API_TOKEN
-"#
+  network: [{}]              # hosts it talks to, shown to whoever installs it
+  secrets: [{}]              # names of saved secrets it needs, such as API_TOKEN
+  commands: [{}]             # programs it runs on this computer
+"#,
+        (kind.entry)(),
+        kind.asks[0],
+        kind.asks[1],
+        kind.asks[2],
     );
-    let example = format!("fixtures/{id}.example.json");
-    let mut files =
-        vec![("extension.yml", manifest), (&example, kind.fixture.into()), ("README.md", readme(name, id, lang))];
+    let examples: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(kind.examples)?;
+    let first = examples.keys().next().and_then(|n| n.split('.').next()).unwrap_or("").to_string();
+    let mut files = vec![("extension.yml".to_string(), manifest), ("README.md".into(), readme(name, &first, lang))];
+    files.extend(FOR_AI.map(|(n, t)| (n.to_string(), t.to_string())));
+    for (n, x) in &examples {
+        files.push((format!("fixtures/{n}.json"), serde_json::to_string_pretty(x)? + "\n"))
+    }
+    let mut add = |name: &str, text: &str| files.push((name.into(), text.into()));
     match lang {
-        "js" => files.extend([("weir.mjs", MJS.into()), ("main.mjs", kind.js.into())]),
-        "python" => files.extend([("weir.py", PY.into()), ("main.py", kind.python.into())]),
-        _ => files.push(("main.sh", kind.shell.into())),
+        "js" => {
+            add("weir.mjs", MJS);
+            add("weir.d.mts", TYPES);
+            add("main.mjs", code)
+        }
+        "python" => {
+            add("weir.py", PY);
+            add("main.py", code)
+        }
+        _ => add("main.sh", code),
     }
     for (n, t) in files {
         let p = to.join(n);
@@ -57,80 +82,101 @@ permissions:
 
 /// What differs from one kind of extension to another.
 struct Template {
-    /// The part of `extension.yml` that declares the entry.
-    entry: &'static str,
-    /// The id of that entry, which also names the example input.
-    id: &'static str,
-    /// The example input that `weir ext check` runs.
-    fixture: &'static str,
+    /// The part of `extension.yml` that declares the entries.
+    entry: fn() -> String,
+    /// Example inputs by the name of their file. `weir ext check` runs them.
+    examples: &'static str,
+    /// The places, secrets and programs it starts out with.
+    asks: [&'static str; 3],
     js: &'static str,
     python: &'static str,
+    /// Empty when there is none.
     shell: &'static str,
 }
 
-macro_rules! file {
-    ($path:literal) => {
-        include_str!(concat!("../../../templates/scaffold/", $path))
+macro_rules! template {
+    ($kind:literal, $entry:expr, $asks:expr, $shell:expr) => {
+        Template {
+            entry: $entry,
+            examples: include_str!(concat!("../../../templates/scaffold/", $kind, "/fixture.json")),
+            asks: $asks,
+            js: include_str!(concat!("../../../templates/scaffold/", $kind, "/main.mjs")),
+            python: include_str!(concat!("../../../templates/scaffold/", $kind, "/main.py")),
+            shell: $shell,
+        }
+    };
+    ($kind:literal) => {
+        template!(
+            $kind,
+            || include_str!(concat!("../../../templates/scaffold/", $kind, "/entry.yml")).into(),
+            ["", "", ""],
+            include_str!(concat!("../../../templates/scaffold/", $kind, "/main.sh"))
+        )
     };
 }
 
+/// What `--kind` can be.
+pub const KINDS: [&str; 5] = ["trigger", "step", "notifier", "runner", "host"];
+
 fn template(kind: &str) -> Result<Template> {
     Ok(match kind {
-        "trigger" => Template {
-            entry: file!("trigger/entry.yml"),
-            id: "item",
-            fixture: file!("trigger/fixture.json"),
-            js: file!("trigger/main.mjs"),
-            python: file!("trigger/main.py"),
-            shell: file!("trigger/main.sh"),
-        },
-        "step" => Template {
-            entry: file!("step/entry.yml"),
-            id: "greet",
-            fixture: file!("step/fixture.json"),
-            js: file!("step/main.mjs"),
-            python: file!("step/main.py"),
-            shell: file!("step/main.sh"),
-        },
-        "notifier" => Template {
-            entry: file!("notifier/entry.yml"),
-            id: "send",
-            fixture: file!("notifier/fixture.json"),
-            js: file!("notifier/main.mjs"),
-            python: file!("notifier/main.py"),
-            shell: file!("notifier/main.sh"),
-        },
-        "runner" => Template {
-            entry: file!("runner/entry.yml"),
-            id: "echo",
-            fixture: file!("runner/fixture.json"),
-            js: file!("runner/main.mjs"),
-            python: file!("runner/main.py"),
-            shell: file!("runner/main.sh"),
-        },
-        _ => bail!("the kind is trigger, step, notifier or runner"),
+        "trigger" => template!("trigger"),
+        "step" => template!("step"),
+        "notifier" => template!("notifier"),
+        "runner" => template!("runner"),
+        // Its steps are those of the interface, so they are taken from there.
+        "host" => template!(
+            "host",
+            || {
+                let (_, steps) = include_str!("host.yml").split_once("\nsteps:").unwrap_or_default();
+                format!("{}\nsteps:{steps}", include_str!("../../../templates/scaffold/host/entry.yml"))
+            },
+            ["\"${{ settings.url }}\"", "API_TOKEN", "git"],
+            ""
+        ),
+        _ => bail!("the kind is one of {}", KINDS.join(", ")),
     })
 }
 
+/// For people, and for an AI tool that is opened in the folder and asked to finish it.
 fn readme(name: &str, id: &str, lang: &str) -> String {
-    let main = match lang {
-        "js" => "main.mjs",
-        "python" => "main.py",
-        _ => "main.sh",
+    let (main, types) = match lang {
+        "js" => ("main.mjs", "`weir.d.mts` has every type: what a method gets in `call`, and what it gives back.\n"),
+        "python" => ("main.py", "`weir.py` has the classes to derive from, and says what is in `call`.\n"),
+        _ => ("main.sh", "It reads one line of JSON and writes lines of JSON.\n"),
     };
     format!(
         "# {name}
 
-1. Change `extension.yml`: what it is called, which settings it needs.
-2. Write what it does in `{main}`.
-3. Put example input in `fixtures/{id}.<name>.json` and what should come out in `expect` \
-(or the number of events in `emits`).
-4. Check it: `weir ext check .`
-5. Use it in a test run while it is still in this folder, then raise `version` and install it: \
-`weir ext install .`
+An extension of Weir. {types}
+1. Change `extension.yml`: what it is called, and what a person fills in. `config` is filled in for each pipeline, and \
+`settings` once for the whole extension, such as an address. A secret goes there with `type: secret`, and into \
+`permissions.secrets`.
+2. Write what it does in `{main}`. Leave the other files of the kit as they are.
+3. Put examples in `fixtures/{id}.<name>.json`: `params` go in, and `expect` (the result), `emits` (events), `wait` or \
+`error` (a text in them) should come out. With `http` the answers of a service are part of the example, as \
+`{{ \"GET /api/items?state=open\": [] }}`, and the real code runs without a network. Every entry needs one.
+4. Check it until everything is ok: `weir ext check .`
+5. Try it in a test run while it is still in this folder. Then raise `version` and install it: `weir ext install .`
+
+What to keep to:
+
+- A trigger emits everything it sees, each with an `id` that stays the same. One `id` starts one run, once.
+- A step that sends, writes or deletes something elsewhere says `changes_outside: true`, and does nothing when \
+`dry_run` is true.
+- An error says what helps. People read it, and so does the agent that has to put it right.
+- Secrets come from `call.secrets`, and never from a file or a log.
+
+The whole guide: https://github.com/benny1020/weir/blob/main/docs/extensions.md
 "
     )
 }
+
+/// Claude Code reads the one, Codex the other.
+const FOR_AI: [(&str, &str); 2] = [
+    ("AGENTS.md", "Read `README.md` in this folder before you change something, and finish with `weir ext check .`\n"),
+    ("CLAUDE.md", "@README.md\n"),
+];
 
 #[cfg(test)]
 mod tests {
@@ -141,21 +187,27 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut n = 0;
         for lang in ["js", "python", "shell"] {
-            for kind in ["trigger", "step", "notifier", "runner"] {
+            for kind in KINDS {
+                if (kind, lang) == ("host", "shell") {
+                    assert!(create(d.path(), "no", kind, lang).is_err());
+                    continue;
+                }
                 let p = create(d.path(), &format!("{kind}-{lang}"), kind, lang).unwrap();
                 let f = crate::ext::self_check(&p).await;
                 assert!(f.len() >= 3 && f.iter().all(|f| f.ok), "{kind} {lang}: {f:#?}");
                 n += 1;
             }
         }
-        assert_eq!(n, 12);
+        assert_eq!(n, 14);
     }
 
     #[tokio::test]
     async fn the_extensions_that_come_with_the_app_pass() {
-        for n in ["github", "jira-ticket", "http-notify"] {
+        for n in crate::api::BUNDLED {
             let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extensions").join(n);
-            assert_eq!(std::fs::read_to_string(p.join("weir.mjs")).unwrap(), MJS, "{n} has an old copy of the kit");
+            for (file, now) in [("weir.mjs", MJS), ("weir.d.mts", TYPES)] {
+                assert_eq!(std::fs::read_to_string(p.join(file)).unwrap(), now, "{n} has an old copy of {file}");
+            }
             let f = crate::ext::self_check(&p).await;
             assert!(f.iter().all(|f| f.ok), "{n}: {f:#?}");
         }

@@ -209,6 +209,7 @@ impl Core {
         if snap.pipeline.repository.as_deref() == Some(crate::ws::ANY) {
             self.ws.bind(&mut snap, p.o("repository").context("say which repository this work is for")?)?
         }
+        let snap = self.ws.at_host(snap)?;
         let request = p.s("request")?.trim();
         if request.is_empty() {
             bail!("say what should change")
@@ -279,6 +280,7 @@ impl Core {
         if let (Some(r), Some(w)) = (&snap.repository, run["worktree"].as_str()) {
             git::remove_worktree(&expand(&r.path), w.as_ref())
         }
+        self.room(id).clear();
         self.db.exec("DELETE FROM runs WHERE id = ?1", [id])?;
         Ok(json!({}))
     }

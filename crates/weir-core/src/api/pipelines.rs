@@ -12,27 +12,33 @@ use super::{P, TEMPLATES};
 use crate::bundle;
 use crate::check::parse;
 use crate::engine::{Core, audit};
+use crate::ext::Extension;
+use crate::host;
 use crate::model::*;
 use crate::people::me;
-use crate::reach::{self, Way};
+use crate::reach::{self, Way, What};
 use crate::store::now;
 use crate::triggers::key;
-use crate::ws::Snapshot;
+use crate::ws::{Shelf, Snapshot};
 
-/// Whether a change of low risk can be merged without a person.
-fn merges_alone(steps: &[Step]) -> bool {
+/// Whether a change can be merged without a person who has seen it. An approval of the plan says nothing about the code
+/// that is written after it.
+fn merges_alone(steps: &[Step], all: &[Extension]) -> bool {
     let asks = |s: &Step| s.uses == "core/approval" && s.seats != Some(Seats::Risk) && s.when.is_none();
-    steps.iter().any(|s| s.uses.starts_with("github/merge")) && !steps.iter().any(asks)
+    let Some(merge) = steps.iter().position(|s| host::merges(&s.uses, all)) else { return false };
+    let coded = steps[..merge].iter().rposition(Step::writes_code).unwrap_or(0);
+    !steps[coded..merge].iter().any(asks)
 }
 
 impl Core {
     pub(super) fn list_templates(&self) -> Result<Value> {
         let language = self.ws.settings()?.language;
+        let shelf = self.ws.shelf();
         Ok(serde_json::from_str::<Vec<Value>>(TEMPLATES)?
             .into_iter()
             .map(|mut t| {
                 let y = template(t["id"].as_str().unwrap(), &language).unwrap();
-                let (pl, _) = self.ws.resolve(&y);
+                let (pl, _) = self.ws.resolve_with(&y, &shelf);
                 t["steps"] = pl.map_or(json!([]), |x| json!(x.steps));
                 t["yaml"] = y.into();
                 t
@@ -51,17 +57,18 @@ impl Core {
     pub(super) fn pipelines(&self) -> Result<Value> {
         let newest: BTreeMap<String, u32> =
             self.ws.standards().into_iter().filter_map(|(n, v)| Some((n, *v.last()?))).collect();
+        let shelf = self.ws.shelf();
         let mut out = vec![];
         for id in self.ws.pipelines() {
-            out.push(self.pipeline_summary(&id, &newest)?);
+            out.push(self.pipeline_summary(&id, &newest, &shelf)?);
         }
         Ok(json!(out))
     }
 
     /// One row of the pipeline list. `newest` is the latest version of each team standard.
-    fn pipeline_summary(&self, id: &str, newest: &BTreeMap<String, u32>) -> Result<Value> {
+    fn pipeline_summary(&self, id: &str, newest: &BTreeMap<String, u32>, shelf: &Shelf) -> Result<Value> {
         let t = self.ws.pipeline_text(id)?;
-        let (p, issues) = self.ws.resolve(&t);
+        let (p, issues) = self.ws.resolve_with(&t, shelf);
         let d = self.latest(id)?;
         let std = p.as_ref().and_then(|p| p.extends.clone());
         let newer = std.as_deref().map(at).and_then(|(n, v)| newest.get(n).filter(|x| Some(**x) != v)).copied();
@@ -83,7 +90,7 @@ impl Core {
             "triggers": triggers,
             "steps": p.as_ref().map(|p| p.steps.len()),
             "approvals": p.as_ref().map(|p| p.steps.iter().filter(|s| s.uses == "core/approval").count()),
-            "alone": p.as_ref().is_some_and(|p| merges_alone(&p.steps)),
+            "alone": p.as_ref().is_some_and(|p| merges_alone(&p.steps, &shelf.all)),
             "errors": issues.iter().filter(|i| i.error).count(),
             "number": d.as_ref().map(|d| d["number"].clone()),
             "active": d.as_ref().is_some_and(|d| d["active"] == 1),
@@ -137,6 +144,27 @@ impl Core {
         let (pl, issues) = self.ws.resolve(p.s("text")?);
         let reach = self.reach_since(p.o("id"), pl.as_ref())?;
         Ok(json!({"pipeline": pl, "issues": issues, "reach": reach}))
+    }
+
+    /// Secrets that the deployed version needs and that nobody has saved. Said before the start: the agents would do all
+    /// of their work, and the run would stop at the pull request.
+    pub(super) fn unsaved(&self, p: &P) -> Result<Value> {
+        let Some(d) = self.latest(p.s("id")?)? else { return Ok(json!([])) };
+        let mut snap: Snapshot = serde_json::from_value(d["snapshot"].clone())?;
+        if let (Some(crate::ws::ANY), Some(r)) = (snap.pipeline.repository.as_deref(), p.o("repository")) {
+            snap.repository = Some(self.ws.repository(r)?)
+        }
+        let saved = self.secrets.names();
+        let mut names: Vec<String> = self
+            .ws
+            .reach_of(&snap)
+            .into_iter()
+            .filter(|w| w.kind == What::Secret && !saved.contains(&w.text))
+            .map(|w| w.text)
+            .collect();
+        names.sort();
+        names.dedup();
+        Ok(json!(names))
     }
 
     /// What a pipeline gets hold of, with a mark on every secret that the deployed version does not send there.

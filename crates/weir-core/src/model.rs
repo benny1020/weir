@@ -535,6 +535,12 @@ pub struct Repository {
     /// More folders its commands may write to, such as a package cache.
     #[serde(default, skip_serializing_if = "is_default")]
     pub writable: Vec<String>,
+    /// Files and folders in the home folder that its commands and agents may read, such as `~/.npmrc`.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub readable: Vec<String>,
+    /// The extension that opens its pull requests. Empty finds it by the address of `origin`, `none` is none.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub host: String,
 }
 fn main_branch() -> String {
     "main".into()
@@ -559,6 +565,12 @@ pub struct Settings {
     /// The connection for every agent that has not chosen one itself. Without an entry it is the tool's own sign-in.
     #[serde(default, skip_serializing_if = "is_default")]
     pub access: BTreeMap<Provider, String>,
+    /// What is filled in once for an extension, by its name.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub extensions: BTreeMap<String, Obj>,
+    /// The folder for the checkouts of runs. Empty is one in the data of the app.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub trees: String,
     /// Folders of extensions being developed, loaded in place.
     #[serde(default, skip_serializing_if = "is_default")]
     pub develop: Vec<String>,
@@ -643,6 +655,12 @@ pub struct Manifest {
     pub notifiers: Vec<Entry>,
     #[serde(default)]
     pub permissions: Permissions,
+    /// What is filled in once for the whole extension, such as the address of the service. Every entry gets it.
+    #[serde(default)]
+    pub settings: BTreeMap<String, Field>,
+    /// Interfaces of Weir that it takes the part of: `host` for a place that keeps code.
+    #[serde(default)]
+    pub provides: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -708,6 +726,15 @@ impl Step {
     }
     pub fn is_approval(&self) -> bool {
         self.uses == "core/approval"
+    }
+    /// Whether the agents of this step have to say if something is good enough: it can send the work back to an earlier
+    /// step, or it says how many of them have to pass. A review without an answer is not one that has passed.
+    pub fn judges(&self) -> bool {
+        let back = self.on_fail.as_ref().and_then(|f| f.back_to.as_deref()).is_some_and(|b| b != self.id);
+        self.uses == "core/agent"
+            && !self.writes_code()
+            && self.mode != Some(Mode::Observe)
+            && (back || self.pass.is_some())
     }
     pub fn writes_code(&self) -> bool {
         self.writes == Some(Writes::Code)

@@ -1,0 +1,7 @@
+{
+  "params": { "config": { "repo": "acme/shop" } },
+  "commands": {
+    "gh issue list --repo acme/shop --label weir": "[{\"number\": 3, \"title\": \"Refund twice\", \"body\": \"\", \"url\": \"https://github.com/acme/shop/issues/3\"}]"
+  },
+  "emits": [{ "id": "acme/shop#3", "data": { "number": 3, "title": "Refund twice" } }]
+}

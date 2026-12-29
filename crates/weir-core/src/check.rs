@@ -274,6 +274,7 @@ pub fn check(p: &Pipeline, text: &str, known: &Known) -> Vec<Issue> {
                         ))
                     }
                 }
+                command_secrets(&s.with).into_iter().for_each(&mut bad)
             }
             _ => {}
         }
@@ -314,13 +315,13 @@ pub fn check(p: &Pipeline, text: &str, known: &Known) -> Vec<Issue> {
         for t in texts {
             match expr::paths(t) {
                 Err(e) => bad(e.to_string()),
-                Ok(ps) => {
-                    for q in ps {
-                        if let Some(m) = path_problem(&q, &before) {
-                            bad(m)
-                        }
-                    }
-                }
+                Ok(ps) => ps.iter().filter_map(|q| path_problem(q, &p.steps[..i])).for_each(&mut bad),
+            }
+        }
+        // What only a program outside knows may be right all the same. A condition that reads it is worth a look.
+        for q in s.when.iter().flat_map(|w| expr::paths(w).unwrap_or_default()) {
+            if let Some(m) = unsaid(&q, p, known) {
+                out.push(Issue::at(text, &s.id, m).warn())
             }
         }
     }
@@ -377,10 +378,36 @@ pub fn check(p: &Pipeline, text: &str, known: &Known) -> Vec<Issue> {
     out
 }
 
-/// The header and the name of each secret that a call carries. Only what is written in the step counts: names that came
+/// Variables that say how a command runs, and are not for what somebody hands to it.
+const FIXED: [&str; 7] = ["PATH", "HOME", "TMPDIR", "SHELL", "USER", "WEIR_RUN", "WEIR_TOKEN"];
+
+/// Why a command may not get the secrets that it names. They reach it as variables, and never in its text.
+pub fn command_secrets(with: &Obj) -> Vec<String> {
+    let all = match carried(with) {
+        Ok(all) => all,
+        Err(why) => return vec![why],
+    };
+    let mut out = vec![];
+    for (name, secret) in all {
+        let plain = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !plain || name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+            out.push(format!("`{name}` is no name for a variable. It has letters, digits and _"))
+        }
+        if FIXED.contains(&name) || name.starts_with("DYLD_") {
+            out.push(format!("`{name}` is set by Weir itself. Choose another name"))
+        }
+        if with.get("env").and_then(Value::as_object).is_some_and(|e| e.contains_key(name)) {
+            out.push(format!("`{name}` is in `with.env` and in `with.secrets`"))
+        }
+        out.extend(refused(secret, None))
+    }
+    out
+}
+
+/// The header or variable and the name of each secret that a step carries. Only what is written in the step counts: names that came
 /// out of a value would be names that nobody has seen.
 pub fn carried(with: &Obj) -> Result<Vec<(&str, &str)>, String> {
-    let odd = || "`with.secrets` has a header and the name of a saved secret on each line".to_string();
+    let odd = || "`with.secrets` has a name and the name of a saved secret on each line".to_string();
     let Some(all) = with.get("secrets").filter(|s| !s.is_null()) else { return Ok(vec![]) };
     all.as_object().ok_or_else(odd)?.iter().map(|(k, v)| Ok((k.as_str(), v.as_str().ok_or_else(odd)?))).collect()
 }
@@ -418,16 +445,58 @@ fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
     }
 }
 
-fn path_problem(p: &[String], before: &dyn Fn(&str) -> bool) -> Option<String> {
+/// What Weir itself fills in, so that everything else there is a slip. It would read as nothing, and a condition with it
+/// would leave its step out without a word. `Core::values` has to give exactly these.
+pub const CHANGE: [&str; 7] = ["small", "risk", "files", "lines", "protected", "binary", "actual"];
+pub const RUN: [&str; 8] = ["id", "title", "branch", "base", "sha", "test", "source", "triggered"];
+pub const REPOSITORY: [&str; 5] = ["name", "base", "commands", "host", "github"];
+const OF_STEP: [&str; 3] = ["output", "status", "error"];
+
+/// What is wrong with a path that an expression reads, when only the steps in `before` have run.
+fn path_problem(p: &[String], before: &[Step]) -> Option<String> {
+    let known = |all: &[&str], at: usize| {
+        let name = p.get(at).filter(|n| !all.contains(&n.as_str()))?;
+        Some(format!("`{}.{name}` does not exist. There is {}", p[..at].join("."), all.join(", ")))
+    };
     match p[0].as_str() {
         "steps" => match p.get(1) {
-            Some(id) if !before(id) => Some(format!("`steps.{id}` is not an earlier step")),
+            Some(id) => match before.iter().find(|s| s.id == *id) {
+                None => Some(format!("`steps.{id}` is not an earlier step")),
+                Some(s) => known(&OF_STEP, 2).or_else(|| {
+                    let of_agents = s.is_agent() && p.get(2).is_some_and(|x| x == "output");
+                    of_agents.then(|| known(&crate::agents::RESULT, 3)).flatten()
+                }),
+            },
             None => Some("write `steps.<id>.output`".into()),
-            _ => None,
         },
-        "change" | "event" | "inputs" | "run" | "repository" => None,
+        "change" => known(&CHANGE, 1),
+        "run" => known(&RUN, 1),
+        "repository" => known(&REPOSITORY, 1),
+        "event" | "inputs" => None,
         other => Some(format!("`{other}` is unknown. Use steps, change, inputs, event, run or repository")),
     }
+}
+/// A value that no trigger, extension or start of this pipeline says it gives.
+fn unsaid(q: &[String], p: &Pipeline, known: &Known) -> Option<String> {
+    let gives = |uses: &str| known.entries.get(at(uses).0).map(|(_, _, e, _)| &e.output).filter(|o| !o.is_empty());
+    let said = match (q[0].as_str(), q.get(1)?) {
+        ("event", name) => {
+            let of = |t: &Trigger| match t.uses.as_str() {
+                "core/manual" => Some(false),
+                "core/schedule" => Some(name == "scheduled_at"),
+                // One that does not say what it gives can give anything.
+                uses => gives(uses).map(|o| o.contains_key(name)),
+            };
+            p.triggers.iter().map(of).collect::<Option<Vec<_>>>()?.contains(&true)
+        }
+        ("inputs", name) => {
+            ["request", "link", "title"].contains(&name.as_str())
+                || p.triggers.iter().any(|t| t.inputs.contains_key(name))
+        }
+        ("steps", id) => gives(&p.steps.iter().find(|s| s.id == *id)?.uses)?.contains_key(q.get(3)?),
+        _ => return None,
+    };
+    (!said).then(|| format!("nothing says that it gives `{}`. Without a value this step is left out", q.join(".")))
 }
 
 fn entry(uses: &str, kind: Kind, with: &Obj, known: &Known, bad: &mut dyn FnMut(String)) {
@@ -486,7 +555,8 @@ fn entry(uses: &str, kind: Kind, with: &Obj, known: &Known, bad: &mut dyn FnMut(
 
 /// Runners that come with the app and the models offered for each.
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-pub const RESULT_PARTS: [&str; 7] = ["conclusion", "body", "decisions", "risks", "checks", "files", "findings"];
+pub const RESULT_PARTS: [&str; 8] =
+    ["conclusion", "body", "decisions", "risks", "checks", "files", "findings", "verdict"];
 
 pub fn check_agent(a: &Agent, connections: &[Connection], known: &Known) -> Vec<Issue> {
     let mut out = vec![];
@@ -581,6 +651,9 @@ fn harness(h: &Harness, bad: &mut dyn FnMut(String)) {
     }
 }
 
+/// No trigger asks more often than this.
+pub const SOONEST: chrono::Duration = chrono::Duration::seconds(10);
+
 pub fn duration(s: &str) -> Option<chrono::Duration> {
     let s = s.trim();
     let n: i64 = s.get(..s.len().checked_sub(1)?)?.trim().parse().ok().filter(|n| (1..=100_000).contains(n))?;
@@ -605,7 +678,10 @@ pub fn with_defaults(with: &Obj, config: &BTreeMap<String, Field>) -> Obj {
 }
 
 /// Names that mean something else before a slash: `core/http`, or `connection/main` for the key of a model.
-const OURS: [&str; 6] = ["connection", "core", "demo", "login", "any", "weir"];
+const OURS: [&str; 7] = ["connection", "core", "demo", "login", "any", "weir", crate::host::HOST];
+
+/// What a setting or an output can be.
+const TYPES: [&str; 7] = ["string", "text", "number", "boolean", "list", "secret", "object"];
 
 pub fn check_manifest(m: &Manifest) -> Vec<String> {
     let mut out = vec![];
@@ -624,6 +700,20 @@ pub fn check_manifest(m: &Manifest) -> Vec<String> {
     }
     if m.run.is_empty() {
         out.push("`run` is the command that starts the extension".into())
+    }
+    for (k, f) in &m.settings {
+        match f.kind.as_str() {
+            "secret" if m.permissions.secrets.contains(k) => {}
+            "secret" => out.push(format!("`settings.{k}` is a secret, so `permissions.secrets` has to list it too")),
+            kind if TYPES.contains(&kind) => {}
+            kind => out.push(format!("`settings.{k}` has the unknown type `{kind}`")),
+        }
+    }
+    for p in m.provides.iter().filter(|p| *p != crate::host::HOST) {
+        out.push(format!("`provides: {p}` is no interface of this version of Weir. It has `host`"))
+    }
+    if crate::host::is_one(m) {
+        out.extend(crate::host::lacks(m))
     }
     for s in m.permissions.secrets.iter().filter(|s| s.contains('/')) {
         out.push(format!(
@@ -648,11 +738,13 @@ pub fn check_manifest(m: &Manifest) -> Vec<String> {
                     e.id
                 ))
             }
-            if !e.every.is_empty() && duration(&e.every).is_none() {
-                out.push(format!("`every: {}` looks like `5m`", e.every))
+            match duration(&e.every) {
+                None if !e.every.is_empty() => out.push(format!("`every: {}` looks like `5m`", e.every)),
+                Some(d) if d < SOONEST => out.push(format!("`every: {}` has to be `10s` or more", e.every)),
+                _ => {}
             }
             for (k, f) in e.config.iter().chain(&e.output) {
-                if !["string", "text", "number", "boolean", "list", "secret", "object"].contains(&f.kind.as_str()) {
+                if !TYPES.contains(&f.kind.as_str()) {
                     out.push(format!("`{}.{k}` has the unknown type `{}`", e.id, f.kind))
                 }
             }

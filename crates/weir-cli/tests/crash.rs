@@ -134,6 +134,10 @@ fn a_run_survives_being_killed_over_and_over() {
 
 #[test]
 fn what_a_crash_leaves_running_is_ended_and_outside_work_is_not_repeated() {
+    // What is running on the computer cannot be asked for in there.
+    if weir_core::sandbox::within_another() {
+        return eprintln!("left out: there is no sandbox in a sandbox");
+    }
     let (d, count) = lab(r#"version: 1
 name: P
 steps:

@@ -1,0 +1,27 @@
+{
+  "pr.example": {
+    "params": {
+      "settings": { "url": "https://git.example.com" },
+      "run": { "title": "Add a reason", "dir": "/tmp", "branch": "weir/1", "base": "main" },
+      "report": "What was done"
+    },
+    "commands": { "git ls-remote": "", "git -c core.hooksPath=/dev/null push": "" },
+    "http": { "POST /api/pulls": { "number": 7, "url": "https://git.example.com/pulls/7" } },
+    "expect": { "output": { "number": 7, "url": "https://git.example.com/pulls/7" } }
+  },
+  "checks.running": {
+    "params": { "settings": { "url": "https://git.example.com" }, "run": { "branch": "weir/1" } },
+    "http": { "GET /api/checks?branch=weir/1": { "state": "running" } },
+    "wait": "still running"
+  },
+  "checks.failed": {
+    "params": { "settings": { "url": "https://git.example.com" }, "run": { "branch": "weir/1" } },
+    "http": { "GET /api/checks?branch=weir/1": { "state": "failed" } },
+    "error": "the checks failed"
+  },
+  "merge.example": {
+    "params": { "settings": { "url": "https://git.example.com" }, "run": { "branch": "weir/1", "approved": "abc" } },
+    "http": { "POST /api/merge": { "url": "https://git.example.com/pulls/7" } },
+    "expect": { "output": { "merged": true, "url": "https://git.example.com/pulls/7" } }
+  }
+}

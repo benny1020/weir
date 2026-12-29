@@ -389,7 +389,7 @@ impl Core {
     }
     /// What a crash left behind.
     pub(crate) fn close_lost_looks(&self) {
-        for e in std::fs::read_dir(self.data.join("trees")).into_iter().flatten().flatten() {
+        for e in self.tree_roots().iter().flat_map(std::fs::read_dir).flatten().flatten() {
             if let Some(run) = e.file_name().to_str().and_then(|n| n.parse().ok()) {
                 self.close_look(run)
             }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { call, go, refresh, toast, useAction, useCore, useKept } from "../lib/core";
+import { call, go, pickFolder, refresh, toast, useAction, useCore, useKept } from "../lib/core";
 import type { Json } from "../lib/types";
 import { ago, t } from "../lib/words";
 import { Button, Dialog, Labelled, Lines, Loading, Seg, Tabs } from "../ui/parts";
@@ -284,6 +284,76 @@ function SecretList() {
   );
 }
 
+/** Where the checkouts of runs are. The core says why a folder cannot be used. */
+function Trees({ value, own, onSave }: { value: string; own: string; onSave: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  const settle = (v: string) => {
+    setText(v.trim());
+    if (v.trim() !== value) onSave(v.trim());
+  };
+  return (
+    <Labelled
+      label={t("작업 폴더", "Checkouts")}
+      help={t(
+        "실행마다 여기에 번호로 된 폴더가 생깁니다. 비우면 아래 흐리게 보이는 폴더를 씁니다. 경로에 공백이 없어야 빌드 도구가 잘 돕니다. 다음 실행부터 적용됩니다.",
+        "Every run gets a folder with its number in here. Left empty, it is the one shown in grey. Build tools work best without a space in the path. It holds from the next run on.",
+      )}
+    >
+      <div className="row">
+        <input
+          type="text"
+          className="mono"
+          value={text}
+          placeholder={own}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={() => settle(text)}
+          onKeyDown={(e) => e.key === "Enter" && settle(text)}
+        />
+        <Button
+          icon="folder"
+          name={t("찾기", "Browse")}
+          onClick={async () => {
+            const d = await pickFolder();
+            if (d) settle(d);
+          }}
+        />
+      </div>
+    </Labelled>
+  );
+}
+
+/** A number from 1 to 32. What stands in the box is what holds. */
+function HowMany({ label, value, onSave }: { label: string; value: number; onSave: (n: number) => void }) {
+  const [text, setText] = useState(String(value)),
+    [saved, setSaved] = useState(false);
+  useEffect(() => setText(String(value)), [value]);
+  useEffect(() => {
+    const timer = saved && setTimeout(() => setSaved(false), 1500);
+    return () => void (timer && clearTimeout(timer));
+  }, [saved]);
+  const settle = () => {
+    const n = Math.min(32, Math.max(1, Math.round(Number(text)) || value));
+    setText(String(n));
+    if (n === value) return;
+    onSave(n);
+    setSaved(true);
+  };
+  return (
+    <Labelled label={label} help={saved ? t("적용됨", "In use now") : undefined}>
+      <input
+        type="number"
+        min={1}
+        max={32}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={settle}
+        onKeyDown={(e) => e.key === "Enter" && settle()}
+      />
+    </Labelled>
+  );
+}
+
 function General() {
   const { data } = useCore<Json>("settings.get"),
     [busy, run] = useAction(),
@@ -346,32 +416,29 @@ function General() {
         </p>
       </section>
       <section className="sect">
-        <h3>{t("동시에 할 일", "At the same time")}</h3>
+        <h3>{t("동시 실행", "At once")}</h3>
         <div className="row" style={{ gap: 16 }}>
           <div style={{ width: 150 }}>
-            <Labelled label={t("실행", "Runs")}>
-              <input
-                type="number"
-                min={1}
-                max={32}
-                defaultValue={s.max_runs ?? 4}
-                onBlur={(e) => save({ ...s, max_runs: Number(e.target.value) })}
-              />
-            </Labelled>
+            <HowMany
+              label={t("동시에 도는 실행", "Runs at once")}
+              value={s.max_runs ?? 4}
+              onSave={(n) => save({ ...s, max_runs: n })}
+            />
           </div>
           <div style={{ width: 150 }}>
-            <Labelled label={t("에이전트", "Agents")}>
-              <input
-                type="number"
-                min={1}
-                max={32}
-                defaultValue={s.max_agents ?? 4}
-                onBlur={(e) => save({ ...s, max_agents: Number(e.target.value) })}
-              />
-            </Labelled>
+            <HowMany
+              label={t("동시에 일하는 에이전트", "Agents at once")}
+              value={s.max_agents ?? 4}
+              onSave={(n) => save({ ...s, max_agents: n })}
+            />
           </div>
         </div>
-        <p className="sub">{t("앱을 다시 켜면 적용됩니다.", "Takes effect the next time the app starts.")}</p>
+        <p className="sub">
+          {t(
+            "1에서 32까지. 넘치는 일은 기다렸다가 시작합니다. 컴퓨터가 느려지면 줄이세요.",
+            "1 to 32. What is more waits its turn. Lower it when the computer gets slow.",
+          )}
+        </p>
       </section>
       <section className="sect">
         <h3>{t("폴더", "Folders")}</h3>
@@ -393,13 +460,14 @@ function General() {
             </div>
           ))}
         </div>
+        <Trees value={s.trees ?? ""} own={data!.trees} onSave={(v) => save({ ...s, trees: v })} />
       </section>
       <section className="sect">
         <h3>{t("승인이 막을 수 있는 것", "What approvals can and cannot stop")}</h3>
         <p style={{ color: "var(--ink2)" }}>
           {t(
-            "Weir의 승인은 에이전트와 파이프라인을 멈춥니다. 이 컴퓨터에서 도는 다른 프로그램까지 막지는 못합니다. 병합을 확실히 지키려면 GitHub에서 기준 브랜치를 보호하고 리뷰를 필수로 하세요.",
-            "Weir's approvals hold back agents and pipelines. They cannot hold back other programs on this computer. To be sure about merges, protect the base branch on GitHub and require a review.",
+            "Weir의 승인은 에이전트와 파이프라인을 멈춥니다. 이 컴퓨터에서 도는 다른 프로그램까지 막지는 못합니다. 병합을 확실히 지키려면 GitHub나 GitLab에서 기준 브랜치를 보호하고 리뷰를 필수로 하세요.",
+            "Weir's approvals hold back agents and pipelines. They cannot hold back other programs on this computer. To be sure about merges, protect the base branch on GitHub or GitLab and require a review.",
           )}
         </p>
       </section>

@@ -4,8 +4,9 @@ import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../../..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../../..", import.meta.url));
 
 function browserPath() {
   if (process.env.CHROME) return process.env.CHROME;

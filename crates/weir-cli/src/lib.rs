@@ -17,7 +17,7 @@ mod serve;
 
 const HELP: &str = "weir: pipelines of agents that people supervise
 
-  weir ext new <name> [--kind trigger|step|notifier|runner] [--lang js|python|shell]
+  weir ext new <name> [--kind trigger|step|notifier|host|runner] [--lang js|python|shell]
                                   make an extension that already works
   weir ext check <folder>         run its example inputs and check the contract
   weir ext install <folder>       copy it into Weir
@@ -73,8 +73,7 @@ fn settings_folder(a: &Args) -> Result<PathBuf> {
 }
 
 fn open(a: &Args) -> Result<Arc<Core>> {
-    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
-    let data = a.flags.get("data").map_or_else(|| home.join("Library/Application Support/Weir"), PathBuf::from);
+    let data = a.flags.get("data").map_or_else(|| weir_core::sandbox::expand(weir_core::engine::DATA), PathBuf::from);
     Core::open(Options {
         home: settings_folder(a)?,
         secrets: secrets(&data),
@@ -155,6 +154,13 @@ async fn go() -> Result<bool> {
                     &flag("kind", "trigger"),
                     &flag("lang", "js"),
                 )?;
+                let ws = Workspace { home: settings_folder(&a)? };
+                if ws.home.join("weir.yml").exists() {
+                    // As with the button in the app: it works in test runs from the first moment.
+                    let mut s = ws.settings()?;
+                    s.develop.push(p.canonicalize()?.to_string_lossy().into_owned());
+                    ws.save_settings(&s)?;
+                }
                 println!("Made {}\nNext: weir ext check {}", p.display(), p.file_name().unwrap().to_string_lossy());
             }
             "check" => {

@@ -91,6 +91,9 @@ impl Lab {
             })
             .unwrap()
     }
+    pub fn branch(&self, id: i64) -> String {
+        self.run(id)["branch"].as_str().unwrap().into()
+    }
     pub fn run(&self, id: i64) -> Value {
         self.core.db.row("SELECT * FROM runs WHERE id = ?1", [id]).unwrap().unwrap()
     }

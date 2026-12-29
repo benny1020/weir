@@ -10,12 +10,11 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use crate::check::{duration, with_defaults};
-use crate::engine::{Core, State};
+use crate::check::{SOONEST, duration};
+use crate::engine::{Core, Ready, State};
 use crate::expr::{self, text};
 use crate::ext::{Call, Emit, call, split};
 use crate::model::*;
-use crate::proc::Redact;
 use crate::secrets::refused;
 use crate::store::{after, now, stamp};
 use crate::ws::Snapshot;
@@ -129,11 +128,28 @@ impl Core {
                 }
                 let (core, snap, t) = (self.clone(), snap.clone(), t.clone());
                 tokio::spawn(async move {
-                    let r = if t.uses == "core/schedule" {
-                        core.scheduled(&snap, number, &t, &k, row.as_ref())
-                    } else {
-                        core.poll(&snap, number, &t, &k, row.as_ref()).await
+                    let look = async {
+                        let snap = core.ws.at_host((*snap).clone())?;
+                        if t.uses == "core/schedule" {
+                            core.scheduled(&snap, number, &t, &k, row.as_ref())
+                        } else {
+                            core.poll(&snap, number, &t, &k, row.as_ref()).await
+                        }
                     };
+                    let r = look.await;
+                    let times = {
+                        let mut failing = core.failing.lock().unwrap_or_else(|e| e.into_inner());
+                        let n = if r.is_err() { failing.get(&me).map_or(1, |n| n + 1) } else { 0 };
+                        failing.insert(me.clone(), n);
+                        n
+                    };
+                    // A network that was gone for a moment is no news. An expired token is, and nothing else would say
+                    // so: no run starts, and that looks like a quiet day.
+                    if times == 3 {
+                        core.say(json!({
+                            "type": "notify", "kind": "trigger", "title": snap.pipeline.name, "pipeline": snap.id
+                        }))
+                    }
                     if let Err(e) = r {
                         // Keep trying, but not every second.
                         let _ = core.db.exec(
@@ -185,20 +201,18 @@ impl Core {
         let (name, id) = split(&t.uses).context("bad trigger")?;
         let x = self.ws.extension(name, snap.ext.get(name).context("extension")?)?;
         let (_, e) = x.entry(id).with_context(|| format!("`{name}` has no trigger `{id}`"))?;
-        let cfg = with_defaults(&t.with, &e.config);
-        let every = cfg
-            .get("every")
-            .and_then(Value::as_str)
+        let Ready { config, settings, secrets, hide } = self.ready(&x, e, &t.with)?;
+        let every = config["every"]
+            .as_str()
             .and_then(duration)
             .or_else(|| duration(&e.every))
             .unwrap_or(chrono::Duration::minutes(5))
-            .max(chrono::Duration::seconds(10));
-        let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
-        let hide = Redact::new(secrets.values().cloned());
+            .max(SOONEST);
         let none = CancellationToken::new();
         let cursor = row.map_or(Value::Null, |r| r["cursor"].clone());
         let params = json!({
-            "config": self.with_secrets(name, cfg, &e.config)?,
+            "config": config,
+            "settings": settings,
             "cursor": cursor,
             "dry_run": false,
             "context": {"run_id": null, "step_id": null, "attempt": 1, "idempotency_key": k},
@@ -307,16 +321,13 @@ impl Core {
             let sent = async {
                 let x = self.ws.extension(name, snap.ext.get(name).context("extension")?)?;
                 let (_, e) = x.entry(entry).context("entry")?;
-                let cfg = with_defaults(&w.with, &e.config);
-                let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
-                let config = self.with_secrets(name, cfg, &e.config)?;
                 // An address with a token in it must not end up in the message about a failed delivery.
-                let hide =
-                    Redact::new(e.config.iter().filter(|(_, f)| f.kind == "secret").map(|(k, _)| text(&config[k])));
+                let Ready { config, settings, secrets, hide } = self.ready(&x, e, &w.with)?;
                 let none = CancellationToken::new();
                 let idempotency_key = format!("weir-{id}-{}-{}", text(&n["kind"]), n["wait"]);
                 let params = json!({
                     "config": config,
+                    "settings": settings,
                     "dry_run": run["test"] == 1,
                     "event": {
                         "kind": n["kind"],

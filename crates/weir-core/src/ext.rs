@@ -24,6 +24,17 @@ pub struct Extension {
     pub dev: bool,
 }
 
+impl Manifest {
+    pub fn entries(&self) -> impl Iterator<Item = (Kind, &Entry)> {
+        self.triggers
+            .iter()
+            .map(|e| (Kind::Trigger, e))
+            .chain(self.steps.iter().map(|e| (Kind::Step, e)))
+            .chain(self.runners.iter().map(|e| (Kind::Runner, e)))
+            .chain(self.notifiers.iter().map(|e| (Kind::Notifier, e)))
+    }
+}
+
 impl Extension {
     pub fn load(dir: &Path, dev: bool) -> Result<Self> {
         let file = dir.join("extension.yml");
@@ -41,13 +52,7 @@ impl Extension {
         self.manifest.version.split('.').next().and_then(|v| v.parse().ok()).unwrap_or(0)
     }
     pub fn entries(&self) -> impl Iterator<Item = (Kind, &Entry)> {
-        let m = &self.manifest;
-        m.triggers
-            .iter()
-            .map(|e| (Kind::Trigger, e))
-            .chain(m.steps.iter().map(|e| (Kind::Step, e)))
-            .chain(m.runners.iter().map(|e| (Kind::Runner, e)))
-            .chain(m.notifiers.iter().map(|e| (Kind::Notifier, e)))
+        self.manifest.entries()
     }
     pub fn entry(&self, id: &str) -> Option<(Kind, &Entry)> {
         self.entries().find(|(_, e)| e.id == id)
@@ -71,8 +76,16 @@ impl std::error::Error for CallError {}
 pub struct Reply {
     pub result: Value,
     pub emits: Vec<Emit>,
-    /// The outside is not ready yet: seconds until the next try, and why.
-    pub wait: Option<(u64, String)>,
+    pub wait: Option<Waiting>,
+}
+/// The outside is not ready yet.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct Waiting {
+    /// Until the next try.
+    pub seconds: u64,
+    pub reason: String,
+    /// It goes on only when somebody does something elsewhere, such as a review.
+    pub person: bool,
 }
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct Emit {
@@ -104,14 +117,17 @@ pub async fn call(x: &Extension, c: Call<'_>) -> Result<Reply, CallError> {
     if argv.first().is_some_and(|a| a.starts_with("./")) {
         argv[0] = x.dir.join(&argv[0]).to_string_lossy().into_owned()
     }
+    // Certificates that were added to this Mac count, as they do in a browser. A push over SSH signs in with the
+    // keys that the person has opened.
+    let keys = std::env::var("SSH_AUTH_SOCK").ok().map(|v| ("SSH_AUTH_SOCK".to_string(), v));
     let job = Job {
         argv,
         dir: x.dir.clone(),
+        env: std::iter::once(("NODE_USE_SYSTEM_CA".to_string(), "1".to_string())).chain(keys).collect(),
         limit: c.limit,
         stdin: format!("{}\n", json!({"id": 1, "method": c.method, "params": params})).into_bytes(),
         cancel_line: Some(r#"{"cancel":1}"#.into()),
         track: c.track,
-        ..Default::default()
     };
     let (mut reply, mut error, mut waiting, mut tail) = (None, None, None, Vec::<String>::new());
     let mut emits: Vec<Emit> = vec![];
@@ -155,10 +171,11 @@ pub async fn call(x: &Extension, c: Call<'_>) -> Result<Reply, CallError> {
             }
         } else if msg.get("id") == Some(&json!(1)) && msg.get("wait").is_some_and(Value::is_object) {
             let w = &msg["wait"];
-            waiting = Some((
-                w.get("seconds").and_then(Value::as_u64).unwrap_or(300).clamp(5, 86_400),
-                w.get("reason").and_then(Value::as_str).unwrap_or("").to_string(),
-            ));
+            waiting = Some(Waiting {
+                seconds: w.get("seconds").and_then(Value::as_u64).unwrap_or(300).clamp(5, 86_400),
+                reason: w.get("reason").and_then(Value::as_str).unwrap_or("").to_string(),
+                person: w.get("person") == Some(&json!(true)),
+            });
             return true;
         } else if msg.get("id") == Some(&json!(1)) && (msg.get("result").is_some() || msg.get("error").is_some()) {
             match msg.get("error") {
@@ -223,7 +240,10 @@ fn sample(f: &Field) -> Value {
     }
 }
 
-/// A fixture is `fixtures/<entry>.<name>.json`: `{ "params": {}, "expect": {}, "emits": 1 }`.
+/// A fixture is `fixtures/<entry>.<name>.json`: what the entry is called with in `params`, and what should come of it:
+/// `expect` for the result, `emits` for a number of events or the events themselves, `wait` or `error` for a text in
+/// them. With `http` and `commands` the kit takes the answers of services and programs from there, and the entry does
+/// all that it does in a real run.
 pub async fn self_check(dir: &Path) -> Vec<Finding> {
     let mut out = vec![];
     let mut add = |name: &str, r: Result<String, String>| {
@@ -250,11 +270,12 @@ pub async fn self_check(dir: &Path) -> Vec<Finding> {
         .filter(|p| p.extension().is_some_and(|e| e == "json"))
         .collect();
     files.sort();
-    if files.is_empty() {
-        add("fixtures", Err("add an example input at fixtures/<id>.<name>.json".into()))
+    let named = |f: &PathBuf| f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    for (_, e) in x.entries().filter(|(_, e)| !files.iter().any(|f| named(f).split('.').next() == Some(&e.id))) {
+        add(&e.id, Err(format!("add an example input at fixtures/{}.<name>.json", e.id)))
     }
     for f in files {
-        let label = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let label = named(&f);
         let id = label.split('.').next().unwrap_or("").to_string();
         let result = async {
             let fx: Value = serde_json::from_str(&std::fs::read_to_string(&f).map_err(|e| e.to_string())?)
@@ -262,14 +283,20 @@ pub async fn self_check(dir: &Path) -> Vec<Finding> {
             let (kind, e) = x.entry(&id).ok_or(format!("no entry is called `{id}`"))?;
             let method = format!("{}:{id}", method(kind, e));
             let mut params = fx.get("params").cloned().unwrap_or_else(|| json!({}));
-            let mut config: Obj = params.get("config").and_then(Value::as_object).cloned().unwrap_or_default();
-            for (k, field) in &e.config {
-                if field.required && !config.contains_key(k) {
-                    config.insert(k.clone(), sample(field));
+            for (name, fields) in [("config", &e.config), ("settings", &x.manifest.settings)] {
+                let mut values: Obj = params.get(name).and_then(Value::as_object).cloned().unwrap_or_default();
+                for (k, field) in fields.iter().filter(|(_, f)| f.required) {
+                    values.entry(k.clone()).or_insert_with(|| sample(field));
                 }
+                params[name] = Value::Object(with_defaults(&values, fields));
             }
-            params["config"] = Value::Object(with_defaults(&config, &e.config));
-            params["dry_run"] = json!(true);
+            let whole = fx.get("http").is_some() || fx.get("commands").is_some();
+            params["dry_run"] = json!(!whole);
+            if whole {
+                params["example"] = json!({"http": fx["http"], "commands": fx["commands"]});
+                // `null` is not the same as nothing for every kit.
+                params["example"].as_object_mut().unwrap().retain(|_, v| v.is_object());
+            }
             // The rest of what a real call carries, unless the fixture sets it.
             for (k, v) in [
                 ("cursor", Value::Null),
@@ -285,7 +312,7 @@ pub async fn self_check(dir: &Path) -> Vec<Finding> {
             let mut ids: Vec<Vec<String>> = vec![];
             let mut last = Reply::default();
             for _ in 0..if kind == Kind::Trigger { 2 } else { 1 } {
-                last = call(
+                let said = call(
                     &x,
                     Call {
                         method: method.clone(),
@@ -297,8 +324,18 @@ pub async fn self_check(dir: &Path) -> Vec<Finding> {
                         on: &mut |_| {},
                     },
                 )
-                .await
-                .map_err(|e| e.message)?;
+                .await;
+                last = match (said, fx["error"].as_str()) {
+                    (Ok(_), Some(want)) => return Err(format!("expected an error with `{want}`, and there was none")),
+                    (Err(e), Some(want)) if e.message.contains(want) => return Ok("ok".into()),
+                    (said, _) => said.map_err(|e| e.message)?,
+                };
+                match (&last.wait, fx["wait"].as_str()) {
+                    (Some(w), Some(want)) if w.reason.contains(want) => return Ok("ok".into()),
+                    (Some(w), _) => return Err(format!("it waits: {}", w.reason)),
+                    (None, Some(want)) => return Err(format!("expected to wait with `{want}`")),
+                    _ => {}
+                }
                 if kind == Kind::Runner && !last.result["result"].is_object() {
                     return Err("a runner answers with `result: { result: { title, conclusion, … } }`".into());
                 }
@@ -307,10 +344,16 @@ pub async fn self_check(dir: &Path) -> Vec<Finding> {
             if ids.len() == 2 && ids[0] != ids[1] {
                 return Err("the same input gave different event ids, so one event could start two runs".into());
             }
-            if let Some(n) = fx.get("emits").and_then(Value::as_u64)
+            let events = fx["emits"].as_array();
+            if let Some(n) = events.map(|a| a.len() as u64).or(fx["emits"].as_u64())
                 && n as usize != last.emits.len()
             {
                 return Err(format!("expected {n} events, got {}", last.emits.len()));
+            }
+            for (i, (want, got)) in events.into_iter().flatten().zip(&last.emits).enumerate() {
+                if let Some(d) = differs(want, &json!(got), &format!("event {}", i + 1)) {
+                    return Err(d);
+                }
             }
             if let Some(want) = fx.get("expect")
                 && let Some(d) = differs(want, &last.result, "result")
@@ -371,7 +414,7 @@ fn differs(want: &Value, got: &Value, at: &str) -> Option<String> {
     }
 }
 
-/// `jira-ticket/ticket@1` into the extension and entry names.
+/// `tickets/ticket@1` into the extension and entry names.
 pub fn split(uses: &str) -> Option<(&str, &str)> {
     at(uses).0.split_once('/')
 }

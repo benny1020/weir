@@ -75,10 +75,7 @@ async fn a_request_goes_all_the_way() {
     l.approve(&w, json!({})).await.unwrap();
     l.until(id, "done").await;
 
-    assert_eq!(
-        git::git(&l.repo(), &["show", "weir/1-ask-why-an-order-is-cancelled:src/order.txt"]).unwrap(),
-        "cancel(reason)"
-    );
+    assert_eq!(git::git(&l.repo(), &["show", &format!("{}:src/order.txt", l.branch(id))]).unwrap(), "cancel(reason)");
     assert_eq!(git::head(&l.repo()).unwrap(), head, "the user's own branch moved");
     assert_eq!(git::git(&l.repo(), &["status", "--porcelain"]).unwrap(), "");
     assert!(!tree.exists());

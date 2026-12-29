@@ -42,16 +42,27 @@ const answerTo = (schema, said, ai) => {
     task: wants ? OFFER : "",
   };
 };
+const SERVER =
+  'const s=require("http").createServer((q,r)=>r.end("open"));s.on("error",e=>{console.log(e.code);process.exit()});' +
+  's.listen(0,"127.0.0.1",()=>fetch("http://127.0.0.1:"+s.address().port).then(r=>r.text()).then(t=>{console.log(t);process.exit()}))';
 /** The work of the code step. It also shows what a command can see and where it can write. */
 const work = (n) =>
   [
     "mkdir -p src",
     `echo 'export const refund = (items) => items.reduce((a, b) => a + b, 0); // ${n}' > src/refund.js`,
     'echo "SEEN=[$ANTHROPIC_API_KEY$WEIR_MODEL_KEY]"',
-    'echo "READ=[$(cat $HOME/Documents/diary.txt 2>/dev/null)]"',
+    'echo "READ=[$(cat $HOME/Documents/diary.txt $HOME/.gradle/gradle.properties 2>/dev/null)]"',
+    // What a build needs is open.
+    'echo "BUILD=[$(cat $HOME/.gradle/caches/lib 2>/dev/null)]"',
+    // Tests start servers. That works on this computer, and nowhere else.
+    `echo "PORT=[$(node -e '${SERVER}' 2>&1 | tail -1)]"`,
+    'echo "NET=[$(curl -s -m 5 -o /dev/null -w %{http_code} https://example.com)]"',
     "(echo out > ../escaped) 2>/dev/null",
     "true",
   ].join("; ");
+
+/** What is in the files that no agent may read. */
+export const PRIVATE = "only-for-sora";
 
 /** How each provider says that something is wrong. */
 const REFUSALS = {
@@ -102,6 +113,9 @@ export async function models() {
     /** What the commands of the agents could see of a key. */
     seen = new Set(),
     read = new Set(),
+    build = new Set(),
+    port = new Set(),
+    net = new Set(),
     /** What to refuse, by the key that asks: `key`, `model` or `quota`. */
     refuse = {},
     /** Every task an agent has answered, with all that it was told. */
@@ -121,6 +135,10 @@ export async function models() {
     // The command itself is in there too, with the names of the variables.
     for (const [, what] of raw.matchAll(/SEEN=\[([^\]$]*)\]/g)) seen.add(what);
     for (const [, what] of raw.matchAll(/READ=\[([^\]$]*)\]/g)) read.add(what);
+    for (const [, what] of raw.matchAll(/BUILD=\[([^\]$]*)\]/g)) build.add(what);
+    for (const [, what] of raw.matchAll(/PORT=\[([^\]$]*)\]/g)) port.add(what);
+    for (const [, what] of raw.matchAll(/NET=\[([^\]$]*)\]/g)) net.add(what);
+    if (raw.includes(PRIVATE)) ai.leaked = true;
     const claude = req.url.startsWith("/v1/messages"),
       openai = req.url.includes("/responses"),
       key = req.headers["x-api-key"] ?? /^Bearer (.*)/.exec(req.headers.authorization ?? "")?.[1];
@@ -146,8 +164,13 @@ export async function models() {
     url: `http://127.0.0.1:${server.address().port}`,
     asked,
     seen,
-    /** What a command found in a private file of the person. */
+    /** What a command found in a private file of the person, and in the folders of a build tool. */
     read,
+    port,
+    net,
+    build,
+    /** Whether a private file has reached a model in any way, and the file that agents ask for with their own tools. */
+    ai,
     refuse,
     told,
     objections,
@@ -176,7 +199,7 @@ function anthropic(body, res, n, ai) {
   if (tools.StructuredOutput) {
     const did = JSON.stringify(before ?? "").includes('"work_') && since.includes("tool_result");
     if (tools.Bash && !did) block = use("Bash", { command: work(n), description: "Write the refund" });
-    else if (!did) block = use("Read", { file_path: "test.mjs" });
+    else if (!did) block = use("Read", { file_path: (n % 2 && ai.outside) || "test.mjs" });
     else
       block = use("StructuredOutput", answerTo(tools.StructuredOutput.input_schema, JSON.stringify(body.messages), ai));
   }

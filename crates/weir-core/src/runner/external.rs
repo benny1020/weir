@@ -19,6 +19,7 @@ pub(super) async fn run(job: AgentJob<'_>, x: &Extension) -> Result<Done, Troubl
         "dir": job.walls.tree,
         "write": job.write,
         "resume": job.resume,
+        "settings": job.settings,
     });
     let id = at(&job.agent.runner).0.split_once('/').map_or("", |(_, i)| i);
     let mut hear = |v: Value| {

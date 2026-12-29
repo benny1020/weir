@@ -2,7 +2,7 @@
 //!
 //! A runner only knows [`Access`]. It asks what a model is called and whether there is an endpoint of its own, and
 //! never which of the ways it is. So a way can be exchanged for another one without touching a runner, a step or a
-//! pipeline. For one more way that ends in an address and a key, such as a company's vault, write a type that
+//! pipeline. For one more way that ends in an address and a key, such as a vault, write a type that
 //! implements [`Access`] and name it in [`of`]. One that signs its requests, as cloud providers do, needs a kind of
 //! [`Endpoint`] of its own, and a line in each runner that can use it.
 
@@ -113,7 +113,7 @@ pub fn of(agent: &Agent, settings: &Settings, secrets: &dyn Secrets) -> Result<B
     let Some(c) = settings.connections.iter().find(|c| c.id == id) else {
         return Err(format!("there is no connection called `{id}`"));
     };
-    // `weir.yml` can be written by hand. A key never goes to the other company's tool.
+    // `weir.yml` can be written by hand. A key never goes to the other provider's tool.
     if tools::find(&agent.runner).is_some_and(|t| t.provider != c.provider) {
         return Err(format!("the connection `{}` is for the other provider", c.name));
     }
@@ -137,7 +137,7 @@ mod tests {
             id: "gate".into(),
             name: "Gate".into(),
             base_url: "https://llm.example.com".into(),
-            models: [("claude-opus-5-6".into(), "company-opus".into())].into(),
+            models: [("claude-opus-5-6".into(), "my-opus".into())].into(),
             ..Default::default()
         }
     }
@@ -175,7 +175,7 @@ mod tests {
         let a = ApiKey::new(gate(), Some("k".into()));
         assert!(a.ready().is_ok());
         assert_eq!(a.endpoint().unwrap(), Endpoint { name: "Gate", url: Some("https://llm.example.com"), key: "k" });
-        assert_eq!((a.model("claude-opus-5-6"), a.model("claude-haiku-5-5")), ("company-opus", "claude-haiku-5-5"));
+        assert_eq!((a.model("claude-opus-5-6"), a.model("claude-haiku-5-5")), ("my-opus", "claude-haiku-5-5"));
         assert_eq!((AppLogin.endpoint(), AppLogin.model("x")), (None, "x"));
     }
 

@@ -1,1 +1,6 @@
-{ "params": { "config": { "name": "Weir" } }, "expect": { "output": { "text": "Hello, Weir" } } }
+{
+  "greet.example": {
+    "params": { "config": { "name": "Weir" } },
+    "expect": { "output": { "text": "Hello, Weir" } }
+  }
+}

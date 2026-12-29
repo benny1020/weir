@@ -4,6 +4,7 @@ runner: codex
 model: gpt-6.3-astra
 effort: high
 color: "#107569"
+harness: { require: [verdict] }   # it always has to say pass or fail
 instructions: |
   Find where the changed code really does the wrong thing.
   - Look at what is missing against the plan and the requirements, edge values, things happening at once, error handling, and what the tests do not check.

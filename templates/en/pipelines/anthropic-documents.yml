@@ -51,11 +51,11 @@ steps:
   - id: pr
     name: Open the PR
     group: Build
-    use: github/pr@1
-    when: ${{ repository.github }}
+    use: host/pr@1
+    when: ${{ repository.host }}
   - { id: code-approval, name: Approve the code, group: Build, use: core/approval, show: [build, review], chat_with: build }
   - id: merge
     name: Merge
     group: Build
-    use: github/merge@1
-    when: ${{ repository.github }}
+    use: host/merge@1
+    when: ${{ repository.host }}

@@ -1,7 +1,9 @@
-import { extension } from "./weir.mjs";
+// @ts-check
+import { start } from "./weir.mjs";
 
-extension({
-  async "agent:echo"({ system, prompt, schema, model, dir, write }) {
+/** @type {import("./weir.mjs").Runner} */
+const echo = {
+  async run({ system, prompt, schema, model, dir, write }) {
     const result = {
       title: "Echo",
       conclusion: prompt,
@@ -16,4 +18,6 @@ extension({
     };
     return { result, session: null, tokens: 0 };
   },
-});
+};
+
+start({ runners: { echo } });

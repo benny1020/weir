@@ -1,6 +1,7 @@
 // Building a pipeline: the map, the form and the YAML are the same thing.
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { open, until } from "./lib.mjs";
@@ -131,5 +132,81 @@ test("a pipeline travels between two computers as a file", async () => {
     assert.deepEqual([...here.problems, ...there.problems], []);
   } finally {
     await Promise.all([here.close(), there.close()]);
+  }
+});
+
+test("the repository of a new pipeline is chosen and never guessed", async () => {
+  const w = await open();
+  const { page: p, button: b, call } = w;
+  try {
+    for (const name of ["billing-api", "order-service"]) {
+      const path = join(w.dir, name);
+      mkdirSync(path);
+      const git = (...args) =>
+        execFileSync("git", ["-C", path, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]);
+      git("init", "-q", "-b", "main");
+      git("commit", "-q", "--allow-empty", "-m", "first");
+      await call("repositories.save", {
+        id: name,
+        repository: { name, path, base: "main", commands: { test: "true" } },
+      });
+    }
+    const dialog = p.getByRole("dialog"),
+      where = dialog.getByLabel("어느 레포지토리에서 일하나요?"),
+      make = dialog.getByRole("button", { name: "이 방식으로 만들기" });
+    const made = async () => {
+      await make.click();
+      const id = await until("the editor opens", async () => /pipelines\/(.+)$/.exec(p.url())?.[1]);
+      return { id, text: (await call("pipelines.get", { id })).text };
+    };
+    const begin = async () => {
+      await w.go("/pipelines");
+      await b("새 파이프라인").click();
+      await where.waitFor();
+    };
+
+    // With two of them nothing is made until somebody has said for which one.
+    await begin();
+    assert.equal(await where.inputValue(), "");
+    assert.ok(await make.isDisabled());
+    await dialog.getByRole("button", { name: "먼저 레포지토리를 골라 주세요" }).click();
+    assert.ok(await where.evaluate((el) => el === document.activeElement));
+    await where.selectOption({ label: "order-service" });
+    const one = await made();
+    assert.equal(one.id, "order-service-development");
+    assert.match(one.text, /^repository: order-service$/m);
+
+    // An empty one can have a repository as well, any of them, or none.
+    for (const [label, line] of [
+      ["billing-api", /^repository: billing-api$/m],
+      ["모든 레포지토리 (시작할 때 고름)", /^repository: any$/m],
+      ["없음 (코드를 쓰지 않는 일)", undefined],
+    ]) {
+      await begin();
+      await dialog.getByRole("button", { name: /빈 파이프라인/ }).click();
+      await where.selectOption({ label });
+      const { text } = await made();
+      if (line) assert.match(text, line);
+      else assert.ok(!text.includes("repository:"), text);
+    }
+    // Work on code is never without one, also when that was chosen for something else before.
+    await begin();
+    await dialog.getByRole("button", { name: /빈 파이프라인/ }).click();
+    await where.selectOption({ label: "없음 (코드를 쓰지 않는 일)" });
+    await dialog.getByRole("button", { name: /OpenAI 하네스 방식/ }).click();
+    assert.ok(await make.isDisabled());
+
+    // From the page of a repository it is for that one, and only that time.
+    await p.keyboard.press("Escape");
+    await w.go("/repositories/billing-api");
+    await p.getByRole("complementary").getByRole("button", { name: "더하기" }).click();
+    await where.waitFor();
+    assert.equal(await where.inputValue(), "billing-api");
+    await p.keyboard.press("Escape");
+    await begin();
+    assert.equal(await where.inputValue(), "");
+    assert.deepEqual(w.problems, []);
+  } finally {
+    await w.close();
   }
 });

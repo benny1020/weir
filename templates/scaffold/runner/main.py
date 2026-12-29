@@ -1,9 +1,11 @@
-from weir import extension
+from weir import Runner, start
 
 
-def echo(prompt, **_):
-    empty = {k: [] for k in ("decisions", "risks", "checks", "files", "questions", "findings")}
-    return {"result": {"title": "Echo", "conclusion": prompt, "body": prompt, "verdict": "none", **empty}, "session": None, "tokens": 0}
+class Echo(Runner):
+    def run(self, call):
+        empty = {k: [] for k in ("decisions", "risks", "checks", "files", "questions", "findings")}
+        result = {"title": "Echo", "conclusion": call.prompt, "body": call.prompt, "verdict": "none", **empty}
+        return {"result": result, "session": None, "tokens": 0}
 
 
-extension({"agent:echo": echo})
+start(runners={"echo": Echo()})

@@ -9,26 +9,56 @@ use serde_json::{Value, json};
 use super::P;
 use crate::engine::Core;
 use crate::git;
+use crate::host;
 use crate::model::*;
-use crate::sandbox::expand;
+use crate::sandbox::{asked_for, expand, never_opened};
 
 impl Core {
     pub(super) fn list_repositories(&self) -> Value {
         let repositories = self.ws.repositories().into_iter().map(|id| {
             let r = self.ws.repository(&id);
-            let gh = r.as_ref().ok().and_then(|r| git::github(&expand(&r.path)));
             json!({
                 "id": id,
                 "repository": r.as_ref().ok(),
                 "error": r.err().map(|e| e.to_string()),
-                "github": gh,
             })
         });
         repositories.collect()
     }
 
     pub(super) fn repository_view(&self, id: &str) -> Result<Value> {
-        Ok(json!({"id": id, "text": self.ws.repository_text(id)?, "repository": self.ws.repository(id)?}))
+        let r = self.ws.repository(id)?;
+        let hosts = self.hosts(&expand(&r.path))?;
+        let asks = asked_for(&expand(&r.path));
+        Ok(json!({"id": id, "text": self.ws.repository_text(id)?, "repository": r, "hosts": hosts, "asks": asks}))
+    }
+
+    /// Where the changes of a folder can be sent: the hosts there are, and the one that its address is at.
+    fn hosts(&self, dir: &Path) -> Result<Value> {
+        let (all, settings) = (self.ws.extensions().0, self.ws.settings()?);
+        let blank = Repository { path: dir.to_string_lossy().into(), ..Default::default() };
+        let found = host::of(&blank, &all, &settings).map(|x| &x.manifest.name);
+        let origin = git::origin(dir);
+        let all: Vec<Value> = all
+            .iter()
+            .filter(|x| host::is_one(&x.manifest))
+            .map(|x| json!({"name": x.manifest.name, "title": x.manifest.title.to(&settings.language)}))
+            .collect();
+        Ok(json!({
+            "all": all,
+            "found": found,
+            "server": origin.as_ref().map(|o| &o.server),
+            "project": origin.as_ref().map(|o| &o.project),
+        }))
+    }
+
+    /// A folder that somebody has chosen, with what can be found out about it.
+    pub(super) fn inspect_repository(&self, path: &str) -> Result<Value> {
+        let mut v = inspect(path)?;
+        let dir = PathBuf::from(v["repository"]["path"].as_str().unwrap_or(""));
+        v["hosts"] = self.hosts(&dir)?;
+        v["asks"] = json!(asked_for(&dir));
+        Ok(v)
     }
 
     /// Saves a repository once its base branch and protected paths make sense.
@@ -40,6 +70,9 @@ impl Core {
         }
         git::base(&d, &r.base)?;
         git::globs(&r.protected)?;
+        if let Some(p) = r.readable.iter().chain(&r.writable).find(|p| never_opened(&expand(p))) {
+            bail!("`{p}` has sign-ins or keys in it, so it stays closed. Save the one value a step needs as a secret")
+        }
         self.ws.save_repository(id, &serde_saphyr::to_string(&r)?)?;
         Ok(json!({"id": id}))
     }
@@ -50,7 +83,7 @@ impl Core {
 }
 
 /// A repository as found on disk, with commands guessed from its files.
-pub(super) fn inspect(path: &str) -> Result<Value> {
+fn inspect(path: &str) -> Result<Value> {
     let dir = expand(path);
     let top = git::git(&dir, &["rev-parse", "--show-toplevel"]).context("this folder is not a Git repository")?;
     let top = PathBuf::from(top);
@@ -69,15 +102,12 @@ pub(super) fn inspect(path: &str) -> Result<Value> {
         .into_iter()
         .filter(|p| has(p.split("/**").next().unwrap()))
         .collect();
-    let docs: Vec<&str> = ["AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "docs/architecture.md", "ARCHITECTURE.md"]
-        .into_iter()
-        .filter(|f| has(f))
-        .collect();
+    // `CLAUDE.md` and `AGENTS.md` are always read.
+    let docs: Vec<&str> =
+        ["CONTRIBUTING.md", "docs/architecture.md", "ARCHITECTURE.md"].into_iter().filter(|f| has(f)).collect();
     let context: Vec<Value> = docs.iter().map(|f| json!({"file": f})).collect();
-    let github = git::github(&top);
     Ok(json!({
         "id": id,
-        "github": github,
         "repository": {
             "name": name,
             "path": top,

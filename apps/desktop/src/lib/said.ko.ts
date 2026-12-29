@@ -82,13 +82,11 @@ export const KO: Record<string, string> = {
   "this is not a usable address": "쓸 수 없는 주소입니다",
   "the short name uses a-z, 0-9, - and _, and is not `{}`":
     "짧은 이름에는 영문 소문자, 숫자, -, _만 쓸 수 있고 `{}`는 안 됩니다",
-  "there is no such connection for this provider": "이 모델 회사에는 그런 연결이 없습니다",
+  "there is no such connection for this provider": "이 제공자에는 그런 연결이 없습니다",
   "there is no connection called `{}`": "`{}` 연결이 없습니다",
   "the connection `{}` has no key": "`{}` 연결에 키가 없습니다",
-  "the connection `{}` is for the other provider": "`{}` 연결은 다른 회사의 모델용입니다",
-  "connection `{}` is for the other provider": "`{}` 연결은 다른 회사의 모델용입니다",
-  "`with.secrets` has a header and the name of a saved secret on each line":
-    "`with.secrets`에는 한 줄에 하나씩 헤더와 저장한 비밀값의 이름을 적습니다",
+  "the connection `{}` is for the other provider": "`{}` 연결은 다른 제공자용입니다",
+  "connection `{}` is for the other provider": "`{}` 연결은 다른 제공자용입니다",
   "secret `{}` is not saved": "`{}` 비밀값이 저장되어 있지 않습니다",
   "a secret needs a short name": "비밀값에는 짧은 이름이 필요합니다",
   "a name with a slash is for the secrets of an extension, and there is none called `{}`":
@@ -202,14 +200,12 @@ export const KO: Record<string, string> = {
   "{} {} is already installed with different content. Raise `version` in extension.yml":
     "{} {}가 다른 내용으로 이미 설치되어 있습니다. extension.yml의 `version`을 올리세요",
   "an extension can be 200 MB at most": "확장은 200MB까지 됩니다",
-  "the kind is trigger, step, notifier or runner": "종류는 trigger, step, notifier, runner 중 하나입니다",
   "the language is js, python or shell": "언어는 js, python, shell 중 하나입니다",
   "`{}` has no trigger `{}`": "`{}`에 `{}` 트리거가 없습니다",
   "no answer within {} seconds{}": "{}초 안에 답이 없었습니다{}",
   "the extension ended with code {} and gave no result{}": "확장이 결과 없이 코드 {}로 끝났습니다{}",
   "not JSON: {}": "JSON이 아닙니다: {}",
   "a runner answers with `result: { result: {} }`": "실행기는 `result: { result: {} }` 모양으로 답해야 합니다",
-  "add an example input at fixtures/<id>.<name>.json": "fixtures/<id>.<이름>.json에 예시 입력을 더하세요",
   "expected {} events, got {}": "이벤트 {}개를 기대했는데 {}개가 왔습니다",
   "{}: expected {}, got {}": "{}: {}를 기대했는데 {}가 왔습니다",
   "keeps running after cancel": "취소한 뒤에도 계속 돕니다",
@@ -317,6 +313,67 @@ export const KO: Record<string, string> = {
   "`permissions.secrets` has `{}`. An extension has secrets of its own, so write the name alone":
     "`permissions.secrets`의 `{}`에는 이름만 적으세요. 확장은 자기 비밀값만 받습니다",
 
+  "`provides: {}` is no interface of this version of Weir. It has `host`":
+    "`provides: {}`는 이 Weir에 없는 인터페이스입니다. `host`가 있습니다",
+  "`settings.{}` has the unknown type `{}`": "`settings.{}`의 종류 `{}`를 모릅니다",
+  "`settings.{}` is a secret, so `permissions.secrets` has to list it too":
+    "`settings.{}`는 비밀값이니 `permissions.secrets`에도 이름을 적으세요",
+  "`{}.{}` cannot be required in a host. Make it a setting of the extension":
+    "코드 저장소에서 `{}.{}`는 필수일 수 없습니다. 확장의 공통 설정으로 옮기세요",
+  "`{}.{}` of a host is a {}": "코드 저장소의 `{}.{}`는 {}입니다",
+  "`{}.{}` of a host takes at least the values of the interface":
+    "코드 저장소의 `{}.{}`는 인터페이스에 있는 값을 모두 받아야 합니다",
+  "`{}` of a host gives back `{}`": "코드 저장소의 `{}`는 `{}`를 돌려줘야 합니다",
+  "`{}` of a host has `changes_outside: {}`": "코드 저장소의 `{}`는 `changes_outside: {}`여야 합니다",
+  "`{}` of a host needs the setting `{}`": "코드 저장소의 `{}`에는 `{}` 설정이 필요합니다",
+  "a host needs the step `{}`": "코드 저장소에는 `{}` 스텝이 필요합니다",
+  "add an example input at fixtures/{}.<name>.json": "fixtures/{}.<이름>.json에 예시 입력을 넣으세요",
+  "expected an error with `{}`, and there was none": "`{}` 오류가 나야 하는데 나지 않았습니다",
+  "expected to wait with `{}`": "`{}`로 기다려야 하는데 기다리지 않았습니다",
+  "it waits: {}": "기다리고 있습니다: {}",
+  "this kind starts out in js or python": "이 종류는 js나 python으로 시작합니다",
+  "the kind is one of {}": "종류는 {} 중 하나입니다",
+  "fill in `{}` in the settings of the extension `{}` first":
+    "먼저 `{}` 값을 채우세요. `{}` 확장의 공통 설정에 있습니다",
+  "this pipeline was deployed without the extension `{}`. Deploy it again":
+    "배포할 때 `{}` 확장이 없었습니다. 파이프라인을 다시 배포하세요",
+  "this repository is at no code host that is known. Choose one in its settings":
+    "이 레포지토리의 코드 저장소를 알 수 없습니다. 레포지토리 화면에서 고르세요",
+  "repository `{}` is at no code host that is known. Choose one in its settings":
+    "`{}` 레포지토리의 코드 저장소를 알 수 없습니다. 레포지토리 화면에서 고르세요",
+  "what is sent to {} can be read on the way. Use https://, or say that this is all right":
+    "{}로 보내는 내용은 중간에서 읽힐 수 있습니다. https:// 주소를 쓰거나, 괜찮다고 표시하세요",
+
+  "the sandbox has no way to name the folder for passing things": "샌드박스가 임시 폴더의 이름을 다룰 수 없습니다",
+  "`{}` only works on one code host. `{}` works wherever the repository is":
+    "`{}`는 한 코드 저장소에서만 됩니다. `{}`로 쓰면 레포지토리가 어디에 있든 됩니다",
+
+  "write the whole path of the folder, or one that begins with `~/`": "폴더의 전체 경로를 적거나 `~/`로 시작하세요",
+  "choose a folder for the checkouts alone. Everything in it is closed to other runs":
+    "작업 폴더로만 쓸 곳을 고르세요. 그 안의 것은 다른 실행이 볼 수 없게 닫힙니다",
+  "this folder is in a Git repository. Choose one outside of it":
+    "Git 레포지토리 안의 폴더입니다. 그 밖의 폴더를 고르세요",
+  "nothing can be written to {}": "{}에 쓸 수 없습니다",
+  "`{}` is no name for a variable. It has letters, digits and _":
+    "`{}`는 변수 이름이 될 수 없습니다. 영문, 숫자, _만 씁니다",
+  "`{}` is set by Weir itself. Choose another name": "`{}`는 Weir가 정하는 변수입니다. 다른 이름을 쓰세요",
+  "`{}` is in `with.env` and in `with.secrets`": "`{}`가 `with.env`와 `with.secrets`에 둘 다 있습니다",
+  "`with.secrets` has a name and the name of a saved secret on each line":
+    "`with.secrets`에는 한 줄에 이름 하나와 저장한 비밀값의 이름을 적습니다",
+  "The sandbox keeps `{}` closed. If this needs it, open it in the settings of the repository.":
+    "샌드박스가 `{}`를 닫아 두었습니다. 꼭 필요하면 레포지토리 화면에서 열어 주세요.",
+
+  "`{}` has sign-ins or keys in it, so it stays closed. Save the one value a step needs as a secret":
+    "`{}`에는 로그인 정보나 키가 있어 열 수 없습니다. 스텝에 필요한 값 하나만 비밀값으로 저장해 넣으세요",
+  "`{}.{}` does not exist. There is {}": "`{}.{}`은(는) 없습니다. 쓸 수 있는 것: {}",
+  "nothing says that it gives `{}`. Without a value this step is left out":
+    "`{}` 값을 준다고 밝힌 곳이 없습니다. 값이 없으면 이 스텝을 건너뜁니다",
+  "repository `{}` has no `{}` command, so this step is left out there":
+    "`{}` 레포지토리에 `{}` 명령이 없어 이 스텝을 건너뜁니다",
+  "only {} MB are free where the checkouts are made. Make room, then try this again":
+    "작업 폴더가 있는 디스크에 {}MB만 남았습니다. 공간을 비운 뒤 다시 하세요",
+  "`every: {}` has to be `10s` or more": "`every: {}`는 `10s` 이상이어야 합니다",
+
   // Expressions.
   "`${{` without a closing `}}`": "`${{`가 `}}`로 닫히지 않았습니다",
   "`{}` has something left over at the end": "`{}` 끝에 남는 것이 있습니다",
@@ -328,4 +385,85 @@ export const KO: Record<string, string> = {
   "unclosed string in `{}`": "`{}`에 닫히지 않은 따옴표가 있습니다",
   "unexpected `{}` in `{}`": "`{}`는 올 수 없는 글자입니다: `{}`",
   "unknown function `{}`; only contains(a, b) exists": "`{}` 함수는 없습니다. contains(a, b)만 있습니다",
+
+  "the settings of the extension `{}`: {}": "`{}` 확장의 공통 설정: {}",
+
+  // The extensions that come with the app, and the kit that is in each of them.
+  "the pull request was merged with commits that were not approved here":
+    "여기서 승인하지 않은 커밋이 섞인 채로 PR이 병합됐습니다",
+  "the merge request was merged with commits that were not approved here":
+    "여기서 승인하지 않은 커밋이 섞인 채로 MR이 병합됐습니다",
+  "a host needs a method called {}": "코드 저장소에는 {} 메서드가 필요합니다",
+  "the pipeline was cancelled on GitLab: {}": "GitLab에서 파이프라인이 취소됐습니다: {}",
+  "GitLab refuses to merge it: {}": "GitLab이 병합을 거절했습니다: {}",
+  "No pipeline has started for this commit yet": "이 커밋의 파이프라인이 아직 시작되지 않았습니다",
+  "A workflow has more jobs to start": "아직 시작하지 않은 워크플로 작업이 있습니다",
+  "GITLAB_TOKEN may not do this. It needs the scope `api` and the role Developer or higher":
+    "GITLAB_TOKEN에 권한이 없습니다. `api` 범위와 Developer 이상의 역할이 필요합니다",
+  "GITLAB_TOKEN may not merge into {}": "GITLAB_TOKEN에 {} 브랜치로 병합할 권한이 없습니다",
+  "GitHub is holding the merge: ": "GitHub가 병합을 막고 있습니다: ",
+  "GitHub is holding the merge: {}": "GitHub가 병합을 막고 있습니다: {}",
+  "GitHub needs a sign-in. Run: gh auth login": "GitHub 로그인이 필요합니다. 터미널에서 gh auth login을 실행하세요",
+  "GitLab does not accept GITLAB_TOKEN. It may have run out":
+    "GitLab이 GITLAB_TOKEN을 받지 않습니다. 만료됐을 수 있습니다",
+  "GitLab does not merge it yet": "GitLab이 아직 병합하지 않습니다",
+  "GitLab is checking whether it can be merged": "GitLab이 병합할 수 있는지 확인하고 있습니다",
+  "GitHub did not run {}. Run it again there: {}": "GitHub가 {} 검사를 돌리지 못했습니다. 거기서 다시 실행하세요: {}",
+  "Somebody stopped the pipeline. Run it again on GitLab: {}":
+    "누군가 파이프라인을 멈췄습니다. GitLab에서 다시 실행하세요: {}",
+  "GitLab could not run {}. Run it again there: {}": "GitLab이 {} 작업을 돌리지 못했습니다. 거기서 다시 실행하세요: {}",
+  "GitLab is holding the merge: {}": "GitLab이 병합을 막고 있습니다: {}",
+  "GitLab is merging it": "GitLab이 병합하고 있습니다",
+  "GitLab is still taking in the new commit": "GitLab이 새 커밋을 받아들이고 있습니다",
+  "GitLab wants a pipeline that has passed": "GitLab 파이프라인이 통과해야 병합할 수 있습니다",
+  "Giving the checks time to start": "검사가 시작되기를 기다립니다",
+  "Giving the pipeline time to start": "파이프라인이 시작되기를 기다립니다",
+  "No checks have started yet": "아직 시작한 검사가 없습니다",
+  "No pipeline has started yet": "아직 시작한 파이프라인이 없습니다",
+  "Somebody has to start a job on GitLab: {}": "GitLab에서 사람이 시작해야 하는 작업이 있습니다: {}",
+  "The pipeline is {}": "파이프라인 상태: {}",
+  "These checks failed:\n{}": "통과하지 못한 검사:\n{}",
+  "These jobs failed:\n{}": "통과하지 못한 작업:\n{}",
+  "Waiting for a review on GitHub": "GitHub에서 리뷰를 기다립니다",
+  "Waiting for an approval on GitLab": "GitLab에서 승인을 기다립니다",
+  "Waiting for the open threads on GitLab": "GitLab에서 끝나지 않은 대화를 기다립니다",
+  "a reviewer asked for changes on GitHub": "GitHub에서 리뷰어가 수정을 요청했습니다",
+  "a reviewer asked for changes on GitLab": "GitLab에서 리뷰어가 수정을 요청했습니다",
+  "an address has no name and no password in it": "주소에는 이름이나 비밀번호를 넣을 수 없습니다",
+  "an event needs an id that is the same every time": "이벤트에는 늘 같은 id가 있어야 합니다",
+  "git cannot sign in to the server of this repository. Try `git push` in it from a terminal once":
+    "git이 이 레포지토리의 서버에 로그인하지 못했습니다. 터미널에서 `git push`를 한 번 해 보세요",
+  "save GITLAB_TOKEN for the extension GitLab first": "먼저 GitLab 확장에 GITLAB_TOKEN을 저장하세요",
+  "the GitLab at {} has no project {}, or GITLAB_TOKEN may not see it":
+    "{}의 GitLab에 {} 프로젝트가 없거나, GITLAB_TOKEN으로 볼 수 없습니다",
+  "the `origin` of this repository is no address on a server": "이 레포지토리의 `origin`이 서버 주소가 아닙니다",
+  "the address of {} has to start with https://": "{} 주소는 https://로 시작해야 합니다",
+  'the example has no answer for "{} {}{}"': '예시에 "{} {}{}"의 응답이 없습니다',
+  'the example has no answer for "{}"': '예시에 "{}"의 응답이 없습니다',
+  "the merge request conflicts with {}. Doing the step that writes the code again brings it in":
+    "MR이 {} 브랜치와 충돌합니다. 코드를 쓰는 스텝을 다시 하면 합쳐집니다",
+  "the merge request has commits that were not approved here": "MR에 여기서 승인하지 않은 커밋이 있습니다",
+  "the merge request was closed on GitLab": "GitLab에서 MR이 닫혔습니다",
+  "the pull request conflicts with {}. Doing the step that writes the code again brings it in":
+    "PR이 {} 브랜치와 충돌합니다. 코드를 쓰는 스텝을 다시 하면 합쳐집니다",
+  "the pull request has commits that were not approved here": "PR에 여기서 승인하지 않은 커밋이 있습니다",
+  "the pull request was closed on GitHub": "GitHub에서 PR이 닫혔습니다",
+  "the way to merge is squash, merge or rebase": "병합 방식은 squash, merge, rebase 중 하나입니다",
+  "there is no merge request for this branch yet": "이 브랜치의 MR이 아직 없습니다",
+  "there is no merge request for this branch": "이 브랜치의 MR이 없습니다",
+  "there is no pull request for this branch yet": "이 브랜치의 PR이 아직 없습니다",
+  "there is no pull request for this branch": "이 브랜치의 PR이 없습니다",
+  'this extension has no "{}"': '이 확장에는 "{}"이 없습니다',
+  "this pipeline has no repository": "이 파이프라인에는 레포지토리가 없습니다",
+  "this repository is at {}, and the GitLab in the settings is {}":
+    "이 레포지토리는 {}에 있는데, 설정한 GitLab은 {}입니다",
+  "{} answered {}: {}": "{}에서 {} 응답이 왔습니다: {}",
+  "{} did not answer: {}": "{}에서 응답이 없습니다: {}",
+  "{} has moved on, and this project only merges what is based on it. Doing the step that writes the code again brings it in":
+    "{} 브랜치가 앞서 나갔고, 이 프로젝트는 최신 상태 위의 변경만 병합합니다. 코드를 쓰는 스텝을 다시 하면 합쳐집니다",
+  "{} is not installed": "{}이 설치되어 있지 않습니다",
+  "{} of {} checks are still running": "검사 {}개가 아직 돌고 있습니다 (모두 {}개)",
+  "{} sent the question on to {}. Is the address right, and the token valid?":
+    "{}에서 {}로 넘겨 보냈습니다. 주소와 토큰이 맞는지 확인하세요",
+  "{}.{} needs a method called {}": "{}.{}에 {} 메서드가 필요합니다",
 };

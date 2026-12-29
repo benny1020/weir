@@ -1,0 +1,100 @@
+api: 1
+name: gitlab
+version: 1.0.0
+title: GitLab
+description:
+  {
+    en: "Merge requests, pipelines and issues of gitlab.com or a GitLab of your own.",
+    ko: "gitlab.com이나 직접 운영하는 GitLab의 MR, 파이프라인, 이슈를 다룹니다.",
+  }
+run: [node, main.mjs]
+provides: [host]
+
+settings:
+  url:
+    {
+      type: string,
+      title: { en: "Address of GitLab", ko: "GitLab 주소" },
+      help:
+        {
+          en: "For one of your own: https://gitlab.example.com",
+          ko: "직접 운영하는 GitLab이면 그 주소: https://gitlab.example.com",
+        },
+      default: "https://gitlab.com",
+    }
+  GITLAB_TOKEN:
+    {
+      type: secret,
+      title: { en: "Access token", ko: "액세스 토큰" },
+      help:
+        {
+          en: "Made on GitLab under Preferences, Access tokens, with the scope api",
+          ko: "GitLab의 Preferences, Access tokens에서 api 범위로 만듭니다",
+        },
+    }
+
+triggers:
+  - id: issue
+    title: { en: "GitLab issue", ko: "GitLab 이슈" }
+    description: { en: "When an open issue gets a label", ko: "열린 이슈에 라벨이 붙으면" }
+    mode: poll
+    every: 5m
+    config:
+      project: { type: string, title: { en: "Project", ko: "프로젝트" }, help: group/name, required: true }
+      label: { type: string, title: { en: "Label", ko: "라벨" }, default: weir }
+    output:
+      number: { type: number }
+      title: { type: string }
+      body: { type: text }
+      url: { type: string }
+
+steps:
+  - id: pr
+    title: { en: "Open a merge request", ko: "MR 만들기" }
+    description:
+      {
+        en: "Pushes the branch and opens a draft, or updates the one that is there",
+        ko: "브랜치를 올리고 초안 MR을 엽니다. 이미 있으면 고칩니다",
+      }
+    changes_outside: true
+    config:
+      title:
+        {
+          type: string,
+          title: { en: "Title", ko: "제목" },
+          help: { en: "The title of the run when empty", ko: "비우면 업무 제목" },
+        }
+      draft: { type: boolean, title: { en: "Open as a draft", ko: "초안으로 열기" }, default: true }
+    output:
+      number: { type: number }
+      url: { type: string }
+  - id: checks
+    title: { en: "Wait for the pipeline", ko: "MR 검사 기다리기" }
+    description:
+      {
+        en: "Goes on when the GitLab pipeline of the merge request has passed",
+        ko: "MR의 GitLab 파이프라인이 통과하면 이어 갑니다",
+      }
+    config:
+      none_ok:
+        {
+          type: boolean,
+          title: { en: "Go on when the project has no pipeline", ko: "파이프라인이 없는 프로젝트면 그냥 이어 감" },
+          default: true,
+        }
+    output:
+      passed: { type: number }
+  - id: merge
+    title: { en: "Merge the merge request", ko: "MR 병합" }
+    description: { en: "Merges exactly the commit that was approved", ko: "승인한 그 커밋만 병합합니다" }
+    changes_outside: true
+    config:
+      method: { type: string, title: { en: "How", ko: "방식" }, enum: [squash, merge], default: squash }
+    output:
+      merged: { type: boolean }
+      url: { type: string }
+
+permissions:
+  network: ["${{ settings.url }}"]
+  secrets: [GITLAB_TOKEN]
+  commands: [git, ssh]

@@ -10,6 +10,7 @@ import { Button, Dialog, Diff, Empty, Labelled, Loading, Markdown, Menu, Path, T
 import { Outcome } from "../ui/Outcome";
 import { useRunMap } from "../ui/runMap";
 import { Again, Need, StopRun } from "./Dialogs";
+import { AsRule } from "./Rule";
 import { Talk } from "./Talk";
 
 /** One request to a person. What to decide comes first, the talk with the agent stands beside it. */
@@ -306,6 +307,7 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
                 {tab === "reviews" ? (
                   reviews.map((a) => (
                     <Reviews
+                      run={view}
                       key={a.step}
                       a={a.data}
                       name={nameOf(a.step)}
@@ -613,7 +615,17 @@ function Decisions({
   );
 }
 
-function Reviews({ a, name, onFile }: { a: Artifact; name: string; onFile?: (path: string) => void }) {
+export function Reviews({
+  a,
+  name,
+  run,
+  onFile,
+}: {
+  a: Artifact;
+  name: string;
+  run: RunView;
+  onFile?: (path: string) => void;
+}) {
   const list = a.reviews ?? [{ agent: name, verdict: a.verdict, conclusion: a.conclusion, findings: a.findings }];
   return (
     <section className="sect" style={{ gap: 12 }}>
@@ -653,6 +665,7 @@ function Reviews({ a, name, onFile }: { a: Artifact; name: string; onFile?: (pat
                   </button>
                 )}
               </span>
+              <AsRule text={f.text} run={run} />
             </div>
           ))}
         </div>
@@ -959,6 +972,7 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
             <>
               {!p.need && review ? (
                 <Reviews
+                  run={view}
                   a={review}
                   name={view.agents[step.agents?.[0]?.use ?? ""]?.name ?? name}
                   onFile={view.change?.actual ? setFile : undefined}

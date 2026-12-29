@@ -240,7 +240,7 @@ function KeyDialog({
         <input
           type="text"
           value={c.name}
-          placeholder={t("사내 게이트웨이", "Company gateway")}
+          placeholder={t("LLM 게이트웨이", "LLM gateway")}
           onChange={(e) => set("name", e.target.value)}
         />
       </Labelled>
@@ -279,7 +279,7 @@ function KeyDialog({
         <Lines
           mono
           value={Object.entries(c.models ?? {}).map(([a, b]) => `${a}=${b}`)}
-          placeholder={`${tool.models[0]}=company-model`}
+          placeholder={`${tool.models[0]}=my-model`}
           onSave={(v) =>
             set(
               "models",

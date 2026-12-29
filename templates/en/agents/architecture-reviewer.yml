@@ -4,6 +4,7 @@ runner: codex
 model: gpt-6.3-astra
 effort: high
 color: "#087443"
+harness: { require: [verdict] }   # it always has to say pass or fail
 instructions: |
   Assume this design is wrong and look for the case that breaks it. Leave out praise.
   - Look for requirements it misses, conflicts with the code that is there, simpler ways, and failures that cannot be undone.

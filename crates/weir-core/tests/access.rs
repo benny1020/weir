@@ -64,12 +64,12 @@ async fn the_way_to_the_model_is_changed_in_one_place() {
     assert_eq!(d.given(), ["|"], "the tool's own sign-in was mixed with a key");
 
     // One choice, and the same pipeline with the same agent goes the other way.
-    d.save("gate", json!({"models": {"claude-opus-5-6": "company-opus"}}), Some("top-secret-key")).await;
+    d.save("gate", json!({"models": {"claude-opus-5-6": "my-opus"}}), Some("top-secret-key")).await;
     d.choose("gate").await;
     let id = work().await;
     assert_eq!(d.given()[1], "top-secret-key|https://llm.example.com");
     let args = std::fs::read_to_string(d.tool.path().join("args")).unwrap();
-    assert!(args.contains("--model company-opus") && !args.contains("top-secret-key"), "{args}");
+    assert!(args.contains("--model my-opus") && !args.contains("top-secret-key"), "{args}");
     let paid = d.lab.core.db.rows("SELECT access, usd FROM spent WHERE run_id = ?1", [id]).unwrap();
     assert_eq!(paid, [json!({"access": "gate", "usd": 0.6})]);
 

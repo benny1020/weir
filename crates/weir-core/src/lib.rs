@@ -8,6 +8,8 @@ pub mod engine;
 pub mod expr;
 pub mod ext;
 pub mod git;
+pub mod guides;
+pub mod host;
 pub mod model;
 pub mod people;
 pub mod proc;

@@ -4,11 +4,12 @@ import { modelWord } from "../lib/crew";
 import { type Standing, asked, crewOf, stepStatus, waitWord } from "../lib/standing";
 import type { AgentRun, Json, RunView, Step, StepRun } from "../lib/types";
 import { said } from "../lib/said";
-import { clock, count, money, span, t } from "../lib/words";
+import { ago, clock, count, money, span, t } from "../lib/words";
 import { Icon, type IconName } from "../ui/icons";
 import { Outcome } from "../ui/Outcome";
 import { Button, Loading, Logs, Tabs } from "../ui/parts";
-import { Document } from "./Review";
+import { Document, Reviews } from "./Review";
+import { AsRule } from "./Rule";
 import { Face, Talk } from "./Talk";
 
 export type Tab = "talk" | "result" | "checks" | "told" | "log";
@@ -146,6 +147,7 @@ export function RunPane({
           })}
         </div>
       </section>
+      <Reasons v={v} />
       <section className="sect">
         <h3>{t("시간과 비용", "Time and cost")}</h3>
         <dl className="facts-list">
@@ -175,6 +177,30 @@ export function RunPane({
 }
 
 /** One step: the talk with its agent, what it handed in, and how that was checked. */
+/** What people said when they sent work back or went on in spite of something. */
+function Reasons({ v }: { v: RunView }) {
+  const list = v.record
+    .map((x) => ({ at: x.at, step: x.detail?.from ?? x.detail?.step, text: x.detail?.note ?? x.detail?.reason }))
+    .filter((x) => typeof x.text === "string" && x.text.trim());
+  if (!list.length) return null;
+  return (
+    <section className="sect">
+      <h3>{t("사람이 남긴 이유", "Reasons people gave")}</h3>
+      {list.map((x, i) => (
+        <div key={i} className="row" style={{ alignItems: "flex-start", fontSize: 13.5 }}>
+          <span className="grow" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            {x.text}
+            <span className="sub" style={{ display: "block" }}>
+              {[v.pipeline.steps.find((s) => s.id === x.step)?.name ?? x.step, ago(x.at)].filter(Boolean).join(", ")}
+            </span>
+          </span>
+          <AsRule text={x.text} run={v} />
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function StepPane({
   v,
   step,
@@ -368,7 +394,7 @@ export function StepPane({
             )}
             {cur?.status === "sleeping" && (
               <div className="note">
-                {cur.output?.reason || t("정한 시간까지 기다립니다", "Waiting for the set time")}
+                {said(cur.output?.reason ?? "") || t("정한 시간까지 기다립니다", "Waiting for the set time")}
                 {cur.wake_at && `, ${clock(cur.wake_at)}`}
               </div>
             )}
@@ -376,7 +402,12 @@ export function StepPane({
               <AgentLine key={a.id} a={a} v={v} />
             ))}
             {art && cur && !cur.stale ? (
-              <Document a={art.data} />
+              <>
+                <Document a={art.data} />
+                {(art.data.reviews ?? [art.data]).some((r: Json) => r.findings?.length) && (
+                  <Reviews a={art.data} name={step.name || step.id} run={v} />
+                )}
+              </>
             ) : (
               !agents.length &&
               !names.approval.length &&
@@ -484,11 +515,15 @@ const AgentLine = ({ a, v }: { a: AgentRun; v: RunView }) => {
           {x?.name ?? a.agent}
         </b>
         <span className="sub">
-          {modelWord(a.model)}
-          {x?.runner === "demo" ? t(", 시연", ", demo") : ""}
-          {a.rounds && a.rounds.length > 1
-            ? t(`, 하네스에서 ${a.rounds.length - 1}번 고침`, `, sent back ${a.rounds.length - 1}× by its harness`)
-            : ""}
+          {[
+            modelWord(a.model),
+            x?.runner === "demo" && t("시연", "demo"),
+            a.rounds &&
+              a.rounds.length > 1 &&
+              t(`하네스에서 ${a.rounds.length - 1}번 고침`, `sent back ${a.rounds.length - 1}× by its harness`),
+          ]
+            .filter(Boolean)
+            .join(", ")}
         </span>
       </span>
       {a.status === "running" ? (

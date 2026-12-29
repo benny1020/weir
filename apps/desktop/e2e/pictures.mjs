@@ -6,11 +6,12 @@ import { join } from "node:path";
 import gifenc from "gifenc";
 import { PNG } from "pngjs";
 import { open, until } from "./lib.mjs";
+import { fileURLToPath } from "node:url";
 
 const { GIFEncoder, quantize, nearestColorIndex } = gifenc;
 const english = process.argv.includes("--en");
 const wanted = process.argv.slice(2).filter((a) => !a.startsWith("--"));
-const out = join(new URL("../../..", import.meta.url).pathname, "docs/images", english ? "en" : "ko");
+const out = join(fileURLToPath(new URL("../../..", import.meta.url)), "docs/images", english ? "en" : "ko");
 mkdirSync(out, { recursive: true });
 const say = (ko, en) => (english ? en : ko);
 

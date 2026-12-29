@@ -1,9 +1,10 @@
 //! Settings, model connections and secrets.
 
 use std::collections::BTreeMap;
+use std::os::unix::fs::DirBuilderExt;
 use std::sync::Arc;
 
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -15,6 +16,7 @@ use crate::git;
 use crate::model::*;
 use crate::proc::Redact;
 use crate::runner::{self, tools};
+use crate::sandbox::expand;
 
 impl Core {
     /// Saves a connection, and its key apart from it in the secret store.
@@ -122,6 +124,7 @@ impl Core {
                 walls: &walls,
                 access: access.as_ref(),
                 secrets: BTreeMap::new(),
+                settings: Obj::new(),
                 limit: std::time::Duration::from_secs(90),
                 budget: Some(0.5),
                 cancel: &none,
@@ -157,7 +160,30 @@ impl Core {
     }
 
     pub(super) fn get_settings(&self) -> Result<Value> {
-        Ok(json!({"settings": self.ws.settings()?, "home": self.ws.home, "data": self.data}))
+        let own = self.own_trees();
+        Ok(json!({"settings": self.ws.settings()?, "home": self.ws.home, "data": self.data, "trees": own}))
+    }
+
+    /// Whether checkouts can be made in a folder that somebody has chosen for them.
+    fn may_hold_trees(&self, chosen: &str) -> Result<()> {
+        if chosen.is_empty() {
+            return Ok(());
+        }
+        let dir = expand(chosen);
+        if !dir.is_absolute() {
+            bail!("write the whole path of the folder, or one that begins with `~/`")
+        }
+        if !self.apart(&dir) {
+            bail!("choose a folder for the checkouts alone. Everything in it is closed to other runs")
+        }
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+        if git::git(&dir, &["rev-parse", "--show-toplevel"]).is_ok() {
+            bail!("this folder is in a Git repository. Choose one outside of it")
+        }
+        let probe = dir.join(".weir");
+        std::fs::write(&probe, "").with_context(|| format!("nothing can be written to {}", dir.display()))?;
+        let _ = std::fs::remove_file(probe);
+        Ok(())
     }
 
     /// Connections and folders in development have their own calls and are kept as they were.
@@ -165,10 +191,15 @@ impl Core {
         let mut s: Settings = serde_json::from_value(p.0["settings"].clone())?;
         git::globs(&s.protected)?;
         let old = self.ws.settings()?;
+        if s.trees != old.trees {
+            self.may_hold_trees(&s.trees)?
+        }
         s.connections = old.connections;
         s.access = old.access;
         s.develop = old.develop;
+        s.extensions = old.extensions;
         self.ws.save_settings(&s)?;
+        self.make_room(&s);
         Ok(json!({}))
     }
 }

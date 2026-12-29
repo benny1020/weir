@@ -9,6 +9,7 @@ import { InboxPage } from "./pages/Inbox";
 import { PipelinesPage } from "./pages/Pipelines";
 import { RepositoryPage } from "./pages/Repositories";
 import { ReviewPage } from "./pages/Review";
+import { RuleDialog } from "./pages/Rule";
 import { RunPage } from "./pages/Run";
 import { RunsPage } from "./pages/Runs";
 import { SettingsPage } from "./pages/Settings";
@@ -44,8 +45,8 @@ window.addEventListener("focus", () => {
   missed = null;
 });
 listen((e) => {
-  if (e.type === "notify" && e.desktop !== false && !document.hasFocus())
-    missed = { title: e.title, to: () => go(e.wait ? "inbox" : "runs", e.wait ?? e.run!) };
+  const open = () => (e.pipeline ? go("pipelines", e.pipeline) : go(e.wait ? "inbox" : "runs", e.wait ?? e.run!));
+  if (e.type === "notify" && e.desktop !== false && !document.hasFocus()) missed = { title: e.title, to: open };
   if (
     e.type !== "notify" ||
     e.desktop === false ||
@@ -58,14 +59,18 @@ listen((e) => {
   const n = new Notification(e.title, {
     body:
       e.kind === "waiting"
-        ? t("결정을 기다립니다", "Waiting for you")
-        : e.kind === "failed"
-          ? t("실패했습니다", "Failed")
-          : t("끝났습니다", "Finished"),
+        ? e.wait
+          ? t("결정을 기다립니다", "Waiting for you")
+          : t("다른 곳에서 할 일을 기다립니다", "Waits for something elsewhere")
+        : e.kind === "trigger"
+          ? t("새 일을 가져오지 못하고 있습니다", "New work cannot be fetched")
+          : e.kind === "failed"
+            ? t("실패했습니다", "Failed")
+            : t("끝났습니다", "Finished"),
   });
   n.onclick = () => {
     window.focus();
-    go(e.wait ? "inbox" : "runs", e.wait ?? e.run!);
+    open();
   };
 });
 
@@ -178,6 +183,7 @@ export function App() {
         <Nav to="settings" icon="gear" name={t("설정", "Settings")} on={page === "settings"} />
       </nav>
       <main className="main">{(pages[page] ?? pages.inbox)()}</main>
+      <RuleDialog />
       <Toasts />
     </div>
   );

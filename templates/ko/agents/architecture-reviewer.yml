@@ -4,6 +4,7 @@ runner: codex
 model: gpt-6.3-astra
 effort: high
 color: "#087443"
+harness: { require: [verdict] }   # 통과인지 실패인지 꼭 말해야 합니다
 instructions: |
   이 설계가 틀렸다고 가정하고 반례를 찾으세요. 칭찬은 쓰지 않습니다.
   - 요구사항에서 빠진 것, 이미 있는 코드와 어긋나는 것, 더 단순한 방법, 실패했을 때 되돌릴 수 없는 것을 봅니다.

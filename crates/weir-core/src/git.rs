@@ -4,10 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::proc::path_var;
 
@@ -47,6 +49,8 @@ fn with_index(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String>
     }
     let out = cmd
         .args(["-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
+        // Tidying up a large repository takes long and would get in the way of the runs beside this one.
+        .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
         .args(args)
         .env("PATH", path_var())
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -76,8 +80,10 @@ pub fn head(dir: &Path) -> Result<String> {
     git(dir, &["rev-parse", "HEAD"])
 }
 
-/// Only ASCII letters and digits from the title; the run number keeps it unique.
-pub fn branch(run: i64, title: &str) -> String {
+/// The number of the run and what is ASCII of its title. Runs are counted on every computer, so two people both have a
+/// run 12, and both push to the same server. `began` is when the run was made and tells them apart.
+pub fn branch(run: i64, title: &str, began: &str) -> String {
+    let mark: String = Sha256::digest(format!("{run} {began}"))[..3].iter().map(|b| format!("{b:02x}")).collect();
     let mut slug = String::new();
     for c in title.chars() {
         if c.is_ascii_alphanumeric() {
@@ -91,7 +97,8 @@ pub fn branch(run: i64, title: &str) -> String {
     }
     let slug = slug.trim_matches('-');
     // Digits alone, left over from a title in another alphabet, say nothing.
-    if !slug.contains(|c: char| c.is_ascii_alphabetic()) { format!("weir/{run}") } else { format!("weir/{run}-{slug}") }
+    let slug = if slug.contains(|c: char| c.is_ascii_alphabetic()) { format!("-{slug}") } else { String::new() };
+    format!("weir/{run}{slug}-{mark}")
 }
 
 /// Whether a branch can be called that. The name comes from a file that others may have written, and must not become an
@@ -101,10 +108,33 @@ pub fn is_branch(name: &str) -> bool {
 }
 
 /// Gets the newest state of a branch from the remote, if there is one. False when that could not be reached.
+///
+/// Two at the same time would stop each other, and one of them would go on from an old state without anybody knowing. So
+/// they wait for each other, and whoever has waited takes what was fetched in the meantime.
 pub fn fetch(repo: &Path, name: &str) -> bool {
+    type Last = Arc<Mutex<Option<(Instant, bool)>>>;
+    static ALL: OnceLock<Mutex<HashMap<(PathBuf, String), Last>>> = OnceLock::new();
+    let asked = Instant::now();
     let remote = git(repo, &["remote"]).unwrap_or_default();
-    let get = || git(repo, &["fetch", "--quiet", "origin", &format!("refs/heads/{name}")]);
-    !remote.lines().any(|r| r == "origin") || (is_branch(name) && get().is_ok())
+    if !remote.lines().any(|r| r == "origin") {
+        return true;
+    }
+    if !is_branch(name) {
+        return false;
+    }
+    let at = (repo.canonicalize().unwrap_or_else(|_| repo.into()), name.to_string());
+    let last =
+        ALL.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(at).or_default().clone();
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((began, went)) = *last
+        && began >= asked
+    {
+        return went;
+    }
+    let began = Instant::now();
+    let went = git(repo, &["fetch", "--quiet", "origin", &format!("refs/heads/{name}")]).is_ok();
+    *last = Some((began, went));
+    went
 }
 
 /// The commit a run starts from: the remote's copy of the base branch when there is one.
@@ -169,12 +199,34 @@ pub fn on_no_branch(dir: &Path) -> bool {
         .is_ok_and(|h| !h.starts_with("ref:"))
 }
 
+/// What the folder of a checkout is called once nobody needs it.
+const GONE: &str = "gone-";
+
+/// It is out of the way at once. Deleting what was installed in it can take long, and nobody else waits for that.
 pub fn remove_worktree(repo: &Path, dir: &Path) {
-    let turn = turns(repo);
-    let _mine = turn.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]);
-    let _ = std::fs::remove_file(pin(dir));
+    let gone = dir.with_file_name(format!("{GONE}{}", uuid::Uuid::now_v7()));
+    let moved = std::fs::rename(dir, &gone).is_ok();
+    {
+        let turn = turns(repo);
+        let _mine = turn.lock().unwrap_or_else(|e| e.into_inner());
+        if !moved {
+            let _ = git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]);
+        }
+        let _ = git(repo, &["worktree", "prune"]);
+        let _ = std::fs::remove_file(pin(dir));
+    }
     let _ = std::fs::remove_dir_all(given(dir));
+    let _ = std::fs::remove_dir_all(gone);
+}
+/// What was still being deleted when the app closed.
+pub fn sweep(trees: &Path) {
+    for e in std::fs::read_dir(trees).into_iter().flatten().flatten() {
+        // The folder can be one that somebody keeps other things in.
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.strip_prefix(GONE).is_some_and(|id| uuid::Uuid::try_parse(id).is_ok()) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 /// Back to exactly how the tree was at `sha`, dropping whatever a stopped step left, repositories of its own too.
@@ -190,18 +242,17 @@ pub fn contains(repo: &Path, base: &str, work: &str) -> bool {
     tree.is_some() && both.as_deref().and_then(|t| t.lines().next()) == tree.as_deref()
 }
 
-/// Brings `other` into what is checked out, but only when the two do not go together. Then they are committed with
-/// the marks of the conflict in them, for an agent to resolve. Returns the files they are in.
-pub fn merge_conflict(dir: &Path, other: &str, message: &str) -> Result<Vec<String>> {
-    let _ = git(dir, &["merge", "--no-commit", "--no-ff", "--quiet", other]);
+/// Brings `other` into what is checked out. Where the two do not go together, the marks of the conflict are committed
+/// with them, for an agent to resolve. Returns the files they are in, or nothing when Git would not begin to merge.
+pub fn bring_in(dir: &Path, other: &str, message: &str) -> Result<Option<Vec<String>>> {
+    let merged = git(dir, &["merge", "--no-commit", "--no-ff", "--quiet", other]);
     let files = git(dir, &["diff", "--name-only", "--diff-filter=U"])?;
-    if files.is_empty() {
-        // GitHub merges those without help.
+    if merged.is_err() && files.is_empty() {
         git(dir, &["reset", "--hard", "--quiet"])?;
-        return Ok(vec![]);
+        return Ok(None);
     }
     commit_all(dir, message)?;
-    Ok(files.lines().map(String::from).collect())
+    Ok(Some(files.lines().map(String::from).collect()))
 }
 
 /// Which of these files still have the marks of a conflict in them.
@@ -214,7 +265,9 @@ pub fn unresolved(dir: &Path, files: &[String]) -> Vec<String> {
 /// Commit everything. Returns the new head, or the old one when nothing changed.
 pub fn commit_all(dir: &Path, message: &str) -> Result<String> {
     git(dir, &["add", "-A"])?;
-    if git(dir, &["diff", "--cached", "--quiet"]).is_ok() {
+    // A merge is worth writing down also when both sides did the very same.
+    let merging = git(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).is_ok();
+    if !merging && git(dir, &["diff", "--cached", "--quiet"]).is_ok() {
         return head(dir);
     }
     let who = git(dir, &["config", "user.email"]).unwrap_or_default();
@@ -412,17 +465,45 @@ pub fn restore(dir: &Path, from: &str, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// `owner/name` when the remote is on GitHub.
-pub fn github(repo: &Path) -> Option<String> {
-    let url = git(repo, &["remote", "get-url", "origin"]).ok()?;
-    let rest = url
-        .split_once("github.com")
-        .or_else(|| url.split_once("github."))?
-        .1
-        .trim_start_matches(|c: char| c != '/' && c != ':')
-        .trim_start_matches(['/', ':']);
-    let mut p = rest.trim_end_matches('/').trim_end_matches(".git").split('/');
-    Some(format!("{}/{}", p.next()?, p.next()?))
+/// Where a repository was cloned from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Origin {
+    /// The name of the server, without a port.
+    pub server: String,
+    /// `owner/name`, or more folders than that on GitLab.
+    pub project: String,
+}
+/// A folder on this computer is no origin that has a server. The pages ask for this all the time, so it is asked again
+/// only when one of the files that say it has changed.
+pub fn origin(repo: &Path) -> Option<Origin> {
+    type Stamp = [Option<(SystemTime, u64)>; 2];
+    type Seen = HashMap<PathBuf, (Stamp, Option<Origin>)>;
+    static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
+    let stamp = |p: PathBuf| std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    let now = [stamp(repo.join(".git/config")), stamp(crate::sandbox::expand("~/.gitconfig"))];
+    let seen = SEEN.get_or_init(Default::default);
+    if let Some((then, found)) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(repo)
+        && now[0].is_some()
+        && *then == now
+    {
+        return found.clone();
+    }
+    let found = git(repo, &["remote", "get-url", "origin"]).ok().and_then(|url| read_origin(&url));
+    seen.lock().unwrap_or_else(|e| e.into_inner()).insert(repo.into(), (now, found.clone()));
+    found
+}
+/// `https://server/a/b.git`, `ssh://git@server:22/a/b` or `git@server:a/b.git`.
+fn read_origin(url: &str) -> Option<Origin> {
+    let (server, project) = match url.split_once("://") {
+        Some(("file", _)) => return None,
+        Some((_, rest)) => rest.split_once('/')?,
+        None => url.split_once(':').filter(|(server, _)| !server.contains('/'))?,
+    };
+    let server = server.rsplit('@').next()?;
+    let server = if server.starts_with('[') { server } else { server.split(':').next()? };
+    let project = project.trim_matches('/').trim_end_matches(".git");
+    (!server.is_empty() && !project.is_empty())
+        .then(|| Origin { server: server.to_lowercase(), project: project.to_string() })
 }
 
 pub fn show(repo: &Path, sha: &str, path: &str) -> Option<String> {
@@ -479,9 +560,35 @@ mod tests {
 
     #[test]
     fn branch_names_are_safe_for_any_title() {
-        assert_eq!(branch(7, "Fix: login & session expiry"), "weir/7-fix-login-session-expiry");
-        assert_eq!(branch(7, "주문 취소 사유"), "weir/7");
-        assert_eq!(branch(7, "--upload-pack=x ../../etc"), "weir/7-upload-pack-x-etc");
+        let without_mark = |title: &str| {
+            let b = branch(7, title, "2026-01-01T00:00:00.000Z");
+            assert!(is_branch(&b), "{b}");
+            b.rsplit_once('-').unwrap().0.to_string()
+        };
+        assert_eq!(without_mark("Fix: login & session expiry"), "weir/7-fix-login-session-expiry");
+        assert_eq!(without_mark("주문 취소 사유"), "weir/7");
+        assert_eq!(without_mark("--upload-pack=x ../../etc"), "weir/7-upload-pack-x-etc");
+        // The seventh run of somebody else is another branch, and the same run always has the same one.
+        let at = |began: &str| branch(7, "주문 취소 사유", began);
+        assert_ne!(at("2026-01-01T00:00:00.000Z"), at("2026-01-01T00:00:00.001Z"));
+        assert_eq!(at("2026-01-01T00:00:00.000Z"), at("2026-01-01T00:00:00.000Z"));
+    }
+
+    #[test]
+    fn an_origin_is_read_however_it_is_written() {
+        let at = |server: &str, project: &str| Some(Origin { server: server.into(), project: project.into() });
+        for (url, want) in [
+            ("https://github.com/acme/shop.git", at("github.com", "acme/shop")),
+            ("https://me:pass@Code.Example.com:8443/a/b/shop/", at("code.example.com", "a/b/shop")),
+            ("git@gitlab.example.com:a/b/shop.git", at("gitlab.example.com", "a/b/shop")),
+            ("ssh://git@gitlab.example.com:2222/a/shop", at("gitlab.example.com", "a/shop")),
+            ("/srv/git/github.com/shop.git", None),
+            ("file:///srv/git/shop.git", None),
+            ("../shop", None),
+            ("https://github.com/", None),
+        ] {
+            assert_eq!(read_origin(url), want, "{url}");
+        }
     }
 
     #[test]
@@ -492,6 +599,36 @@ mod tests {
             assert!(inside(d.path(), bad).is_none(), "{bad}");
         }
         assert!(inside(d.path(), "docs/plans/1.md").unwrap().ends_with("docs/plans/1.md"));
+    }
+
+    #[test]
+    fn what_others_did_is_brought_in_or_left_alone() {
+        let d = repo();
+        let start = head(d.path()).unwrap();
+        let at = |name: &str, text: &str| std::fs::write(d.path().join(name), text).unwrap();
+        let commit = |on: &str, from: &str, files: &[(&str, &str)]| {
+            git(d.path(), &["checkout", "-q", "-B", on, from]).unwrap();
+            files.iter().for_each(|(n, t)| at(n, t));
+            commit_all(d.path(), on).unwrap()
+        };
+        let theirs = commit("theirs", &start, &[("a.txt", "theirs\n"), ("b.txt", "new\n")]);
+        // The same lines on both sides.
+        commit("mine", &start, &[("a.txt", "mine\n")]);
+        assert_eq!(bring_in(d.path(), &theirs, "m").unwrap(), Some(vec!["a.txt".to_string()]));
+        assert!(holds(d.path(), &theirs));
+        // Other files.
+        commit("mine", &start, &[("c.txt", "mine\n")]);
+        assert_eq!(bring_in(d.path(), &theirs, "m").unwrap(), Some(vec![]));
+        assert!(holds(d.path(), &theirs) && d.path().join("b.txt").exists() && d.path().join("c.txt").exists());
+        // The very same change.
+        commit("mine", &start, &[("a.txt", "theirs\n"), ("b.txt", "new\n")]);
+        assert_eq!(bring_in(d.path(), &theirs, "m").unwrap(), Some(vec![]));
+        assert!(holds(d.path(), &theirs), "it is still not based on what others did");
+        // Something lies in the way that Git does not know.
+        let mine = commit("mine", &start, &[("c.txt", "mine\n")]);
+        at("b.txt", "nobody has committed this\n");
+        assert_eq!(bring_in(d.path(), &theirs, "m").unwrap(), None);
+        assert_eq!(head(d.path()).unwrap(), mine);
     }
 
     #[test]
@@ -649,5 +786,17 @@ mod tests {
             wrote.unwrap()
         });
         assert_eq!(changed(&tree, &sha).unwrap().len(), 25);
+    }
+
+    #[test]
+    fn only_what_weir_left_is_swept() {
+        let d = tempfile::tempdir().unwrap();
+        let ours = format!("{GONE}{}", uuid::Uuid::now_v7());
+        for name in [ours.as_str(), "gone-family-photos", "gone-", "1"] {
+            std::fs::create_dir(d.path().join(name)).unwrap();
+        }
+        sweep(d.path());
+        assert!(!d.path().join(&ours).exists());
+        assert!(["gone-family-photos", "gone-", "1"].iter().all(|n| d.path().join(n).exists()));
     }
 }

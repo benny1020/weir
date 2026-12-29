@@ -20,6 +20,8 @@ mod runs;
 mod settings;
 mod setup;
 
+pub use setup::BUNDLED;
+
 pub const TEMPLATES: &str = include_str!("../../../templates/index.json");
 
 /// The parameters of one call.
@@ -110,7 +112,7 @@ impl Core {
 
             "repositories.list" => Ok(self.list_repositories()),
             "repositories.get" => self.repository_view(p.s("id")?),
-            "repositories.inspect" => repositories::inspect(p.s("path")?),
+            "repositories.inspect" => self.inspect_repository(p.s("path")?),
             "repositories.save" => self.save_repository(&p),
             "rules.list" => Ok(self.list_rules()),
             "rules.save" => self.ws.save_doc(p.s("file")?, p.s("text")?).map(done),
@@ -122,6 +124,7 @@ impl Core {
             "extensions.install" => self.install_extension(p.s("dir")?),
             "extensions.develop" => self.develop_extension(p.s("dir")?),
             "extensions.undevelop" => self.undevelop(p.s("name")?).map(done),
+            "extensions.settings" => self.save_extension_settings(&p),
             "extensions.try" => self.try_out(&p).await,
 
             "connections.save" => self.save_connection(&p),
@@ -130,6 +133,7 @@ impl Core {
             "connections.list" => self.list_connections(),
             "connections.probe" => Ok(self.probe_tools().await),
             "connections.test" => self.try_model(&p).await,
+            "secrets.missing" => self.unsaved(&p),
             "secrets.list" => Ok(self.list_secrets()),
             "secrets.set" => self.set_secret(p.s("name")?, p.s("value")?).map(done),
             "secrets.delete" => self.secrets.delete(p.s("name")?).map(done),

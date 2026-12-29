@@ -10,6 +10,7 @@ use super::text::brief;
 use super::trouble::{classify, other};
 use super::{AgentJob, Done, Note, Trouble};
 use crate::proc::{self, End, Job, Stream};
+use crate::sandbox::Room;
 
 /// What to start for a job.
 #[derive(Default)]
@@ -40,7 +41,7 @@ pub(super) async fn run<T: Cli + Send>(job: AgentJob<'_>) -> Result<Done, Troubl
     let work = Job {
         argv: start.argv,
         dir: job.walls.tree.clone(),
-        env: start.env,
+        env: job.walls.room.iter().flat_map(Room::env).chain(start.env).collect(),
         stdin: start.stdin.into_bytes(),
         limit: job.limit,
         track: job.track,

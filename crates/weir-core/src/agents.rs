@@ -12,9 +12,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::access::{self, Access};
 use crate::check::mcp_secrets;
-use crate::engine::{Core, Outcome, State};
+use crate::engine::{Core, Line, Outcome, State};
 use crate::expr::{self, text};
 use crate::git;
+use crate::guides;
 use crate::model::*;
 use crate::proc::{End, Redact};
 use crate::prompt::{self, Part};
@@ -86,27 +87,102 @@ pub fn is_test(path: &str) -> bool {
         || name.ends_with("tests.java")
         || name.ends_with("test.kt")
 }
+/// The name of a file in small letters, and the folders above it. Some tools read `Makefile`, `makefile` and others.
+fn named(path: &str) -> (String, Vec<String>) {
+    let mut parts: Vec<String> = path.to_lowercase().split('/').map(String::from).collect();
+    (parts.pop().unwrap_or_default(), parts)
+}
+/// Files that say which code of others comes in, and how it is built. A line in them can bring in a whole program.
+pub fn brings_in(path: &str) -> bool {
+    const NAMES: [&str; 47] = [
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "bun.lock",
+        "bun.lockb",
+        ".npmrc",
+        ".yarnrc.yml",
+        "deno.json",
+        "deno.jsonc",
+        "deno.lock",
+        "cargo.lock",
+        "build.rs",
+        "rust-toolchain",
+        "rust-toolchain.toml",
+        "go.mod",
+        "go.sum",
+        "uv.lock",
+        "poetry.lock",
+        "setup.py",
+        "pipfile",
+        "pipfile.lock",
+        "gemfile",
+        "gemfile.lock",
+        "gradle.properties",
+        "gradle.lockfile",
+        "gradle-wrapper.properties",
+        "gradlew",
+        "gradlew.bat",
+        "libs.versions.toml",
+        "mvnw",
+        "mvnw.cmd",
+        "package.swift",
+        "package.resolved",
+        "podfile",
+        "podfile.lock",
+        "composer.json",
+        "composer.lock",
+        "pubspec.yaml",
+        "pubspec.lock",
+        "mix.exs",
+        "mix.lock",
+        "directory.packages.props",
+        "directory.build.props",
+        "packages.lock.json",
+        "cmakelists.txt",
+    ];
+    let (name, above) = named(path);
+    NAMES.contains(&name.as_str())
+        || ["dockerfile", "containerfile", "docker-compose", "compose."].iter().any(|m| name.starts_with(m))
+        || (name.starts_with("requirements") && name.ends_with(".txt"))
+        || [".csproj", ".gemspec", ".gradle", ".gradle.kts", ".sbt", ".cmake"].iter().any(|end| name.ends_with(end))
+        || above.iter().any(|d| ["buildsrc", ".mvn"].contains(&d.as_str()))
+}
 /// Files that decide what the checks do.
 pub fn steers_checks(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    matches!(
-        name,
-        "package.json"
-            | "Makefile"
-            | "justfile"
-            | "pytest.ini"
-            | "pyproject.toml"
-            | "tox.ini"
-            | "setup.cfg"
-            | "build.gradle"
-            | "build.gradle.kts"
-            | "pom.xml"
-            | "Cargo.toml"
-            | "tsconfig.json"
-            | ".eslintrc"
-            | ".eslintrc.json"
-            | ".eslintrc.js"
-    ) || ["jest.config.", "vitest.config.", "eslint.config.", "playwright.config."].iter().any(|m| name.starts_with(m))
+    const NAMES: [&str; 22] = [
+        "package.json",
+        "makefile",
+        "gnumakefile",
+        "justfile",
+        "taskfile.yml",
+        "taskfile.yaml",
+        "rakefile",
+        "jenkinsfile",
+        "azure-pipelines.yml",
+        "bitbucket-pipelines.yml",
+        "pytest.ini",
+        "conftest.py",
+        "noxfile.py",
+        "pyproject.toml",
+        "tox.ini",
+        "setup.cfg",
+        "build.gradle",
+        "build.gradle.kts",
+        "pom.xml",
+        "cargo.toml",
+        "tsconfig.json",
+        ".pre-commit-config.yaml",
+    ];
+    let (name, above) = named(path);
+    NAMES.contains(&name.as_str())
+        // `vite.config.ts`, `jest.config.js`, `eslint.config.mjs`: code that runs before any test does.
+        || name.contains(".config.")
+        || name.starts_with(".eslintrc")
+        || name.ends_with(".mk")
+        || above.iter().any(|d| [".circleci", ".github", ".husky", ".cargo"].contains(&d.as_str()))
 }
 
 impl Core {
@@ -273,8 +349,7 @@ impl Core {
         agent: &Agent,
         base: Option<&str>,
     ) -> Result<Vec<Part>> {
-        let mut parts =
-            vec![Part::new("rules", "Weir", prompt::rules(&agent.name, &snap.settings.language, step.writes_code()))];
+        let mut parts = vec![Part::new("rules", "Weir", prompt::rules(&agent.name, &snap.settings.language, step))];
         let repo = snap.repository.as_ref();
         let mut add = |layer, name: &str, t: &str| {
             if !t.trim().is_empty() {
@@ -282,7 +357,18 @@ impl Core {
             }
         };
         add("team", "Team rules", &snap.settings.instructions);
+        let mut heard = vec![];
         if let Some(r) = repo {
+            if let Some(b) = base {
+                let guides = guides::of(&crate::sandbox::expand(&r.path), b);
+                for (file, text) in &guides.read {
+                    add("repository", file, text)
+                }
+                if !guides.below.is_empty() {
+                    add("repository", "Rules of folders", &guides::of_folders(&guides.below))
+                }
+                heard.extend(guides.read.into_iter().map(|(f, _)| f));
+            }
             add("repository", &r.name, &r.instructions)
         }
         add("pipeline", &snap.pipeline.name, &snap.pipeline.instructions);
@@ -298,7 +384,9 @@ impl Core {
             ("step", &agent.context[own..]),
         ];
         for (layer, list) in lists {
-            for c in list {
+            for c in
+                list.iter().filter(|c| layer != "repository" || !c.file.as_ref().is_some_and(|f| heard.contains(f)))
+            {
                 let body =
                     match (&c.text, &c.file, &c.url) {
                         (Some(t), ..) => t.clone(),
@@ -409,7 +497,7 @@ impl Core {
     ) -> Result<Result<Value, Trouble>> {
         let (id, agent) = (s.run["id"].as_i64().unwrap(), self.placed(s.snap, u)?);
         let _seat = tokio::select! {
-            x = self.agents.acquire() => x?,
+            x = self.seat() => x?,
             _ = s.token.cancelled() => return Ok(Err(Trouble::Cancelled)),
         };
         let system = prompt::system(&self.layers(s.snap, s.step, u, &agent, s.run["base_sha"].as_str()).await?);
@@ -420,7 +508,7 @@ impl Core {
             if cmd.trim().is_empty() {
                 continue;
             }
-            let (end, tail) = self.command(s.run, s.snap, cmd, BTreeMap::new(), 15.0, s.sr, &source, s.token).await?;
+            let (end, tail) = self.command(s.run, s.snap, Line::new(cmd, &source), s.sr, s.token).await?;
             if end == End::Cancelled {
                 return Ok(Err(Trouble::Cancelled));
             }
@@ -594,8 +682,13 @@ impl Core {
             Some((x, _)) => Some(self.ws.extension(x, s.snap.ext.get(x).map_or("dev", |v| v))?),
             None => None,
         };
+        let mut settings = Obj::new();
         if let Some(x) = &ext {
-            secrets.extend(self.ext_secrets(&x.manifest, &Obj::new(), &BTreeMap::new()))
+            secrets.extend(self.ext_secrets(&x.manifest, &Obj::new(), &BTreeMap::new()));
+            settings = match self.ws.values(&x.manifest) {
+                Ok(s) => s,
+                Err(why) => return Ok(Err(Trouble::Other(why.to_string()))),
+            }
         }
         let hide = Redact::new(secrets.values().cloned().chain(access.endpoint().map(|e| e.key.into())));
         let walls = self.walls(s.run, s.snap);
@@ -619,6 +712,7 @@ impl Core {
                 walls: &walls,
                 access: access.as_ref(),
                 secrets,
+                settings,
                 limit: Duration::from_secs_f64((minutes * 60.0).clamp(5.0, 86_400.0)),
                 budget: q.limits.and_then(|l| l.cost_usd),
                 cancel: s.token,
@@ -800,9 +894,14 @@ impl Core {
                 paths = changed.into_iter().map(|c| c.path).collect();
             }
         }
-        for r in &h.require {
+        let mut require = h.require.clone();
+        if s.step.judges() && !require.iter().any(|r| r == "verdict") {
+            require.push("verdict".into())
+        }
+        for r in &require {
             let empty = match &result[r] {
                 Value::Array(a) => a.is_empty(),
+                Value::String(t) if r == "verdict" => !["pass", "fail"].contains(&t.as_str()),
                 Value::String(t) => t.trim().is_empty(),
                 _ => true,
             };
@@ -813,10 +912,16 @@ impl Core {
                 "checks" => ("확인한 것", "checks"),
                 "files" => ("파일", "files"),
                 "decisions" => ("정할 것", "choices"),
+                "verdict" => ("판정", "verdict"),
                 x => (x, x),
             };
-            let detail =
-                if empty { format!("`{r}` is empty. This agent always has to fill it in.") } else { "".into() };
+            let detail = match (empty, r.as_str()) {
+                (false, _) => "".into(),
+                (_, "verdict") => {
+                    "This is a review. Say `pass` or `fail` in `verdict`: without one of them nobody can go on.".into()
+                }
+                _ => format!("`{r}` is empty. This agent always has to fill it in."),
+            };
             let name = say(&format!("{ko} 항목을 채움"), &format!("The {en} part is filled in"));
             // Marked, because a pull request is no place to say that a form was filled in.
             out.push(json!({"name": name, "ok": !empty, "detail": detail, "part": true}));
@@ -839,8 +944,9 @@ impl Core {
                 if cmd.trim().is_empty() {
                     continue;
                 }
-                let (end, tail) =
-                    self.command(s.run, s.snap, &cmd, env.clone(), 15.0, s.sr, &agent.name, s.token).await?;
+                let (end, tail) = self
+                    .command(s.run, s.snap, Line { env: env.clone(), ..Line::new(&cmd, &agent.name) }, s.sr, s.token)
+                    .await?;
                 let wrong = match end {
                     End::Exit(0) => None,
                     End::Timeout => Some(format!("`{cmd}` did not finish within 15 minutes\n{tail}")),
@@ -862,6 +968,24 @@ impl Core {
 fn snap_allow(s: &Scene, u: &AgentUse) -> Vec<String> {
     s.snap.agents.get(&u.uses).map(|a| a.harness.allow_paths.clone()).unwrap_or_default()
 }
+
+/// What `steps.<id>.output` of an agent has: the parts of its result, and what Weir adds to them.
+pub const RESULT: [&str; 14] = [
+    "title",
+    "conclusion",
+    "body",
+    "decisions",
+    "risks",
+    "checks",
+    "files",
+    "questions",
+    "findings",
+    "verdict",
+    "reviews",
+    "saved",
+    "observed",
+    "overruled",
+];
 
 /// Make sure every part of a result is there, whatever the runner gave.
 pub fn tidy(mut v: Value) -> Value {

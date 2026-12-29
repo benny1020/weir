@@ -30,13 +30,13 @@ steps:
   - id: pr
     name: PR 만들기
     group: 검사
-    use: github/pr@1
-    when: ${{ repository.github }}
+    use: host/pr@1
+    when: ${{ repository.host }}
   - id: checks
     name: CI
     group: 검사
-    use: github/checks@1
-    when: ${{ repository.github }}
+    use: host/checks@1
+    when: ${{ repository.host }}
     on_fail: { back_to: prototype, max: 2 }
   - id: deep-review
     name: 병렬 리뷰와 보안
@@ -55,5 +55,5 @@ steps:
   - id: merge
     name: 병합
     group: 공개
-    use: github/merge@1
-    when: ${{ repository.github }}
+    use: host/merge@1
+    when: ${{ repository.host }}

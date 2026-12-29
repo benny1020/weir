@@ -301,6 +301,7 @@ impl Core {
                     )
                     .map_err(Into::into)
                 })?;
+                self.room(id).clear();
             }
             ("question", "answer") => {
                 let mut said = vec![];
@@ -529,6 +530,7 @@ impl Core {
             )?;
             audit(t, Some(run), &me(), "stop", json!({}))
         })?;
+        self.room(run).clear();
         self.changed(run);
         Ok(())
     }
@@ -670,9 +672,9 @@ impl Core {
             w["kind"] == "failed" && p["need"].is_null() && p["broke"] != true && w["step"] != step.id.as_str()
         });
         if let (Some(w), true) = (no, how != Redo::Start) {
-            let who = snap.pipeline.steps.iter().find(|s| w["step"] == s.id.as_str()).map_or("", |s| s.title());
-            let why = format!("{who} ({}):\n{}", text(&w["step"]), text(&w["payload"]["message"]));
-            st.feedback.entry(step.id.clone()).or_default().push(why)
+            let who = snap.pipeline.steps.iter().find(|s| w["step"] == s.id.as_str());
+            let why = who.map(|s| crate::prompt::sent_back(s, &text(&w["payload"]["message"])));
+            st.feedback.entry(step.id.clone()).or_default().extend(why)
         }
         if let (Some(_), Some(repo)) = (&merged, &snap.repository) {
             st.feedback.entry(step.id.clone()).or_default().push(format!(
