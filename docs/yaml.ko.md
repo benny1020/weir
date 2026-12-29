@@ -7,11 +7,11 @@
 ```
 ~/Weir/
   AGENTS.md, CLAUDE.md          Claude Code와 Codex가 읽는 안내서. Weir가 씁니다
-  weir.yml                      이름, 언어, 모델 연결(키 없음)과 접속 방식, 팀 규칙
+  weir.yml                      이름, 언어, 모델 연결(키 없음)과 접속 방식, 팀 규칙, 확장의 공통 설정
   pipelines/shop.yml            파이프라인마다 파일 하나
   agents/architect/1.yml        버전마다 파일 하나. 한 번 쓴 버전은 바뀌지 않습니다
   standards/development/1.yml   모든 레포지토리가 지켜야 할 표준
-  repositories/shop.yml         경로, 기준 브랜치, 명령, 보호 경로
+  repositories/shop.yml         경로, 기준 브랜치, 명령, 보호 경로, 코드 저장소
   rules/code-style.md           에이전트가 읽는 문서
   extensions/github/1.0.0/      설치한 확장
 ```
@@ -114,6 +114,16 @@ steps: []
 
 `with.secrets`의 키에는 헤더 이름(`X-API-Key`)을, 값에는 미리 저장한 비밀값의 이름(`api_key`)을 적습니다. `core/http`는 비밀값을 하나라도 헤더로 보내면 리다이렉트를 따라가지 않습니다. 이때 주소는 `https://`로 시작해야 하고, 호스트는 값으로 만들지 않고 직접 적어야 합니다.
 
+PR은 어느 코드 저장소에서나 같은 스텝으로 만듭니다.
+
+```yaml
+- { id: pr, use: host/pr@1, when: "${{ repository.host }}", with: { draft: true } }
+- { id: checks, use: host/checks@1, when: "${{ repository.host }}", on_fail: { back_to: build, max: 2 } }
+- { id: merge, use: host/merge@1, when: "${{ repository.host }}", with: { method: squash } }   # squash, merge
+```
+
+레포지토리의 `origin` 주소를 보고 `github`나 `gitlab` 확장이 일합니다. 주소로 알 수 없으면 레포지토리에 `host: gitlab`을 적습니다(`none`이면 쓰지 않음). `when`을 달면 코드 저장소가 없는 레포지토리에서는 건너뜁니다.
+
 `github/token`처럼 앞에 이름이 붙은 비밀값은 그 확장(`github`)만 쓸 수 있습니다. 모델 연결의 키는 여기서 아예 쓸 수 없습니다. 파이프라인이 비밀값을 어떤 곳에 처음 보내게 되면, 배포할 때 사람이 확인해야 합니다.
 
 ## 값
@@ -128,7 +138,7 @@ steps: []
 | `change.small` | 파일 3개 이하(`weir.yml`의 `small_files`), 200줄 이하, 보호 경로 없음, 줄 수를 셀 수 없는 파일 없음, 사람이 직접 시작함 |
 | `change.risk` | `low`, `medium`, `high`. `seats: risk`여도 트리거로 시작한 일은 늘 사람이 봅니다 |
 | `change.files`, `change.lines`, `change.protected` | 처음에는 조사한 목록으로, 코드를 쓴 뒤에는 실제 변경으로 계산합니다 |
-| `repository.commands.*`, `repository.host` | 레포지토리 설정 |
+| `repository.commands.*`, `repository.host` | 레포지토리의 명령, 코드 저장소의 확장 이름(없으면 빈 값) |
 
 작은 변경이라 건너뛰었는데 실제 변경이 더 크면, Weir가 건너뛴 스텝을 실행한 다음 이어 갑니다. 그 뒤 검사에 실패해 스스로 되돌아갈 때는 이미 받은 계획 승인을 다시 묻지 않습니다. 사람이 돌려보내면 다시 묻습니다.
 
@@ -175,6 +185,32 @@ connections:
   - { id: company-gateway, name: 사내 게이트웨이, provider: claude, base_url: https://llm.example.com/anthropic, monthly_usd: 200 }
 access: { claude: company-gateway }  # Claude Code 에이전트 모두. 생략하면 앱 로그인. OpenAI 쪽은 openai
 ```
+
+## 레포지토리와 확장 설정
+
+```yaml
+# repositories/shop.yml
+name: shop
+path: ~/work/shop
+base: main
+commands: { test: npm ci && npm test }   # test만 있으면 됩니다. lint, build, install은 있으면 씁니다
+protected: ["src/payment/**"]
+instructions: 컨트롤러에는 업무 규칙을 두지 않습니다
+context: [docs/architecture.md]          # 늘 읽을 문서. CLAUDE.md와 AGENTS.md는 적지 않아도 읽습니다
+host: gitlab                             # 생략하면 origin 주소로 찾습니다
+```
+
+에이전트는 레포지토리의 `CLAUDE.md`와 `AGENTS.md`를 기준 브랜치에서 읽습니다. `@docs/style.md`처럼 불러오는 파일도 따라가고, 하위 폴더의 것은 그 폴더를 고칠 때 읽습니다.
+
+```yaml
+# weir.yml
+extensions:
+  gitlab: { url: https://gitlab.example.com }   # 앱의 확장 화면에서 채웁니다. 토큰은 키체인에 있습니다
+max_runs: 4                                     # 동시에 도는 실행
+max_agents: 4                                   # 동시에 일하는 에이전트
+```
+
+명령은 `TMPDIR`로 실행마다 다른 임시 폴더를, `WEIR_RUN`으로 실행 번호를 받습니다. 테스트가 포트를 열면 겹치지 않게 쓰세요: `PORT=$((4000 + WEIR_RUN % 1000)) npm test`.
 
 ## 팀 표준
 

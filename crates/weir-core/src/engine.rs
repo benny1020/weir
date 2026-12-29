@@ -533,8 +533,9 @@ impl Core {
         }
     }
 
-    /// Other people went on while this run was at work. When code is written again and theirs does not go together with
-    /// it, their newest is brought in and the agent is told where to look. An agent cannot do that by itself.
+    /// Other people went on while this run was at work. When code is written again their newest is brought in, so that
+    /// what is checked from here on is what would be merged. Some projects take nothing else. An agent cannot do that by
+    /// itself. It is told where to look when the two do not go together.
     fn keep_up(&self, run: &Value, snap: &Snapshot, step: &Step, st: &mut State) -> Result<bool> {
         let id = run["id"].as_i64().unwrap();
         let (Some(repo), Some(w), Some(base)) = (&snap.repository, run["worktree"].as_str(), run["base_sha"].as_str())
@@ -549,11 +550,11 @@ impl Core {
         if before.is_none() || newest == base || git::holds(w.as_ref(), &newest) {
             return Ok(false);
         }
-        let files = git::merge_conflict(w.as_ref(), &newest, &format!("Merge {} into weir run {id}", repo.base))?;
-        if files.is_empty() {
-            return Ok(false);
-        }
+        let files = git::bring_in(w.as_ref(), &newest, &format!("Merge {} into weir run {id}", repo.base))?;
         self.db.exec("UPDATE runs SET base_sha = ?2 WHERE id = ?1", params![id, newest])?;
+        if files.is_empty() {
+            return Ok(true);
+        }
         st.marked = files.clone();
         st.feedback.entry(step.id.clone()).or_default().push(format!(
             "`{}` has moved on, and it conflicts with this change. Both are merged now, with the marks of the conflict \

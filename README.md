@@ -75,9 +75,9 @@ Lanes show who acts: people, agents, or nobody. Add a step on a line, play the f
 
 ### Your own triggers and steps
 
-A folder, a small `extension.yml` and a program in any language. Weir draws the settings form, checks your examples on every save and calls it when it is needed. GitHub, Jira and messenger extensions are included, and made the same way.
+A trigger that watches your company's tickets, a step that leaves the result on them, news in your messenger, even your own code host. You fill in one method of an interface. Weir does the settings form, the secrets, not starting twice and trying again. JavaScript and Python begin with a working example, and any other language will do. Your examples are checked on every save, without a network.
 
-[Write one in five minutes →](docs/extensions.md)
+[Connect your own systems →](docs/extensions.md)
 
 </td>
 <td><img src="docs/images/en/extend.gif" alt="Making a trigger, checking it and trying it out" width="100%" /></td>
@@ -100,6 +100,10 @@ The ways of the two companies are our own renderings of what they have published
 
 - **Back with a reason.** When a review, a test or CI says no, the work goes back to an earlier step together with what was found. Whoever looks again first looks at whether that has been dealt with. After as many rounds as you allow a person is called, who only adds what is missing.
 - **Merges and conflicts.** When somebody else got in first, the newest code is brought in and the agent resolves the conflict. Work that was merged can still go back to a step: it goes on from the newest code, with a new pull request.
+- **GitHub, GitLab, and a GitLab of your own.** A pipeline only says "open a pull request". The place that the repository is at decides who does it. For your own GitLab, fill in its address and a token once. When CI fails, the log of the job goes back with the work.
+- **Findings become rules.** Beside what a review found, and beside your own reason for sending work back, **Make it a rule** keeps it for the team, the repository or one agent. The next run follows it.
+- **Many things at once.** Every run has its own checkout (a Git worktree), branch, temporary folder, conversations and results. Your folder is never touched. A pipeline with a lot to do does not hold up the others.
+- **`CLAUDE.md` and `AGENTS.md` of your repository** are read on their own, also those of folders in it.
 - **Pipelines made by asking.** Pipelines and agents are files, and the settings folder has a guide for AI in it. Open Claude Code or Codex there and say "make a pipeline that checks our dependencies every day". It writes the file and checks it. You look at the map and deploy.
 - **Agents of your own**, declared once and placed into steps, several at a time if you like. Model, effort, tools, MCP servers and limits can differ for each, and you see exactly what one will be told before you run it.
 - **The app's sign-in or an API key.** Agents work with the Claude Code and Codex you are signed in to, or with an API key and your own endpoint. One click in the settings changes every agent and no pipeline. When a limit is reached the run stops, and goes on from there once you have changed it.
@@ -110,7 +114,7 @@ The ways of the two companies are our own renderings of what they have published
 
 ## Get started
 
-You need a Mac with macOS 13 or later, Git, and [Claude Code](https://code.claude.com/docs) or [Codex](https://developers.openai.com/codex), signed in. Node 20 or later runs the included extensions, and the [GitHub CLI](https://cli.github.com) opens pull requests.
+You need a Mac with macOS 13 or later, Git, and [Claude Code](https://code.claude.com/docs) or [Codex](https://developers.openai.com/codex), signed in. Node 20 or later runs the included extensions, and pull requests need the [GitHub CLI](https://cli.github.com), or an access token for GitLab.
 
 There is no signed download yet, so build it once. That takes [Rust](https://rustup.rs) and about two minutes:
 
@@ -154,13 +158,13 @@ It lives in `~/Weir` with your agents and rules. Put that folder into Git to sha
 
 ## What it can and cannot promise
 
-Approvals hold back agents and pipelines. They do not hold back other programs on your computer. Agents write only to their own checkout and never commit, push or merge themselves, but they are not in a virtual machine. To be sure about merges, protect your base branch on GitHub. [What is enforced, and how it was tested →](docs/security.md)
+Approvals hold back agents and pipelines. They do not hold back other programs on your computer. Agents write only to their own checkout and never commit, push or merge themselves, but they are not in a virtual machine. To be sure about merges, protect your base branch on GitHub or GitLab. [What is enforced, and how it was tested →](docs/security.md)
 
-This is a first version for one person on one Mac. Real Codex models have taken work through a whole pipeline, and were asked about it afterwards and changed a step. For Claude Code the program was real and the model a stand-in. The four pipelines that come with the app, conversations, going back and sending work back after a review have been run with each of the two tools. Failing CI, merging and conflicts have been run once, with Claude Code building and Codex reviewing. GitHub was a stand-in as well. You can [run the same checks](scripts/tools) yourself. No real Claude model has gone through it yet, so expect rough edges there. It has no webhooks, team server or signed builds yet, and Windows and Linux are untested.
+This is a first version for one person on one Mac. Real Codex models have taken work through a whole pipeline, and were asked about it afterwards and changed a step. For Claude Code the program was real and the model a stand-in. The four pipelines that come with the app, conversations, going back and sending work back after a review have been run with each of the two tools. Failing CI, merging and conflicts have been run on GitHub and on GitLab, with Claude Code building and Codex reviewing. Both were stand-ins as well. You can [run the same checks](scripts/tools) yourself. No real Claude model has gone through it yet, so expect rough edges there. It has no webhooks, team server or signed builds yet, and Windows and Linux are untested.
 
 ## Under the hood
 
-A Rust core with its own small engine on SQLite, a Tauri window and a React interface. With two thousand runs in its record the core is ready in 10 ms, uses about 20 MB and answers the window in under 10 ms. The way to a model, the tool that runs it, triggers and steps each stand behind a small interface, so that one can be exchanged without the others. `weir serve` shows the same window in a browser. [How it is built →](docs/architecture.md) · [Contributing →](CONTRIBUTING.md)
+A Rust core with its own small engine on SQLite, a Tauri window and a React interface. With two thousand runs in its record the core is ready in 10 ms, uses about 20 MB and answers the window in under 10 ms. The way to a model, the tool that runs it, the code host, triggers and steps each stand behind a small interface, so that one can be exchanged without the others. `weir serve` shows the same window in a browser. [How it is built →](docs/architecture.md) · [Contributing →](CONTRIBUTING.md)
 
 ## License
 

@@ -268,8 +268,16 @@ impl Workspace {
     }
 
     pub fn known(&self) -> Known {
+        self.known_with(&self.extensions().0)
+    }
+    /// Read once for however many pipelines are looked at.
+    pub fn shelf(&self) -> Shelf {
+        let (all, broken) = self.extensions();
+        Shelf { known: self.known_with(&all), settings: self.settings().unwrap_or_default(), all, broken }
+    }
+    fn known_with(&self, all: &[Extension]) -> Known {
         let mut k = Known { agents: self.agents().into_iter().collect(), entries: HashMap::new() };
-        for x in self.extensions().0 {
+        for x in all {
             for (kind, e) in x.entries() {
                 k.entries.insert(format!("{}/{}", x.manifest.name, e.id), (kind, x.major(), e.clone(), x.dev));
             }
@@ -346,6 +354,9 @@ impl Workspace {
 
     /// Read a pipeline file, join it with its standard and check all of it.
     pub fn resolve(&self, text: &str) -> (Option<Pipeline>, Vec<Issue>) {
+        self.resolve_with(text, &self.shelf())
+    }
+    pub fn resolve_with(&self, text: &str, shelf: &Shelf) -> (Option<Pipeline>, Vec<Issue>) {
         let own: Pipeline = match parse(text) {
             Ok(p) => p,
             Err(i) => return (None, vec![i]),
@@ -370,8 +381,8 @@ impl Workspace {
                 _ => return (Some(own), vec![plain("`extends` looks like `development@7`".into())]),
             },
         };
-        issues.extend(check::check(&p, text, &self.known()));
-        issues.extend(self.bound_to_host(&p));
+        issues.extend(check::check(&p, text, &shelf.known));
+        issues.extend(bound_to_host(&p, &shelf.all));
         if p.repository.as_deref() == Some(ANY) {
             // Nobody is there to say which one when it starts by itself.
             if let Some(t) = p.triggers.iter().find(|t| t.uses != "core/manual") {
@@ -385,7 +396,7 @@ impl Workspace {
                 Err(e) => issues.push(Issue { line: None, ..plain(e.to_string()) }),
                 Ok(repo) => {
                     issues.extend(lacks(&p, &repo, r));
-                    issues.extend(self.without_host(&p, &repo, r))
+                    issues.extend(without_host(&p, &repo, r, shelf))
                 }
             }
         } else if p.steps.iter().any(|s| s.writes_code()) {
@@ -476,34 +487,6 @@ impl Workspace {
         snap.host = Some(name.clone());
         Ok(snap)
     }
-    /// Steps of one host that every host has. They are fine, but only there.
-    fn bound_to_host(&self, p: &Pipeline) -> Vec<Issue> {
-        let all = self.extensions().0;
-        let hosts: Vec<&str> =
-            all.iter().filter(|x| host::is_one(&x.manifest)).map(|x| x.manifest.name.as_str()).collect();
-        let better = |s: &Step| {
-            let (name, id) = split(&s.uses).filter(|(name, _)| hosts.contains(name))?;
-            let step = format!("{}/{id}@1", host::HOST);
-            host::step(&step)?;
-            let message =
-                format!("`{name}/{id}` only works on one code host. `{step}` works wherever the repository is");
-            Some(Issue { error: false, line: None, step: Some(s.id.clone()), message })
-        };
-        p.steps.iter().filter_map(better).collect()
-    }
-    /// Steps that need a host although the repository is at none that is known. With a `when` they are left out.
-    fn without_host(&self, p: &Pipeline, repo: &Repository, id: &str) -> Vec<Issue> {
-        let steps: Vec<_> = p.steps.iter().filter(|s| host::step(&s.uses).is_some() && s.when.is_none()).collect();
-        if steps.is_empty() || self.host_of(repo).is_some() {
-            return vec![];
-        }
-        let message = format!("repository `{id}` is at no code host that is known. Choose one in its settings");
-        steps
-            .iter()
-            .map(|s| Issue { error: true, line: None, step: Some(s.id.clone()), message: message.clone() })
-            .collect()
-    }
-
     /// What is wrong with the file of an agent.
     pub fn agent_issues(&self, text: &str) -> Vec<Issue> {
         match check::parse::<Agent>(text) {
@@ -530,8 +513,42 @@ impl Workspace {
     }
 }
 
+/// What pipelines are checked against.
+pub struct Shelf {
+    pub all: Vec<Extension>,
+    /// Folders that hold no usable extension, and why.
+    pub broken: Vec<(PathBuf, String)>,
+    pub settings: Settings,
+    known: Known,
+}
+
 /// A pipeline for any repository. Which one is said when work starts.
 pub const ANY: &str = "any";
+
+/// Steps of one host that every host has. They are fine, but only there.
+fn bound_to_host(p: &Pipeline, all: &[Extension]) -> Vec<Issue> {
+    let hosts: Vec<&str> = all.iter().filter(|x| host::is_one(&x.manifest)).map(|x| x.manifest.name.as_str()).collect();
+    let better = |s: &Step| {
+        let (name, id) = split(&s.uses).filter(|(name, _)| hosts.contains(name))?;
+        let step = format!("{}/{id}@1", host::HOST);
+        host::step(&step)?;
+        let message = format!("`{name}/{id}` only works on one code host. `{step}` works wherever the repository is");
+        Some(Issue { error: false, line: None, step: Some(s.id.clone()), message })
+    };
+    p.steps.iter().filter_map(better).collect()
+}
+/// Steps that need a host although the repository is at none that is known. With a `when` they are left out.
+fn without_host(p: &Pipeline, repo: &Repository, id: &str, shelf: &Shelf) -> Vec<Issue> {
+    let steps: Vec<_> = p.steps.iter().filter(|s| host::step(&s.uses).is_some() && s.when.is_none()).collect();
+    if steps.is_empty() || host::of(repo, &shelf.all, &shelf.settings).is_some() {
+        return vec![];
+    }
+    let message = format!("repository `{id}` is at no code host that is known. Choose one in its settings");
+    steps
+        .iter()
+        .map(|s| Issue { error: true, line: None, step: Some(s.id.clone()), message: message.clone() })
+        .collect()
+}
 
 /// Commands that a pipeline calls and a repository does not have. An empty one would look like a test that passed.
 fn lacks(p: &Pipeline, repo: &Repository, id: &str) -> Vec<Issue> {

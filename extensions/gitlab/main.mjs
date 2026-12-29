@@ -64,7 +64,8 @@ const checks = {
     if (mr.sha !== commit.id) return new Wait(10, "GitLab is still taking in the new commit");
     const now = await pipeline(ask, at, mr);
     if (!now) {
-      if (Date.now() - Date.parse(mr.updated_at) < 90_000) return new Wait(15, "Giving the pipeline time to start");
+      const pushed = Math.max(Date.parse(mr.updated_at) || 0, Date.parse(commit.committed_date) || 0);
+      if (Date.now() - pushed < 90_000) return new Wait(15, "Giving the pipeline time to start");
       if (config.none_ok) return { output: { passed: 0 } };
       return new Wait(60, "No pipeline has started yet");
     }

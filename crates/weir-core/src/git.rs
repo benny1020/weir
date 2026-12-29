@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -240,16 +240,11 @@ pub fn contains(repo: &Path, base: &str, work: &str) -> bool {
     tree.is_some() && both.as_deref().and_then(|t| t.lines().next()) == tree.as_deref()
 }
 
-/// Brings `other` into what is checked out, but only when the two do not go together. Then they are committed with
-/// the marks of the conflict in them, for an agent to resolve. Returns the files they are in.
-pub fn merge_conflict(dir: &Path, other: &str, message: &str) -> Result<Vec<String>> {
+/// Brings `other` into what is checked out. Where the two do not go together, the marks of the conflict are committed
+/// with them, for an agent to resolve. Returns the files they are in.
+pub fn bring_in(dir: &Path, other: &str, message: &str) -> Result<Vec<String>> {
     let _ = git(dir, &["merge", "--no-commit", "--no-ff", "--quiet", other]);
     let files = git(dir, &["diff", "--name-only", "--diff-filter=U"])?;
-    if files.is_empty() {
-        // GitHub merges those without help.
-        git(dir, &["reset", "--hard", "--quiet"])?;
-        return Ok(vec![]);
-    }
     commit_all(dir, message)?;
     Ok(files.lines().map(String::from).collect())
 }
@@ -463,16 +458,31 @@ pub fn restore(dir: &Path, from: &str, path: &str) -> Result<()> {
 }
 
 /// Where a repository was cloned from.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Origin {
     /// The name of the server, without a port.
     pub server: String,
     /// `owner/name`, or more folders than that on GitLab.
     pub project: String,
 }
-/// A folder on this computer is no origin that has a server.
+/// A folder on this computer is no origin that has a server. The pages ask for this all the time, so it is asked again
+/// only when one of the files that say it has changed.
 pub fn origin(repo: &Path) -> Option<Origin> {
-    read_origin(&git(repo, &["remote", "get-url", "origin"]).ok()?)
+    type Stamp = [Option<(SystemTime, u64)>; 2];
+    type Seen = HashMap<PathBuf, (Stamp, Option<Origin>)>;
+    static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
+    let stamp = |p: PathBuf| std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    let now = [stamp(repo.join(".git/config")), stamp(crate::sandbox::expand("~/.gitconfig"))];
+    let seen = SEEN.get_or_init(Default::default);
+    if let Some((then, found)) = seen.lock().unwrap_or_else(|e| e.into_inner()).get(repo)
+        && now[0].is_some()
+        && *then == now
+    {
+        return found.clone();
+    }
+    let found = git(repo, &["remote", "get-url", "origin"]).ok().and_then(|url| read_origin(&url));
+    seen.lock().unwrap_or_else(|e| e.into_inner()).insert(repo.into(), (now, found.clone()));
+    found
 }
 /// `https://server/a/b.git`, `ssh://git@server:22/a/b` or `git@server:a/b.git`.
 fn read_origin(url: &str) -> Option<Origin> {

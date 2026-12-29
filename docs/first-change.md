@@ -10,19 +10,24 @@ One small piece of work in a real repository. Ten minutes are enough.
 claude auth login
 ```
 
+With GitHub:
+
 ```bash
 gh auth login
 ```
+
+With GitLab, you are asked for its address and an access token when you add a repository. Make one with the scope `api` under **Preferences → Access tokens** on GitLab.
 
 With Codex, run `codex login` as well. **Settings → Model connections → Test** asks the model something short, so you know that it answers. To use an API key or your own gateway instead of the app's sign-in, press **Add an API key** on the same page and choose for each tool which way it works. One click changes every agent, and one click takes it back.
 
 ## 2. Add a repository
 
-Press **Add** on the left and choose a Git folder you already have. The base branch and the test and lint commands are filled in for you. Look at three things:
+Press **Add** on the left and choose a Git folder you already have. The base branch, the test command and the code host are filled in for you. Look at four things:
 
-- **The test command.** Every run starts from a fresh checkout, without `node_modules` and the like. Include installing if it is needed: `npm ci && npm test`. It runs in a sandbox: it has internet, but outside the repository it can only write to package caches.
+- **The code host.** The address of `origin` tells GitHub from GitLab. If it does not know yours, choose it, and fill in its address and a token right below. That is only needed once.
+- **The test command.** This is the only command you need. Every run starts from a fresh checkout, without `node_modules` and the like. Include installing if it is needed: `npm ci && npm test`. It runs in a sandbox: it has internet, but outside the repository it can only write to package caches.
 - **Protected paths.** What a person always has to see, such as payments, permissions or database changes: `src/payment/**`, `migrations/**`.
-- **Rules.** A few lines that agents always have to know, or documents from the repository.
+- **Rules.** `CLAUDE.md` and `AGENTS.md` of the repository are read on their own. Add a few lines, or other documents, if there is more to know.
 
 **Add** takes you straight to **New work**.
 
@@ -56,7 +61,7 @@ When you are told, open **For you**.
 - When a review or a test says no, the work goes back to the step that builds it, together with what was found. After as many rounds as the pipeline allows you are called. **Go back to Development** takes the findings along, so add only what is missing.
 - Before the last approval, look at the **Code** tab. Protected paths, changed tests and files that steer the checks have to be opened before you can approve.
 
-With a GitHub repository, the pull request is open and its checks have passed before you are asked. Sixty seconds after you approve, exactly that commit is merged. To merge by hand, take the **Merge** step out of the pipeline.
+With a repository on GitHub or GitLab, the pull request is open and its checks have passed before you are asked. Sixty seconds after you approve, exactly that commit is merged. To merge by hand, take the **Merge** step out of the pipeline.
 
 ## 6. Ask and adjust afterwards
 
@@ -79,6 +84,10 @@ To go back without talking, press a step and choose **Go back here**. There are 
 Either way the checks and approvals after it happen again. So do steps in front of it that were left out at first and caught up later, when the new change is large as well. If a step in front was changed on top of the code of this one, that code cannot be taken out from under it. It stays, and you are told. What was changed outside is not undone. Work that was merged goes on from the newest code, with a new pull request.
 
 Talking costs model time as well. It is shown apart from the cost of the run.
+
+## 7. Not the same finding again
+
+Agents forget everything when a run ends. What stays is the rules. Press **Make it a rule** beside something that a review found, or beside your own reason for sending work back. Word it so that it fits other work, and choose who follows it: the team, this repository or one agent. You are asked which deployed pipelines should take it over right away.
 
 ## When it gets stuck
 

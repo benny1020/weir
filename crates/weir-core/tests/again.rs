@@ -2,6 +2,7 @@
 mod common;
 use common::*;
 use serde_json::{Value, json};
+use weir_core::git;
 use weir_core::people::Redo;
 
 const PIPE: &str = r#"
@@ -169,4 +170,31 @@ async fn a_review_of_new_code_begins_anew() {
         let last = l.told(id, "review", "reviewer@1").pop().unwrap();
         assert_eq!(last.contains("sent the work back"), reminded, "{how:?}");
     }
+}
+
+/// Some projects only take what is based on their newest state, and checks are only worth something on top of it.
+#[tokio::test]
+async fn code_that_is_written_again_is_written_on_top_of_what_others_did() {
+    let l = Lab::new(
+        PIPE,
+        json!({
+            "design": [says("Plan", "Ask for a reason.")],
+            "dev": [adds(1), adds(2)],
+            "review": [votes("fail", "The list is empty"), votes("pass", "ok")],
+        }),
+    )
+    .await;
+    let id = l.start("Ask why");
+    let w = l.asked(id, "approval").await;
+    write(l.repo().join("news.txt"), "of somebody else\n");
+    let newest = git::commit_all(&l.repo(), "news").unwrap();
+    l.approve(&w, json!({})).await.unwrap();
+    let run = l.until(id, "done").await;
+    assert_eq!(run["base_sha"], newest.as_str());
+    let branch = l.branch(id);
+    git::git(&l.repo(), &["merge-base", "--is-ancestor", &newest, &branch]).expect("it can be merged without a rebase");
+    let changed = git::git(&l.repo(), &["diff", "--name-only", &newest, &branch]).unwrap();
+    assert_eq!(changed, "src/order.txt", "what somebody else did is not a change of this run");
+    // Nothing is in the way, so nobody is told to look at anything.
+    assert!(!l.told(id, "dev", "developer@1")[1].contains("moved on"));
 }

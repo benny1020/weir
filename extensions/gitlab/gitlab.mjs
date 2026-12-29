@@ -7,7 +7,10 @@ export function connect({ settings, secrets }) {
   const root = `${settings.url.replace(/\/+$/, "")}/api/v4`;
   return async (path, options = {}) => {
     try {
-      return await http(root + path, { ...options, headers: { "private-token": secrets.GITLAB_TOKEN } });
+      return await http(root + path, {
+        ...options,
+        headers: { ...options.headers, "private-token": secrets.GITLAB_TOKEN },
+      });
     } catch (error) {
       if (error.status === 401) error.message = "GitLab does not accept GITLAB_TOKEN. It may have run out";
       if (error.status === 403)
@@ -75,7 +78,7 @@ export async function pipeline(ask, { id }, mr) {
 
 /** The end of what a job printed, without colours: enough to see what is wrong with the code. */
 export async function printed(ask, { id }, job) {
-  const log = await ask(`/projects/${id}/jobs/${job.id}/trace`).catch(() => "");
+  const log = await ask(`/projects/${id}/jobs/${job.id}/trace`, { headers: { accept: "*/*" } }).catch(() => "");
   const plain = String(log)
     .replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
     .replace(/section_(start|end):\d+:\S+/g, "")

@@ -7,11 +7,12 @@ Everything you set up is a file in `~/Weir`. The app reads and writes the same f
 ```
 ~/Weir/
   AGENTS.md, CLAUDE.md          a guide that Claude Code and Codex read. Weir writes it
-  weir.yml                      name, language, model connections (without keys) and which one is used, team rules
+  weir.yml                      name, language, model connections (without keys) and which one is used, team rules,
+                                settings of extensions
   pipelines/shop.yml            one file for each pipeline
   agents/architect/1.yml        one file for each version. A version that was used never changes
   standards/development/1.yml   what every repository has to keep to
-  repositories/shop.yml         path, base branch, commands, protected paths
+  repositories/shop.yml         path, base branch, commands, protected paths, code host
   rules/code-style.md           documents that agents read
   extensions/github/1.0.0/      installed extensions
 ```
@@ -114,6 +115,16 @@ Keys that every step has:
 
 In `with.secrets`, use the header name (`X-API-Key`) as the key and the name of a saved secret (`api_key`) as the value. If `core/http` sends any secrets in headers, it does not follow redirects. The address then has to start with `https://`, with its host written out and not made from a value.
 
+A pull request is made by the same steps on every code host.
+
+```yaml
+- { id: pr, use: host/pr@1, when: "${{ repository.host }}", with: { draft: true } }
+- { id: checks, use: host/checks@1, when: "${{ repository.host }}", on_fail: { back_to: build, max: 2 } }
+- { id: merge, use: host/merge@1, when: "${{ repository.host }}", with: { method: squash } }   # squash, merge
+```
+
+The address of `origin` says whether the extension `github` or `gitlab` does the work. When it does not, write `host: gitlab` in the repository, or `none` for no host at all. With the `when`, a repository without a host leaves these steps out.
+
 A name such as `github/token` belongs to the extension `github`, and nothing else can use it. The keys of model connections cannot be used here at all. The first time a pipeline sends a secret somewhere, a person has to agree when it is deployed.
 
 ## Values
@@ -128,7 +139,7 @@ A name such as `github/token` belongs to the extension `github`, and nothing els
 | `change.small` | Three files or fewer (`small_files` in `weir.yml`), 200 lines or fewer, no protected path, no file whose lines cannot be counted, started by hand |
 | `change.risk` | `low`, `medium` or `high`. With `seats: risk`, work that a trigger started always gets a person |
 | `change.files`, `change.lines`, `change.protected` | From the investigator's list at first, and from the real diff once code is written |
-| `repository.commands.*`, `repository.host` | From the repository settings |
+| `repository.commands.*`, `repository.host` | The commands of the repository, and the extension for its code host (empty without one) |
 
 If steps were left out because a change looked small and the real change turns out bigger, Weir runs those steps before it goes on. When a check fails after that and the work goes back on its own, an approval of the plan that was given is not asked for again. When a person sends it back, it is.
 
@@ -175,6 +186,32 @@ connections:
   - { id: company-gateway, name: Company gateway, provider: claude, base_url: https://llm.example.com/anthropic, monthly_usd: 200 }
 access: { claude: company-gateway }  # every agent on Claude Code. Left out: the app's sign-in. For OpenAI: openai
 ```
+
+## Repositories and settings of extensions
+
+```yaml
+# repositories/shop.yml
+name: shop
+path: ~/work/shop
+base: main
+commands: { test: npm ci && npm test }   # only test is needed. lint, build and install are used when they are there
+protected: ["src/payment/**"]
+instructions: No business rules in controllers
+context: [docs/architecture.md]          # always read. CLAUDE.md and AGENTS.md are read without being listed
+host: gitlab                             # left out: found by the address of origin
+```
+
+Agents read the `CLAUDE.md` and `AGENTS.md` of a repository from its base branch. Files that they bring in, as with `@docs/style.md`, are read too, and those of a folder when something in that folder is changed.
+
+```yaml
+# weir.yml
+extensions:
+  gitlab: { url: https://gitlab.example.com }   # filled in on the page of the extension. The token is in the keychain
+max_runs: 4                                     # runs at the same time
+max_agents: 4                                   # agents at the same time
+```
+
+Commands get a temporary folder of their own run in `TMPDIR`, and its number in `WEIR_RUN`. Use that when your tests open a port: `PORT=$((4000 + WEIR_RUN % 1000)) npm test`.
 
 ## Team standards
 

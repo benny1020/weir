@@ -25,6 +25,17 @@
 - 부탁이 아니라 꼭 지켜야 하는 것은 지침이 아니라 하네스에 적습니다.
 - 키와 비밀번호는 어떤 파일에도 적지 않습니다. 비밀값은 이름으로만 부르고, 값은 사람이 앱에 넣습니다.
 - `standards/`와 `weir.yml`은 사람이 콕 집어 부탁할 때만 고칩니다.
+- PR은 `host/pr@1`, `host/checks@1`, `host/merge@1`로 만듭니다. GitHub든 GitLab이든 같습니다.
+
+## 없는 기능이 필요할 때
+
+회사 시스템을 지켜보거나 거기에 무언가를 남기는 일은 **확장**으로 만듭니다. 종류는 trigger, step, notifier, host입니다.
+
+```bash
+mkdir -p ~/WeirExtensions && cd ~/WeirExtensions && {weir} ext new tickets --kind trigger --lang js
+```
+
+만들어진 폴더의 `README.md`를 읽고 그대로 따르세요. `{weir} ext check tickets`가 모두 통과할 때까지 고칩니다. 설치와 토큰 넣기는 사람이 앱의 **확장**에서 합니다.
 
 ---
 

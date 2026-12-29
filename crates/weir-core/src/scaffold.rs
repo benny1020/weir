@@ -52,6 +52,7 @@ permissions:
     let examples: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(kind.examples)?;
     let first = examples.keys().next().and_then(|n| n.split('.').next()).unwrap_or("").to_string();
     let mut files = vec![("extension.yml".to_string(), manifest), ("README.md".into(), readme(name, &first, lang))];
+    files.extend(FOR_AI.map(|(n, t)| (n.to_string(), t.to_string())));
     for (n, x) in &examples {
         files.push((format!("fixtures/{n}.json"), serde_json::to_string_pretty(x)? + "\n"))
     }
@@ -134,25 +135,45 @@ fn template(kind: &str) -> Result<Template> {
     })
 }
 
+/// For people, and for an AI tool that is opened in the folder and asked to finish it.
 fn readme(name: &str, id: &str, lang: &str) -> String {
-    let main = match lang {
-        "js" => "main.mjs",
-        "python" => "main.py",
-        _ => "main.sh",
+    let (main, types) = match lang {
+        "js" => ("main.mjs", "`weir.d.mts` has every type: what a method gets in `call`, and what it gives back.\n"),
+        "python" => ("main.py", "`weir.py` has the classes to derive from, and says what is in `call`.\n"),
+        _ => ("main.sh", "It reads one line of JSON and writes lines of JSON.\n"),
     };
     format!(
         "# {name}
 
-1. Change `extension.yml`: what it is called, which settings it needs.
-2. Write what it does in `{main}`.
-3. Put example input in `fixtures/{id}.<name>.json`, and what should come out: `expect` for a result, `emits` for \
-events, `wait` or `error` for a text in them. With `http` the answers of a service are part of the example.
-4. Check it: `weir ext check .`
-5. Use it in a test run while it is still in this folder, then raise `version` and install it: \
-`weir ext install .`
+An extension of Weir. {types}
+1. Change `extension.yml`: what it is called, and what a person fills in. `config` is filled in for each pipeline, and \
+`settings` once for the whole extension, such as an address. A secret goes there with `type: secret`, and into \
+`permissions.secrets`.
+2. Write what it does in `{main}`. Leave the other files of the kit as they are.
+3. Put examples in `fixtures/{id}.<name>.json`: `params` go in, and `expect` (the result), `emits` (events), `wait` or \
+`error` (a text in them) should come out. With `http` the answers of a service are part of the example, as \
+`{{ \"GET /api/items?state=open\": [] }}`, and the real code runs without a network. Every entry needs one.
+4. Check it until everything is ok: `weir ext check .`
+5. Try it in a test run while it is still in this folder. Then raise `version` and install it: `weir ext install .`
+
+What to keep to:
+
+- A trigger emits everything it sees, each with an `id` that stays the same. One `id` starts one run, once.
+- A step that sends, writes or deletes something elsewhere says `changes_outside: true`, and does nothing when \
+`dry_run` is true.
+- An error says what helps. People read it, and so does the agent that has to put it right.
+- Secrets come from `call.secrets`, and never from a file or a log.
+
+The whole guide: https://github.com/benny1020/weir/blob/main/docs/extensions.md
 "
     )
 }
+
+/// Claude Code reads the one, Codex the other.
+const FOR_AI: [(&str, &str); 2] = [
+    ("AGENTS.md", "Read `README.md` in this folder before you change something, and finish with `weir ext check .`\n"),
+    ("CLAUDE.md", "@README.md\n"),
+];
 
 #[cfg(test)]
 mod tests {

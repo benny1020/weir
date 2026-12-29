@@ -6,7 +6,7 @@ from weir import Step, Wait, http, push, start
 def ask(call, path, body=None):
     """Asks the service. Change the path and the header to what it expects."""
     headers = {"authorization": f"Bearer {call.secrets.get('API_TOKEN')}"}
-    return http(f"{call.settings['url']}/api{path}", headers=headers, json_body=body)
+    return http(f"{call.settings['url']}/api{path}", json=body, headers=headers)
 
 
 class Pr(Step):

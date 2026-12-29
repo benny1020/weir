@@ -19,7 +19,7 @@ use crate::people::me;
 use crate::reach::{self, Way};
 use crate::store::now;
 use crate::triggers::key;
-use crate::ws::Snapshot;
+use crate::ws::{Shelf, Snapshot};
 
 /// Whether a change of low risk can be merged without a person.
 fn merges_alone(steps: &[Step], all: &[Extension]) -> bool {
@@ -30,11 +30,12 @@ fn merges_alone(steps: &[Step], all: &[Extension]) -> bool {
 impl Core {
     pub(super) fn list_templates(&self) -> Result<Value> {
         let language = self.ws.settings()?.language;
+        let shelf = self.ws.shelf();
         Ok(serde_json::from_str::<Vec<Value>>(TEMPLATES)?
             .into_iter()
             .map(|mut t| {
                 let y = template(t["id"].as_str().unwrap(), &language).unwrap();
-                let (pl, _) = self.ws.resolve(&y);
+                let (pl, _) = self.ws.resolve_with(&y, &shelf);
                 t["steps"] = pl.map_or(json!([]), |x| json!(x.steps));
                 t["yaml"] = y.into();
                 t
@@ -53,18 +54,18 @@ impl Core {
     pub(super) fn pipelines(&self) -> Result<Value> {
         let newest: BTreeMap<String, u32> =
             self.ws.standards().into_iter().filter_map(|(n, v)| Some((n, *v.last()?))).collect();
-        let installed = self.ws.extensions().0;
+        let shelf = self.ws.shelf();
         let mut out = vec![];
         for id in self.ws.pipelines() {
-            out.push(self.pipeline_summary(&id, &newest, &installed)?);
+            out.push(self.pipeline_summary(&id, &newest, &shelf)?);
         }
         Ok(json!(out))
     }
 
     /// One row of the pipeline list. `newest` is the latest version of each team standard.
-    fn pipeline_summary(&self, id: &str, newest: &BTreeMap<String, u32>, all: &[Extension]) -> Result<Value> {
+    fn pipeline_summary(&self, id: &str, newest: &BTreeMap<String, u32>, shelf: &Shelf) -> Result<Value> {
         let t = self.ws.pipeline_text(id)?;
-        let (p, issues) = self.ws.resolve(&t);
+        let (p, issues) = self.ws.resolve_with(&t, shelf);
         let d = self.latest(id)?;
         let std = p.as_ref().and_then(|p| p.extends.clone());
         let newer = std.as_deref().map(at).and_then(|(n, v)| newest.get(n).filter(|x| Some(**x) != v)).copied();
@@ -86,7 +87,7 @@ impl Core {
             "triggers": triggers,
             "steps": p.as_ref().map(|p| p.steps.len()),
             "approvals": p.as_ref().map(|p| p.steps.iter().filter(|s| s.uses == "core/approval").count()),
-            "alone": p.as_ref().is_some_and(|p| merges_alone(&p.steps, all)),
+            "alone": p.as_ref().is_some_and(|p| merges_alone(&p.steps, &shelf.all)),
             "errors": issues.iter().filter(|i| i.error).count(),
             "number": d.as_ref().map(|d| d["number"].clone()),
             "active": d.as_ref().is_some_and(|d| d["active"] == 1),

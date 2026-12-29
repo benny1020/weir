@@ -16,30 +16,30 @@ use crate::host;
 use crate::model::*;
 use crate::sandbox::{expand, tilde};
 use crate::scaffold;
+use crate::ws::Shelf;
 
 impl Core {
     pub(super) fn list_extensions(&self) -> Value {
-        let (ok, broken) = self.ws.extensions();
-        let here = self.here(&ok);
-        let extensions: Vec<Value> = ok.iter().map(|x| ext_view(x, &here)).collect();
-        let broken: Vec<Value> = broken.iter().map(|(d, e)| json!({"dir": d, "error": e})).collect();
+        let here = self.here();
+        let extensions: Vec<Value> = here.shelf.all.iter().map(|x| ext_view(x, &here)).collect();
+        let broken: Vec<Value> = here.shelf.broken.iter().map(|(d, e)| json!({"dir": d, "error": e})).collect();
         // The interface of a host is no extension itself, but its steps are what a pipeline is made of.
         let m = host::contract();
         let mut host =
             json!({"name": m.name, "title": m.title, "description": m.description, "entries": entries(m, 1)});
-        in_language(&mut host, &here.settings.language);
+        in_language(&mut host, &here.shelf.settings.language);
         json!({"extensions": extensions, "broken": broken, "host": host})
     }
 
     /// What the pages show about extensions beside their own files, read once for all of them.
-    fn here(&self, all: &[Extension]) -> Here {
-        let settings = self.ws.settings().unwrap_or_default();
+    fn here(&self) -> Here {
+        let shelf = self.ws.shelf();
         let mut used: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for id in self.ws.pipelines() {
             let Ok(text) = self.ws.pipeline_text(&id) else { continue };
-            let Some(p) = self.ws.resolve(&text).0 else { continue };
+            let Some(p) = self.ws.resolve_with(&text, &shelf).0 else { continue };
             let host = p.repository.as_deref().and_then(|r| self.ws.repository(r).ok());
-            let host = host.and_then(|r| host::of(&r, all, &settings)).map(|x| x.manifest.name.as_str());
+            let host = host.and_then(|r| host::of(&r, &shelf.all, &shelf.settings)).map(|x| x.manifest.name.as_str());
             let uses = p.triggers.iter().map(|t| &t.uses).chain(p.notify.iter().map(|n| &n.uses));
             let uses = uses.chain(p.steps.iter().map(|s| &s.uses)).filter_map(|u| split(u));
             let names = uses.filter_map(|(name, _)| if name == host::HOST { host } else { Some(name) });
@@ -47,7 +47,7 @@ impl Core {
                 used.entry(name.into()).or_default().push(id.clone())
             }
         }
-        Here { settings, used, secrets: self.secrets.names() }
+        Here { shelf, used, secrets: self.secrets.names() }
     }
 
     pub(super) async fn check_extension(&self, dir: &str) -> Result<Value> {
@@ -57,16 +57,17 @@ impl Core {
     /// A folder as an extension, and the version that is installed now.
     pub(super) fn inspect_extension(&self, dir: &str) -> Result<Value> {
         let x = Extension::load(&expand(dir), false)?;
-        let all = self.ws.extensions().0;
-        let extension = ext_view(&x, &self.here(&all));
-        let installed = all.iter().find(|y| y.manifest.name == x.manifest.name).map(|y| y.manifest.version.clone());
+        let here = self.here();
+        let extension = ext_view(&x, &here);
+        let installed =
+            here.shelf.all.iter().find(|y| y.manifest.name == x.manifest.name).map(|y| y.manifest.version.clone());
         Ok(json!({"extension": extension, "installed": installed}))
     }
 
     pub(super) fn install_extension(&self, dir: &str) -> Result<Value> {
         let x = self.ws.install(&expand(dir))?;
         self.undevelop(&x.manifest.name)?;
-        Ok(ext_view(&x, &self.here(&[])))
+        Ok(ext_view(&x, &self.here()))
     }
 
     /// What a person fills in once for an extension. A pipeline that came from somebody else cannot do that.
@@ -184,7 +185,7 @@ impl Core {
 }
 
 struct Here {
-    settings: Settings,
+    shelf: Shelf,
     /// The pipelines that use an extension, by its name.
     used: BTreeMap<String, Vec<String>>,
     /// Names of the saved secrets.
@@ -193,13 +194,13 @@ struct Here {
 
 fn ext_view(x: &Extension, here: &Here) -> Value {
     let m = &x.manifest;
-    let language = &here.settings.language;
+    let language = &here.shelf.settings.language;
     let title = Some(m.title.to(language)).filter(|t| !t.is_empty()).unwrap_or(&m.name);
     let secrets = m.permissions.secrets.iter().map(|s| {
         let saved = here.secrets.contains(&format!("{}/{s}", m.name));
         json!({"name": s, "saved": saved})
     });
-    let values = host::values(m, &here.settings);
+    let values = host::values(m, &here.shelf.settings);
     // `${{ settings.url }}` is a place that a person has filled in.
     let network = m.permissions.network.iter().map(|n| {
         let named = n.strip_prefix("${{").and_then(|n| n.strip_suffix("}}")).map(str::trim);

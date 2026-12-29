@@ -17,7 +17,7 @@ mod serve;
 
 const HELP: &str = "weir: pipelines of agents that people supervise
 
-  weir ext new <name> [--kind trigger|step|notifier|runner] [--lang js|python|shell]
+  weir ext new <name> [--kind trigger|step|notifier|host|runner] [--lang js|python|shell]
                                   make an extension that already works
   weir ext check <folder>         run its example inputs and check the contract
   weir ext install <folder>       copy it into Weir

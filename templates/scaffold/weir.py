@@ -94,6 +94,7 @@ class Runner(ABC):
         """Gives back `{"result": {...}}` in the shape of `call.schema`."""
 
 
+_written = json.dumps
 _trusted = None  # the address in the settings: the person who filled it in may have chosen one without https
 _example = None  # while `weir ext check` looks at an example input, answers of services and programs come from there
 
@@ -157,10 +158,10 @@ def _origin(url):
     return urllib.parse.urlsplit(url)[:2]
 
 
-def http(url, method=None, headers=None, json_body=None):
+def http(url, json=None, method=None, headers=None):
     """Asks a service and gives back the JSON of its answer. Bad answers become readable errors."""
     to = urllib.parse.urlsplit(url)
-    method = method or ("GET" if json_body is None else "POST")
+    method = method or ("GET" if json is None else "POST")
     here = to.hostname in ("localhost", "127.0.0.1", "::1")
     if "@" in to.netloc:
         raise ValueError("an address has no name and no password in it")
@@ -168,8 +169,8 @@ def http(url, method=None, headers=None, json_body=None):
         raise ValueError(f"the address of {to.netloc} has to start with https://")
     if _example is not None:
         return _answered(method, to)
-    about = {"accept": "application/json", **({} if json_body is None else {"content-type": "application/json"})}
-    body = None if json_body is None else json.dumps(json_body).encode()
+    about = {"accept": "application/json", **({} if json is None else {"content-type": "application/json"})}
+    body = None if json is None else _written(json).encode()
     ask = urllib.request.Request(url, data=body, method=method, headers={**about, **(headers or {})})
     try:
         with urllib.request.build_opener(_Stay).open(ask, timeout=30) as answer:
@@ -183,7 +184,9 @@ def http(url, method=None, headers=None, json_body=None):
 def _read(to, status, text):
     if not 200 <= status < 300:
         kind = Retry if status == 429 or status >= 500 else ValueError
-        raise kind(f"{to.netloc} answered {status}: {text[:300]}")
+        error = kind(f"{to.netloc} answered {status}: {text[:300]}")
+        error.status = status
+        raise error
     try:
         return json.loads(text)
     except ValueError:

@@ -110,7 +110,8 @@ export function ExtensionsPage({ name }: { name?: string }) {
       setKind(first.e.kind);
       setPick(first.e.use);
     }
-  }, [name, !data]);
+    // It may have been made a moment ago, and not be in the list yet.
+  }, [name, data?.extensions.some((x) => x.name === name)]);
   const cur = cards.find((c) => c.e.use === pick) ?? cards.find((c) => c.x) ?? cards[0];
   return (
     <div className="sheet">
