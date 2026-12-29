@@ -78,12 +78,19 @@ pub fn branch(run: i64, title: &str) -> String {
     if !slug.contains(|c: char| c.is_ascii_alphabetic()) { format!("weir/{run}") } else { format!("weir/{run}-{slug}") }
 }
 
+/// Gets the newest state of a branch from the remote, if there is one. False when that could not be reached.
+pub fn fetch(repo: &Path, name: &str) -> bool {
+    let remote = git(repo, &["remote"]).unwrap_or_default();
+    !remote.lines().any(|r| r == "origin") || git(repo, &["fetch", "--quiet", "origin", name]).is_ok()
+}
+
 /// The commit a run starts from: the remote's copy of the base branch when there is one.
 pub fn base(repo: &Path, name: &str) -> Result<String> {
-    let remote = git(repo, &["remote"]).unwrap_or_default();
-    if remote.lines().any(|r| r == "origin") {
-        let _ = git(repo, &["fetch", "--quiet", "origin", name]);
-    }
+    fetch(repo, name);
+    newest(repo, name)
+}
+/// The same, as far as this computer knows.
+pub fn newest(repo: &Path, name: &str) -> Result<String> {
     git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/remotes/origin/{name}^{{commit}}")])
         .or_else(|_| git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}^{{commit}}")]))
         .with_context(|| format!("branch `{name}` does not exist in {}", repo.display()))
@@ -149,10 +156,11 @@ pub fn merge_conflict(dir: &Path, other: &str, message: &str) -> Result<Vec<Stri
     Ok(files.lines().map(String::from).collect())
 }
 
-/// Files in a checkout that still have the marks of a conflict in them.
-pub fn unresolved(dir: &Path) -> Vec<String> {
-    let found = git(dir, &["grep", "-l", "--untracked", "-E", "^(<<<<<<<|>>>>>>>) "]).unwrap_or_default();
-    found.lines().map(String::from).collect()
+/// Which of these files still have the marks of a conflict in them.
+pub fn unresolved(dir: &Path, files: &[String]) -> Vec<String> {
+    let mark = |l: &str| l.starts_with("<<<<<<< ") || l.starts_with(">>>>>>> ");
+    let open = |f: &&String| std::fs::read(dir.join(f)).is_ok_and(|b| String::from_utf8_lossy(&b).lines().any(mark));
+    files.iter().filter(open).cloned().collect()
 }
 
 /// Commit everything. Returns the new head, or the old one when nothing changed.

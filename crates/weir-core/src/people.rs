@@ -339,7 +339,7 @@ impl Core {
                     st.feedback.entry(step.id.clone()).or_default().push(format!("From a person: {n}"));
                     said(&snap, &mut st, &step, n)
                 }
-                st.loops.remove(&step.id);
+                st.loops.retain(|k, _| k != &step.id && k != &format!("{}: broke", step.id));
                 let more = d["add_usd"].as_f64().unwrap_or(0.0).clamp(0.0, 1000.0);
                 if w["kind"] == "limit" && more <= 0.0 && self.over_budget(id, &snap)?.is_some() {
                     bail!("say how much more this run may use")
@@ -362,6 +362,10 @@ impl Core {
             ("failed" | "unclear", "skip") => {
                 let why = d["note"].as_str().unwrap_or("").trim();
                 let overrule = w["payload"]["overrule"] == 1;
+                let open = self.conflicts(&run, &st);
+                if step.writes_code() && !open.is_empty() {
+                    bail!("the marks of a conflict are still in {}, so this step cannot be skipped", open.join(", "))
+                }
                 if step.lock && w["kind"] == "failed" && !overrule {
                     bail!("the team standard requires this step, so it cannot be skipped")
                 }
@@ -652,6 +656,11 @@ impl Core {
             st.choices.clear()
         }
         let step = &snap.pipeline.steps[i];
+        st.marked = self.conflicts(&self.run(run)?.0, &st);
+        if how != Redo::OnTop {
+            let last = self.db.row("SELECT max(id) AS id FROM agent_runs WHERE run_id = ?1", [run])?;
+            st.anew = last.and_then(|l| l["id"].as_i64()).unwrap_or(0)
+        }
         // Whoever turned the work down has said why. A person who sends it back does not have to repeat it.
         let no = self.current_wait(run)?.filter(|w| {
             let p = &w["payload"];
@@ -661,6 +670,13 @@ impl Core {
             let who = snap.pipeline.steps.iter().find(|s| w["step"] == s.id.as_str()).map_or("", |s| s.title());
             let why = format!("{who} ({}):\n{}", text(&w["step"]), text(&w["payload"]["message"]));
             st.feedback.entry(step.id.clone()).or_default().push(why)
+        }
+        if let (Some(_), Some(repo)) = (&merged, &snap.repository) {
+            st.feedback.entry(step.id.clone()).or_default().push(format!(
+                "What this run did was merged into `{}`, and it goes on from the newest state of that branch. Look at \
+                 the files before you change them: others may have changed or reverted parts of it since.",
+                repo.base
+            ))
         }
         st.resume.clear();
         if how == Redo::OnTop {

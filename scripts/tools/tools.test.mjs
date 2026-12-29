@@ -141,7 +141,11 @@ async function desk(provider, { hosted = false } = {}) {
     })().catch(() => {});
     return { list, stop: () => stop.abort() };
   };
-  const close = () => {
+  const close = async () => {
+    // It ends the tools it has started before it goes.
+    const gone = new Promise((r) => core.once("exit", r));
+    core.kill("SIGINT");
+    await Promise.race([gone, new Promise((r) => setTimeout(r, 5000).unref())]);
     core.kill("SIGKILL");
     ai.close();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
@@ -177,7 +181,7 @@ for (const { provider, runner } of TOOLS)
       for (const f of [...files(join(d.dir, "home")), ...files(join(d.dir, "data"))])
         assert.ok(!readFileSync(f).includes("key-good-"), `the key is in ${f}`);
     } finally {
-      d.close();
+      await d.close();
     }
   });
 
@@ -215,7 +219,7 @@ for (const { provider, runner } of TOOLS)
       assert.notEqual((await d.sessions(run, "implement")).at(-1), first);
       assert.ok(Number(d.git("rev-list", "--count", `main..${v.run.branch}`)) < commits, "the old code is still there");
     } finally {
-      d.close();
+      await d.close();
     }
   });
 
@@ -251,7 +255,7 @@ test("what is wrong with a way is told apart, and another one goes on from there
     await d.call("waits.decide", { id: stuck.wait.id, decision: { action: "retry" } });
     assert.equal((await d.through(run)).run.status, "done");
   } finally {
-    d.close();
+    await d.close();
   }
 });
 
@@ -285,7 +289,7 @@ for (const { provider, runner } of TOOLS)
       const last = d.told("Development").at(-1);
       assert.ok(last.includes("Half a cent is lost") && last.includes("Count in cents"));
     } finally {
-      d.close();
+      await d.close();
     }
   });
 
@@ -329,6 +333,6 @@ test("a pull request is corrected, merged, and followed by another one", { skip 
     assert.ok(d.told("Development").at(-1).includes("it conflicts with this change"));
     assert.equal(d.hub.prs().at(-1).state, "MERGED");
   } finally {
-    d.close();
+    await d.close();
   }
 });

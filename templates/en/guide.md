@@ -1,4 +1,4 @@
-<!-- Written by Weir. Take this line out and Weir no longer changes the file. -->
+<!-- Written by Weir. Once you change it, Weir leaves it alone. -->
 # The settings folder of Weir
 
 The files in here are Weir's pipelines and agents. When a person asks for something in words, write or change them.

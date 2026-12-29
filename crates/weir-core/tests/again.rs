@@ -141,5 +141,32 @@ async fn going_back_past_an_approval_asks_for_it_again() {
     let dev = l.told(id, "dev", "developer@1");
     assert_eq!(dev.len(), 3);
     assert!(dev[2].contains("ended with code 1") && !dev[2].contains("The plan misses the page"));
-    let _ = Redo::OnTop;
+}
+
+/// Code that has been thrown away is no reason to look for what was wrong with it.
+#[tokio::test]
+async fn a_review_of_new_code_begins_anew() {
+    for (how, reminded) in [(Redo::OnTop, true), (Redo::Before, false), (Redo::Start, false)] {
+        let no = votes("fail", "The list is empty");
+        let l = Lab::new(
+            &PIPE.replace("max: 2", "max: 0"),
+            json!({
+                "design": [says("Plan", "Ask for a reason.")],
+                "dev": [adds(1), adds(2)],
+                "review/reviewer": [no, votes("pass", "ok")],
+                "review/security": [votes("pass", "ok")],
+            }),
+        )
+        .await;
+        let id = l.planned().await;
+        l.asked(id, "failed").await;
+        l.core.restart(id, "dev", "", how).await.unwrap();
+        if how == Redo::Start {
+            let w = l.asked(id, "approval").await;
+            l.approve(&w, json!({})).await.unwrap();
+        }
+        l.until(id, "done").await;
+        let last = l.told(id, "review", "reviewer@1").pop().unwrap();
+        assert_eq!(last.contains("sent the work back"), reminded, "{how:?}");
+    }
 }

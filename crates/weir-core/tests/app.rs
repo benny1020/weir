@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use weir_core::engine::{Core, Options};
 use weir_core::secrets::Memory;
 
+use crate::common::Lab;
+
 fn open() -> (tempfile::TempDir, Arc<Core>) {
     let d = tempfile::tempdir().unwrap();
     let c = Core::open(Options {
@@ -249,4 +251,23 @@ steps:
     );
     c.call("extensions.install", json!({"dir": dir})).await.unwrap();
     assert_eq!(c.call("pipelines.deploy", json!({"id": "t"})).await.unwrap()["number"], 1);
+}
+
+/// The guide for AI tools follows the program, until somebody makes it their own.
+#[tokio::test]
+async fn a_guide_that_was_changed_is_kept() {
+    let l =
+        Lab::new("version: 1\nname: P\nsteps:\n  - { id: a, use: core/wait, with: { for: 1s } }\n", json!({})).await;
+    l.core.call("setup", json!({"name": "T", "language": "en"})).await.unwrap();
+    let at = l.core.ws.home.join("AGENTS.md");
+    let first = std::fs::read_to_string(&at).unwrap();
+    assert!(first.contains("check") && first.contains("## Agents") && !first.contains("{weir}"));
+    // Another language is another text, and nobody has touched the old one.
+    l.core.call("setup", json!({"name": "T", "language": "ko"})).await.unwrap();
+    let second = std::fs::read_to_string(&at).unwrap();
+    assert_ne!(first, second);
+    let mine = second.clone() + "\nOur own rule.\n";
+    std::fs::write(&at, &mine).unwrap();
+    l.core.call("setup", json!({"name": "T", "language": "en"})).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&at).unwrap(), mine);
 }

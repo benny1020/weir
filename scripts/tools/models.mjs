@@ -33,7 +33,7 @@ const answerTo = (schema, said, ai) => {
     };
   }
   if (!has("reply")) return Object.fromEntries(Object.keys(schema?.properties ?? { answer: 1 }).map((k) => [k, "ok"]));
-  const wants = conversation.includes("Could it round down?");
+  const wants = said.includes("Could it round down?");
   return {
     reply: wants
       ? "It could. Shall I change the rounding?"
@@ -130,7 +130,13 @@ export async function models() {
     const why = refuse[key];
     if (why) return json(...REFUSALS[claude ? "claude" : "openai"][why]);
     if (req.url.includes("count_tokens")) return json(200, { input_tokens: 10 });
-    (claude ? anthropic : codex)(body, res, ++n, ai);
+    try {
+      (claude ? anthropic : codex)(body, res, ++n, ai);
+    } catch (e) {
+      // Said out loud, so that a mistake in here does not look like one of Weir.
+      console.error("the stand-in model broke down:", e);
+      res.destroy();
+    }
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   return {
@@ -140,7 +146,7 @@ export async function models() {
     refuse,
     told,
     objections,
-    close: () => server.close(),
+    close: () => (server.close(), server.closeAllConnections()),
   };
 }
 

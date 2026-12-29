@@ -379,7 +379,7 @@ impl Core {
             }
         }
         let mine = self.db.row(
-            "SELECT a.result FROM agent_runs a JOIN step_runs s ON s.id = a.step_run_id WHERE a.run_id = ?1 \
+            "SELECT a.id, a.result FROM agent_runs a JOIN step_runs s ON s.id = a.step_run_id WHERE a.run_id = ?1 \
              AND a.step = ?2 AND a.agent = ?3 AND a.result IS NOT NULL ORDER BY a.id DESC LIMIT 1",
             params![id, s.step.id, name],
         )?;
@@ -391,7 +391,9 @@ impl Core {
             for x in f {
                 out += &format!("\n{x}\n")
             }
-        } else if let Some(m) = mine.filter(|m| m["result"]["verdict"] == "fail") {
+        } else if let Some(m) =
+            mine.filter(|m| m["result"]["verdict"] == "fail" && m["id"].as_i64().unwrap_or(0) > s.st.anew)
+        {
             // Or every round of a review would begin from nothing and find something else.
             out += &format!("\n\n{}\n\n{}", prompt::SENT_BACK, prompt::artifact("", &m["result"]))
         }
@@ -776,15 +778,12 @@ impl Core {
                         }
                     }
                 }
-                let open = git::unresolved(&tree);
-                if !open.is_empty()
-                    && s.run["base_sha"]
-                        .as_str()
-                        .is_some_and(|b| look.changed(b).is_ok_and(|all| all.iter().any(|c| open.contains(&c.path))))
-                {
+                if !s.st.marked.is_empty() {
+                    let open = git::unresolved(&tree, &s.st.marked);
                     add(
                         say("충돌이 남지 않음", "No conflict is left"),
-                        Some(format!("Resolve the marks of the conflict in: {}", open.join(", "))),
+                        (!open.is_empty())
+                            .then(|| format!("Resolve the marks of the conflict in: {}", open.join(", "))),
                     )
                 }
                 add(

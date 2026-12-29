@@ -40,6 +40,11 @@ pub struct State {
     pub late: Vec<String>,
     /// Steps that did so. They looked at a change that a later step had made, so they go with it.
     pub caught: Vec<String>,
+    /// Files with the marks of a conflict in them, from when the base branch was brought in. Until they are resolved
+    /// nothing goes past the step that has to do it.
+    pub marked: Vec<String>,
+    /// Agent runs up to this one were about code that has been thrown away.
+    pub anew: i64,
     pub loops: BTreeMap<String, u32>,
     pub feedback: BTreeMap<String, Vec<String>>,
     /// Conversations that go on when a step is done again, by step and agent.
@@ -469,6 +474,13 @@ impl Core {
                     if self.unclear(id, step)? {
                         return self.ask_whether_it_went(&run, step);
                     }
+                    let open = if self.changes_outside(&snap, step) { self.conflicts(&run, &st) } else { vec![] };
+                    if !open.is_empty() {
+                        let m = format!("The marks of a conflict are still in: {}", open.join(", "));
+                        let w = self.db.tx(|t| open_wait(t, id, step, "failed", json!({"message": m}), None))?;
+                        self.asked(&run["title"], id, w, "failed");
+                        return Ok(());
+                    }
                     if step.writes_code() && step.is_agent() && self.keep_up(&run, &snap, step, &mut st)? {
                         self.db.tx(|t| save_state(t, id, &st))?;
                         continue;
@@ -505,6 +517,7 @@ impl Core {
             return Ok(false);
         }
         self.db.exec("UPDATE runs SET base_sha = ?2 WHERE id = ?1", params![id, newest])?;
+        st.marked = files.clone();
         st.feedback.entry(step.id.clone()).or_default().push(format!(
             "`{}` has moved on, and it conflicts with this change. Both are merged now, with the marks of the conflict \
              (`<<<<<<<`, `=======`, `>>>>>>>`) in these files. Resolve them so that what both sides wanted holds:\n- {}",
@@ -575,24 +588,31 @@ impl Core {
         self.check_out(id, &path, &dir, &branch, &from, &base)
     }
 
+    /// Files that nobody has resolved yet. They must not go anywhere.
+    pub(crate) fn conflicts(&self, run: &Value, st: &State) -> Vec<String> {
+        run["worktree"].as_str().map_or(vec![], |w| git::unresolved(w.as_ref(), &st.marked))
+    }
+
     /// The newest base branch, when all that this run has done is in it. It goes on from there: its own branch would
     /// conflict with the very same changes.
     pub(crate) fn merged(&self, run: &Value, snap: &Snapshot) -> Result<Option<String>> {
         let (Some(repo), Some(base)) = (&snap.repository, run["base_sha"].as_str()) else { return Ok(None) };
         let path = crate::sandbox::expand(&repo.path);
-        let (Some(work), Ok(newest)) = (self.work_left(run, &path)?, git::base(&path, &repo.base)) else {
+        let fresh = git::fetch(&path, &repo.base);
+        let (Some(work), Ok(newest)) = (self.work_left(run, &path)?, git::newest(&path, &repo.base)) else {
             return Ok(None);
         };
         if work == base || newest == base {
             return Ok(None);
         }
-        // Somebody may have changed the same lines since. Then the step that merged it knows better.
+        // Somebody may have changed the same lines since. Then the step that merged it knows better, as long as this is
+        // really the newest state and not one from before the merge.
         let said = self.db.row(
             "SELECT 1 AS yes FROM step_runs m WHERE run_id = ?1 AND json_extract(output, '$.merged') = 1 AND NOT \
              EXISTS (SELECT 1 FROM step_runs c WHERE c.run_id = m.run_id AND c.id > m.id AND c.start_sha != c.end_sha)",
             [run["id"].as_i64()],
         )?;
-        Ok((said.is_some() || git::contains(&path, &newest, &work)).then_some(newest))
+        Ok(((fresh && said.is_some()) || git::contains(&path, &newest, &work)).then_some(newest))
     }
 
     /// Starts the branch of a run again from another commit.
@@ -1374,6 +1394,10 @@ impl Core {
                         add_artifact(t, id, &step.id, &a, "agent")?;
                     }
                     st.feedback.remove(&step.id);
+                    if step.writes_code() {
+                        // The harness has looked at each of them.
+                        st.marked.clear()
+                    }
                     advance(&mut st);
                     save_state(t, id, &st)?;
                     Ok(true)
@@ -1563,7 +1587,9 @@ fn failed_step(
             (m, true)
         }
     };
-    let used = st.loops.entry(step.id.clone()).or_default();
+    // Counted apart, or an agent that breaks down would use up the rounds of a review.
+    let count = if broke { format!("{}: broke", step.id) } else { step.id.clone() };
+    let used = st.loops.entry(count.clone()).or_default();
     if *used < f.max {
         *used += 1;
         let to = f.back_to.clone().unwrap_or_else(|| step.id.clone());
@@ -1603,7 +1629,7 @@ fn failed_step(
             "failed",
             json!({
                 "message": message,
-                "tries": st.loops.get(&step.id).copied().unwrap_or(0) + 1,
+                "tries": st.loops.get(&count).copied().unwrap_or(0) + 1,
                 "broke": broke,
             }),
             None,

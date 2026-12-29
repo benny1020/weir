@@ -261,6 +261,36 @@ async fn an_agent_is_not_done_while_a_conflict_is_left() {
     let w = l.asked(id, "failed").await;
     let why = w["payload"]["message"].as_str().unwrap();
     assert!(why.contains("Resolve the marks of the conflict in: src/order.txt"), "{why}");
+    // Nor can a person wave a broken file through.
+    let skip = json!({"action": "skip", "note": "never mind"});
+    let e = l.core.decide(w["id"].as_i64().unwrap(), &skip).await.unwrap_err().to_string();
+    assert!(e.contains("src/order.txt") && l.run(id)["status"] == "waiting", "{e}");
+}
+
+/// Such marks can be what a file is about. Only those that Weir brought in are looked for.
+#[tokio::test]
+async fn a_file_about_conflicts_is_no_conflict() {
+    let text = "How it looks:\n<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> other\n";
+    let l = Lab::new(DEV, json!({"dev": [writes(json!({"src/git.md": text}))]})).await;
+    let id = l.start("Explain");
+    l.until(id, "done").await;
+    assert_eq!(l.on_branch(id), "src/git.md src/order.txt");
+}
+
+/// Merged and then taken out again by somebody. The agent remembers work that is not there, so it is told to look.
+#[tokio::test]
+async fn an_agent_is_told_that_it_goes_on_from_the_base() {
+    let l = Lab::new(DEV, json!({"dev": [order("cancel(reason)\n"), order("cancel(who)\n")]})).await;
+    let id = l.start("Reason");
+    l.until(id, "done").await;
+    let branch = l.run(id)["branch"].as_str().unwrap().to_string();
+    let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    let git_as = |args: &[&str]| git(&l.repo(), &[&who[..], args].concat()).unwrap();
+    git_as(&["merge", "--no-ff", "-m", "Merge", "--quiet", &branch]);
+    git_as(&["revert", "-m", "1", "--no-edit", "HEAD"]);
+    l.core.restart(id, "dev", "", Redo::OnTop).await.unwrap();
+    l.until(id, "done").await;
+    assert!(l.last_told(id).contains("others may have changed or reverted parts of it"), "{}", l.last_told(id));
 }
 
 /// Taking a step back to before the base was brought in leaves nothing of either behind.

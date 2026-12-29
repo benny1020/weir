@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::{P, tempdir};
 use crate::engine::Core;
@@ -104,14 +105,17 @@ impl Core {
         if std::env::var_os("HOME").is_none_or(|h| std::path::Path::new(&h).join("Weir") != self.ws.home) {
             weir += &format!(" --home \"{}\"", self.ws.home.display())
         }
-        let mark = guide.lines().next().unwrap_or("");
-        for (name, text) in [
-            ("AGENTS.md", format!("{}{format}", guide.replace("{weir}", &weir))),
-            ("CLAUDE.md", format!("{mark}\n@AGENTS.md\n")),
-        ] {
+        // The first line knows what was written below it, so a file that somebody has changed is left alone.
+        let (mark, rest) = guide.split_once('\n').unwrap_or((guide, ""));
+        let sum = |t: &str| Sha256::digest(t)[..6].iter().map(|b| format!("{b:02x}")).collect::<String>();
+        for (name, body) in
+            [("AGENTS.md", format!("{}{format}", rest.replace("{weir}", &weir))), ("CLAUDE.md", "@AGENTS.md\n".into())]
+        {
             let at = self.ws.home.join(name);
+            let ours = |t: &str| t.split_once('\n').is_some_and(|(first, below)| first.contains(&sum(below)));
             let now = std::fs::read_to_string(&at).ok();
-            if now.as_ref().is_none_or(|t| t != &text && t.starts_with("<!-- W")) {
+            let text = format!("{}\n{body}", mark.replace("-->", &format!("{} -->", sum(&body))));
+            if now.as_ref().is_none_or(|t| t != &text && ours(t)) {
                 crate::ws::write(&at, &text)?
             }
         }
