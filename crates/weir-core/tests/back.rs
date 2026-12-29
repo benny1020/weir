@@ -309,3 +309,19 @@ async fn a_step_is_taken_back_to_before_the_base_was_brought_in() {
     let (branch, base) = (r["branch"].as_str().unwrap(), r["base_sha"].as_str().unwrap());
     assert_eq!(git(&l.repo(), &["diff", "--name-only", base, branch]).unwrap(), "src/fresh.txt");
 }
+
+/// A command that writes code has no harness. That it went through says nothing about a conflict.
+#[tokio::test]
+async fn a_command_does_not_settle_a_conflict() {
+    let pipe =
+        DEV.replace("steps:\n", "steps:\n  - { id: fmt, use: core/command, writes: code, with: { run: \"true\" } }\n");
+    let l = Lab::new(&pipe, json!({"dev": [order("cancel(reason)\n"), writes(json!({"other.txt": "x"}))]})).await;
+    let id = l.start("Reason");
+    l.until(id, "done").await;
+    l.others("src/order.txt", "cancel(later)\n");
+    l.core.restart(id, "dev", "", Redo::OnTop).await.unwrap();
+    l.asked(id, "failed").await;
+    l.core.restart(id, "fmt", "", Redo::OnTop).await.unwrap();
+    let w = l.asked(id, "failed").await;
+    assert!(w["payload"]["message"].as_str().unwrap().contains("src/order.txt"), "{w}");
+}

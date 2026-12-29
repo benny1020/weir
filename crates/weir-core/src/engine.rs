@@ -1395,8 +1395,8 @@ impl Core {
                     }
                     st.feedback.remove(&step.id);
                     if step.writes_code() {
-                        // The harness has looked at each of them.
-                        st.marked.clear()
+                        // A command has no harness that has looked at them.
+                        st.marked = self.conflicts(&run, &st)
                     }
                     advance(&mut st);
                     save_state(t, id, &st)?;
