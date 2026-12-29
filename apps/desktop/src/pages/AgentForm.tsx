@@ -108,7 +108,7 @@ export function AgentForm({
               </div>
             </div>
           </div>
-          <div className="row">
+          <div className="row wrap">
             <ModelPick a={a} text={text} onText={setText} />
             <select
               aria-label={t("버전", "Version")}

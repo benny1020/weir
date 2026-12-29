@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{Context, Result, bail};
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -120,24 +120,46 @@ pub fn newest(repo: &Path, name: &str) -> Result<String> {
 }
 
 pub fn add_worktree(repo: &Path, dir: &Path, branch: &str, sha: &str) -> Result<()> {
-    if let Some(p) = dir.parent() {
-        std::fs::create_dir_all(p)?;
-    }
-    git(repo, &["worktree", "prune"])?;
-    let _ = std::fs::remove_file(pin(dir));
-    git(repo, &["worktree", "add", "--quiet", "-B", branch, "--", &dir.to_string_lossy(), sha])?;
-    std::fs::write(pin(dir), git(dir, &["rev-parse", "--absolute-git-dir"])?).map_err(Into::into)
+    make(repo, dir, &["-B", branch], sha)
 }
 
 /// A checkout that is only looked at. It is on no branch, so none is made, moved or in the way.
 pub fn add_look(repo: &Path, dir: &Path, sha: &str) -> Result<()> {
+    make(repo, dir, &["--detach"], sha)
+}
+
+/// Git reads the notes of every checkout while it makes one, and stops at one that is just being written. So they are
+/// made one after the other, and tried again when a program outside of this one was in the way.
+fn make(repo: &Path, dir: &Path, how: &[&str], sha: &str) -> Result<()> {
     if let Some(p) = dir.parent() {
         std::fs::create_dir_all(p)?;
     }
-    git(repo, &["worktree", "prune"])?;
-    let _ = std::fs::remove_file(pin(dir));
-    git(repo, &["worktree", "add", "--quiet", "--detach", "--", &dir.to_string_lossy(), sha])?;
-    std::fs::write(pin(dir), git(dir, &["rev-parse", "--absolute-git-dir"])?).map_err(Into::into)
+    let turn = turns(repo);
+    let _mine = turn.lock().unwrap_or_else(|e| e.into_inner());
+    let at = dir.to_string_lossy();
+    for wait in [20, 80, 200, 400, 800, 0] {
+        git(repo, &["worktree", "prune"])?;
+        let _ = std::fs::remove_file(pin(dir));
+        let done = git(repo, &[&["worktree", "add", "--quiet"], how, &["--", &at, sha]].concat());
+        match done {
+            Ok(_) => {
+                return std::fs::write(pin(dir), git(dir, &["rev-parse", "--absolute-git-dir"])?).map_err(Into::into);
+            }
+            Err(e) if !e.to_string().contains(".git/worktrees/") => return Err(e),
+            Err(e) if wait == 0 => {
+                return Err(e).context("another program is changing this repository. Try again in a moment");
+            }
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(wait)),
+        }
+    }
+    unreachable!("the last try returns")
+}
+/// One lock for each repository.
+fn turns(repo: &Path) -> Arc<Mutex<()>> {
+    static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let at = repo.canonicalize().unwrap_or_else(|_| repo.into());
+    let mut all = ALL.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    all.entry(at).or_default().clone()
 }
 
 /// Whether a checkout is one that is only looked at.
@@ -148,6 +170,8 @@ pub fn on_no_branch(dir: &Path) -> bool {
 }
 
 pub fn remove_worktree(repo: &Path, dir: &Path) {
+    let turn = turns(repo);
+    let _mine = turn.lock().unwrap_or_else(|e| e.into_inner());
     let _ = git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]);
     let _ = std::fs::remove_file(pin(dir));
     let _ = std::fs::remove_dir_all(given(dir));
@@ -490,6 +514,34 @@ mod tests {
         assert_eq!(std::fs::read_to_string(tree.join("a.txt")).unwrap(), "one\n");
         assert_eq!(head(d.path()).unwrap(), sha, "the user's own checkout moved");
         assert!(base(d.path(), "nope").is_err());
+    }
+
+    /// Many runs of one repository begin at once, while somebody else works in it as well.
+    #[test]
+    fn many_checkouts_are_made_at_once() {
+        let (d, w) = (repo(), tempfile::tempdir().unwrap());
+        let sha = base(d.path(), "main").unwrap();
+        let over = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|t| {
+            t.spawn(|| {
+                let other = w.path().join("other");
+                while !over.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = git(d.path(), &["worktree", "add", "--quiet", "--detach", &other.to_string_lossy()]);
+                    let _ = git(d.path(), &["worktree", "remove", "--force", &other.to_string_lossy()]);
+                }
+            });
+            let all: Vec<_> = (0..24)
+                .map(|i| {
+                    let (repo, tree, sha) = (d.path(), w.path().join(format!("t{i}")), &sha);
+                    t.spawn(move || add_worktree(repo, &tree, &format!("weir/{i}"), sha).map(|_| tree))
+                })
+                .collect();
+            let made: Vec<_> = all.into_iter().map(|h| h.join().unwrap()).collect();
+            over.store(true, std::sync::atomic::Ordering::Relaxed);
+            for tree in made {
+                assert_eq!(head(&tree.unwrap()).unwrap(), sha);
+            }
+        });
     }
 
     /// A line in `.gitattributes` would call the file binary, and then there was nothing to count or to see.

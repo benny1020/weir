@@ -65,6 +65,8 @@ export const KO: Record<string, string> = {
   "no repository": "레포지토리가 없습니다",
   "this run has no code": "이 실행에는 코드가 없습니다",
   "`{}` means every repository. Choose another name": "`{}`는 모든 레포지토리를 뜻합니다. 다른 이름을 쓰세요",
+  "another program is changing this repository. Try again in a moment":
+    "다른 프로그램이 이 레포지토리를 바꾸는 중입니다. 잠시 뒤 다시 하세요",
   "git is not installed": "Git이 설치되어 있지 않습니다",
   "git {}: {}": "git {} 명령이 실패했습니다: {}",
   "the branch `{}` is open in another folder. Switch that folder to another branch first":

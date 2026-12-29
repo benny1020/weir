@@ -282,8 +282,8 @@ function Editor({ id, data }: { id: string; data: Json }) {
                 {!data.number
                   ? t("아직 배포하지 않음", "Not deployed yet")
                   : changed
-                    ? t(`v${data.number}과 다름`, `Differs from v${data.number}`)
-                    : t(`배포된 v${data.number}과 같음`, `Same as v${data.number}`)}
+                    ? t(`${with_(`v${data.number}`, "과", "와")} 다름`, `Differs from v${data.number}`)
+                    : t(`배포된 ${with_(`v${data.number}`, "과", "와")} 같음`, `Same as v${data.number}`)}
               </span>
             )}
           </span>
