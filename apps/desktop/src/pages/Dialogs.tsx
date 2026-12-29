@@ -147,6 +147,26 @@ export function Again({
   );
 }
 
+/** One press on a small button must not end the work of hours. */
+export const StopRun = ({ busy, onClose, onStop }: { busy: boolean; onClose: () => void; onStop: () => void }) => (
+  <Dialog title={t("이 실행을 중단할까요?", "Stop this run?")} onClose={onClose}>
+    <p style={{ color: "var(--ink2)" }}>
+      {t(
+        "일하던 에이전트가 멈춥니다. 지금까지 한 일과 브랜치는 남고, 나중에 앞 스텝으로 돌아가 이어 갈 수 있습니다.",
+        "The agent that is working stops. What was done and the branch stay, and later you can go back to a step and go on from there.",
+      )}
+    </p>
+    <div className="row">
+      <Button className="stop" busy={busy} onClick={onStop}>
+        {t("실행 중단", "Stop the run")}
+      </Button>
+      <Button kind="ghost" onClick={onClose}>
+        {t("그만두기", "Cancel")}
+      </Button>
+    </div>
+  </Dialog>
+);
+
 /** Something on this computer stands in the way. Say what to do, and try again afterwards. */
 export function Need({
   p,

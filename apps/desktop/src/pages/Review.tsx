@@ -9,7 +9,7 @@ import { PipelineMap } from "../ui/Map";
 import { Button, Dialog, Diff, Empty, Labelled, Loading, Markdown, Menu, Path, Tabs } from "../ui/parts";
 import { Outcome } from "../ui/Outcome";
 import { useRunMap } from "../ui/runMap";
-import { Again, Need } from "./Dialogs";
+import { Again, Need, StopRun } from "./Dialogs";
 import { Talk } from "./Talk";
 
 /** One request to a person. What to decide comes first, the talk with the agent stands beside it. */
@@ -863,6 +863,7 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
     [note, setNote] = useState(""),
     [usd, setUsd] = useState("5"),
     [again, setAgain] = useState(false),
+    [stopping, setStopping] = useState(false),
     [file, setFile] = useState(""),
     [busy, run] = useAction();
   const decide = (decision: Json) =>
@@ -1118,12 +1119,15 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
             <Button kind="ghost" onClick={() => go("runs", view.run.id)}>
               {t("로그와 진행 보기", "See the log and progress")}
             </Button>
-            <Button kind="ghost" className="bad" busy={busy} onClick={() => decide({ action: "stop" })}>
+            <Button kind="ghost" className="bad" onClick={() => setStopping(true)}>
               {t("실행 중단", "Stop the run")}
             </Button>
           </div>
         </div>
       </div>
+      {stopping && (
+        <StopRun busy={busy} onClose={() => setStopping(false)} onStop={() => void decide({ action: "stop" })} />
+      )}
       {file && (
         <Dialog huge title={t("바뀐 코드", "The code")} onClose={() => setFile("")}>
           <div style={{ height: "68vh", display: "flex", margin: "0 -18px -18px" }}>

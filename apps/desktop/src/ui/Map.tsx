@@ -295,34 +295,36 @@ export function PipelineMap({
         left: Math.max(8, Math.min(x * view.k + view.x + 14, (box.current?.clientWidth ?? 900) - 280)),
         top: Math.max(8, Math.min(y * view.k + view.y + 14, (box.current?.clientHeight ?? 700) - 392)),
       }))}
-      {!still &&
-        (["up", "down"] as const).map((way) => {
-          const out = l.nodes.filter((n) =>
-            way === "up" ? (n.y + n.h) * view.k + view.y < 12 : n.y * view.k + view.y > size.h - 60,
-          );
-          // The nearest one is brought into the middle, and with it those around it.
-          const next = way === "up" ? out.at(-1) : out[0];
-          return (
-            size.h > 0 &&
-            next && (
-              <button
-                type="button"
-                key={way}
-                className={`beyond ${way}`}
-                onClick={() => {
-                  touched.current = false;
-                  setGlide(true);
-                  setReached(next.id);
-                }}
-              >
-                <Icon name="down" size={13} width={2.25} />
-                {way === "up"
-                  ? t(`위에 스텝 ${out.length}개`, `${out.length} more above`)
-                  : t(`아래에 스텝 ${out.length}개`, `${out.length} more below`)}
-              </button>
-            )
-          );
-        })}
+      {!still && size.h > 0 && (
+        <div className="beyond">
+          {(["up", "down"] as const).map((way) => {
+            const out = l.nodes.filter((n) =>
+              way === "up" ? (n.y + n.h) * view.k + view.y < 12 : n.y * view.k + view.y > size.h - 60,
+            );
+            // The nearest one is brought into the middle, and with it those around it.
+            const next = way === "up" ? out.at(-1) : out[0];
+            return (
+              next && (
+                <button
+                  type="button"
+                  key={way}
+                  className={way}
+                  onClick={() => {
+                    touched.current = false;
+                    setGlide(true);
+                    setReached(next.id);
+                  }}
+                >
+                  <Icon name="down" size={13} width={2.25} />
+                  {way === "up"
+                    ? t(`위에 스텝 ${out.length}개`, `${out.length} more above`)
+                    : t(`아래에 스텝 ${out.length}개`, `${out.length} more below`)}
+                </button>
+              )
+            );
+          })}
+        </div>
+      )}
       {!still && (
         <div className="map-tools left">
           <Button small kind="ghost" icon="minus" name={t("작게", "Smaller")} onClick={() => zoom(1 / 1.15)} />

@@ -140,7 +140,23 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
     shown = every ? ready : ready.filter((p) => first.includes(p) || p === now);
   const any = full?.pipeline?.repository === "any",
     needs = useMemo(() => calls(full?.pipeline), [full]);
-  const able = !!request.trim() && (!any || (!!repository && !lacking(repositories, repository, needs).length));
+  const lacks = any ? lacking(repositories, repository, needs) : [];
+  /** What still keeps it from starting, and the way there. */
+  const missing =
+    repositories && any && !repositories.length
+      ? { says: t("먼저 레포지토리를 더해야 합니다", "Add a repository first"), go: () => go("repositories") }
+      : !request.trim()
+        ? { says: t("무엇이 바뀌면 좋을지 적어 주세요", "Say what should change"), go: () => box.current?.focus() }
+        : lacks.length
+          ? {
+              says: t(
+                `레포지토리에 ${lacks.join(", ")} 명령을 더해야 합니다`,
+                `The repository needs a ${lacks.join(", ")} command`,
+              ),
+              go: () => go("repositories", repository),
+            }
+          : undefined;
+  const able = !missing && (!any || !!repository);
   const begin = () =>
     run(async () => {
       const r = await call("runs.start", {
@@ -187,6 +203,39 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
       <div className="split">
         <div className="scroll" style={{ flex: "1 1 460px", padding: "24px 26px 0" }}>
           <div style={{ maxWidth: 740, margin: "0 auto", display: "flex", flexDirection: "column", gap: 20 }}>
+            <Labelled label={t("무엇이 바뀌면 좋겠나요?", "What should change?")}>
+              <textarea
+                rows={request.length > 300 ? 12 : 5}
+                ref={box}
+                value={request}
+                placeholder={t(
+                  "예: 주문을 취소할 때 이유를 고르게 하고 싶어요",
+                  "For example: ask why when an order is cancelled",
+                )}
+                onChange={(e) => setRequest(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && able) void begin();
+                }}
+              />
+            </Labelled>
+            <Labelled
+              label={t("다 됐다고 볼 기준은요?", "How will you know it is done?")}
+              help={t(
+                "몰라도 됩니다. 모르는 것은 에이전트가 물어봅니다.",
+                "Leave it empty if you are not sure. The agent asks what it needs.",
+              )}
+            >
+              <textarea
+                rows={2}
+                value={done}
+                placeholder={t(
+                  "예: 이유를 고르지 않으면 취소할 수 없다",
+                  "For example: an order cannot be cancelled without a reason",
+                )}
+                onChange={(e) => setDone(e.target.value)}
+              />
+            </Labelled>
+            {any && <PickRepository value={repository} onChange={setRepository} needs={needs} />}
             <div className="field" role="radiogroup" aria-label={t("어떤 방식으로 할까요?", "Which pipeline?")}>
               {t("어떤 방식으로 할까요?", "Which pipeline?")}
               <div className="picks">
@@ -208,39 +257,6 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
                 )}
               </p>
             )}
-            {any && <PickRepository value={repository} onChange={setRepository} needs={needs} />}
-            <Labelled label={t("무엇이 바뀌면 좋겠나요?", "What should change?")}>
-              <textarea
-                rows={request.length > 300 ? 12 : 6}
-                ref={box}
-                value={request}
-                placeholder={t(
-                  "예: 주문을 취소할 때 이유를 고르게 하고 싶어요",
-                  "For example: ask why when an order is cancelled",
-                )}
-                onChange={(e) => setRequest(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && able) void begin();
-                }}
-              />
-            </Labelled>
-            <Labelled
-              label={t("다 됐다고 볼 기준은요?", "How will you know it is done?")}
-              help={t(
-                "몰라도 됩니다. 모르는 것은 에이전트가 물어봅니다.",
-                "Leave it empty if you are not sure. The agent asks what it needs.",
-              )}
-            >
-              <textarea
-                rows={3}
-                value={done}
-                placeholder={t(
-                  "예: 이유를 고르지 않으면 취소할 수 없다",
-                  "For example: an order cannot be cancelled without a reason",
-                )}
-                onChange={(e) => setDone(e.target.value)}
-              />
-            </Labelled>
             <Labelled label={t("티켓이나 문서 주소", "Link to a ticket or document")}>
               <input type="text" value={link} placeholder="https://" onChange={(e) => setLink(e.target.value)} />
             </Labelled>
@@ -248,7 +264,13 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
               <Button kind="pri" busy={busy} disabled={!able} onClick={begin}>
                 {t("시작", "Start")}
               </Button>
-              <span className="sub">⌘ Enter</span>
+              {missing ? (
+                <button type="button" className="link why" onClick={missing.go}>
+                  {missing.says}
+                </button>
+              ) : (
+                <span className="sub">⌘ Enter</span>
+              )}
             </div>
           </div>
         </div>

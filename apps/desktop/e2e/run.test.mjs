@@ -128,3 +128,27 @@ test("in the smallest window every dialog can be finished", async () => {
     await w.close();
   }
 });
+
+test("a run is not stopped by one press, and can go on afterwards", async () => {
+  const w = await open({ fast: true });
+  const { page: p, call } = w;
+  try {
+    const { run } = await call("demo");
+    const get = () => call("runs.get", { id: run });
+    await until("it waits", async () => (await get()).wait);
+    await w.go(`/runs/${run}`);
+    const dialog = p.getByRole("dialog");
+    await w.button("중단").click();
+    await dialog.getByRole("button", { name: "그만두기" }).click();
+    assert.equal((await get()).run.status, "waiting");
+    await w.button("중단").click();
+    await dialog.getByRole("button", { name: "실행 중단" }).click();
+    await until("it is stopped", async () => (await get()).run.status === "stopped");
+    await w.button("앞 스텝에서 이어 가기").click();
+    await dialog.getByRole("button", { name: "다시 실행" }).click();
+    await until("it waits again", async () => (await get()).wait);
+    assert.deepEqual(w.problems, []);
+  } finally {
+    await w.close();
+  }
+});

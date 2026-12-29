@@ -7,7 +7,7 @@ import { PipelineMap } from "../ui/Map";
 import { Button, Empty, Loading, Problem, Seg } from "../ui/parts";
 import { Legend, Progress } from "../ui/Progress";
 import { useRunMap } from "../ui/runMap";
-import { Again } from "./Dialogs";
+import { Again, StopRun } from "./Dialogs";
 import { CodeView } from "./Review";
 import { paid, RunPane, StepPane, type Tab } from "./RunPane";
 
@@ -18,6 +18,7 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
     [tab, setTab] = useState<Tab | "">(""),
     [wide, setWide] = useState(false),
     [again, setAgain] = useState(""),
+    [stopping, setStopping] = useState(false),
     [busy, run] = useAction();
   const live = !!v && ["running", "queued", "sleeping", "waiting"].includes(v.run.status);
   useTick(1000, live);
@@ -70,6 +71,8 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
     });
   const line = steps.map((s) => ({ id: s.id, name: s.name, state: status[s.id] }));
   const pr = v.steps.map((s) => s.output?.url).find((u) => typeof u === "string" && u.startsWith("https://"));
+  // Where it can go on from: the steps it has come to, up to the last one.
+  const able = steps.filter((s) => s.use !== "core/approval" && status[s.id] !== "later" && status[s.id] !== "skipped");
   const ended = ["done", "failed", "rejected", "stopped"].includes(r.status);
   return (
     <div className="sheet">
@@ -130,8 +133,14 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
           </Button>
         )}
         {!ended && (
-          <Button kind="ghost" className="bad" busy={busy} onClick={() => act("runs.stop")}>
+          // Away from the button that people press most.
+          <Button kind="ghost" className="bad" style={{ marginRight: 12 }} onClick={() => setStopping(true)}>
             {t("중단", "Stop")}
+          </Button>
+        )}
+        {["stopped", "failed", "rejected"].includes(r.status) && !!able.length && (
+          <Button icon="undo" onClick={() => setAgain(able.at(-1)!.id)}>
+            {t("앞 스텝에서 이어 가기", "Go on from a step")}
           </Button>
         )}
         {v.wait && (
@@ -192,6 +201,13 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
             )}
           </aside>
         </div>
+      )}
+      {stopping && !ended && (
+        <StopRun
+          busy={busy}
+          onClose={() => setStopping(false)}
+          onStop={() => act("runs.stop").then(() => setStopping(false))}
+        />
       )}
       {again && (
         <Again
