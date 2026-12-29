@@ -404,3 +404,46 @@ async fn a_pull_request_says_each_thing_once() {
     assert_eq!(r.matches("Old apps send no reason").count(), 1, "{r}");
     assert!(!r.contains("Worry from the plan") && r.contains("파일 5개 이하") && !r.contains("항목을 채움"), "{r}");
 }
+
+/// The engine looks for approvals to carry out all the time, also in the moment when a person presses the button.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_approval_is_carried_out_once() {
+    let one = r#"
+version: 1
+name: One
+repository: shop
+steps:
+  - { id: design, use: core/agent, agents: [architect@1], save_as: docs/plan.md }
+  - { id: ok, use: core/approval, show: [design] }
+"#;
+    let l = Lab::new(one, json!({"design": [design()]})).await;
+    let mut waits = vec![];
+    for i in 0..12 {
+        let id = l.start(&format!("Work {i}"));
+        waits.push((id, l.asked(id, "approval").await));
+    }
+    let core = l.core.clone();
+    let busy = std::thread::spawn(move || {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        std::thread::scope(|t| {
+            for _ in 0..3 {
+                t.spawn(|| {
+                    while std::time::Instant::now() < until {
+                        let _ = core.tick();
+                    }
+                });
+            }
+        })
+    });
+    for (id, w) in &waits {
+        l.approve(w, json!({"design/0": "b"})).await.unwrap_or_else(|e| panic!("run {id}: {e:#}"));
+    }
+    tokio::task::spawn_blocking(move || busy.join().unwrap()).await.unwrap();
+    for (id, _) in waits {
+        l.until(id, "done").await;
+        assert_eq!(l.steps(id), ["design:done", "ok:done"]);
+        let branch = l.run(id)["branch"].as_str().unwrap().to_string();
+        let plan = git::git(&l.repo(), &["show", &format!("{branch}:docs/plan.md")]).unwrap();
+        assert_eq!(plan.matches("Where is it stored?").count(), 1, "{plan}");
+    }
+}

@@ -413,14 +413,22 @@ impl Core {
         Ok(json!({"run": id}))
     }
 
-    /// The time to take an approval back is over: the run goes on.
+    /// The time to take an approval back is over: the run goes on. The engine looks for these all the time and a person
+    /// may press the button in the same moment, so only the process that moves the runs does it, and one at a time.
     pub(crate) fn proceed(self: &Arc<Self>, wait: i64) -> Result<()> {
+        if !self.leads() {
+            return Ok(());
+        }
+        let _one = self.going_on.lock().unwrap_or_else(|e| e.into_inner());
         let w = self.wait(wait)?;
+        if w["status"] != "approved" {
+            return Ok(());
+        }
         let id = w["run_id"].as_i64().unwrap();
         let (run, snap, mut st) = self.run(id)?;
         let chosen = w["decision"]["choices"].as_array().cloned().unwrap_or_default();
         // The saved plan gets the decisions as well, so the repository tells the whole story.
-        if !chosen.is_empty() && w["status"] == "approved" {
+        if !chosen.is_empty() {
             let ctx = self.values(&run, &snap, &st)?;
             for a in self.artifacts(id)? {
                 let Some(step) = snap.pipeline.steps.iter().find(|s| a["step"] == s.id.as_str() && s.save_as.is_some())
@@ -482,7 +490,12 @@ impl Core {
         Ok(())
     }
     pub fn go_now(self: &Arc<Self>, wait: i64) -> Result<()> {
-        if self.wait(wait)?["status"] != "approved" {
+        // From here on it can no longer be taken back.
+        if self
+            .db
+            .exec("UPDATE waits SET effective_at = ?2 WHERE id = ?1 AND status = 'approved'", params![wait, now()])?
+            != 1
+        {
             bail!("this is not approved")
         }
         self.proceed(wait)

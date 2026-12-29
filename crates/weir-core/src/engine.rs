@@ -101,6 +101,8 @@ pub struct Core {
     pub(crate) quiet: Mutex<HashMap<i64, std::time::Instant>>,
     /// Pipelines that are deployed, by name and number.
     pub(crate) deployed: Mutex<HashMap<(String, i64), Arc<Snapshot>>>,
+    /// Held while an approval is carried out.
+    pub(crate) going_on: Mutex<()>,
     /// Triggers that are being asked right now.
     pub(crate) asking: Mutex<std::collections::HashSet<String>>,
     logs: mpsc::UnboundedSender<(i64, i64, String, String)>,
@@ -148,6 +150,7 @@ impl Core {
             looks: Default::default(),
             quiet: Default::default(),
             deployed: Default::default(),
+            going_on: Default::default(),
             asking: Default::default(),
             logs: tx,
             lock: Mutex::new(claim(&data.join("engine.lock"))),
