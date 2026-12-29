@@ -68,9 +68,9 @@
 <text x="610" y="459" font-size="18" font-weight="650" fill="#edf0f5" text-anchor="middle">Claude Code 또는 Codex</text>
 <text x="610" y="483" font-size="14.5" font-weight="400" fill="#c4bcf5" text-anchor="middle">에이전트마다 프로세스 하나</text>
 <path d="M466 523l7 7m0-7l-7 7" stroke="#f08a80" stroke-width="2.2" stroke-linecap="round"/>
-<text x="484" y="532" font-size="15.5" font-weight="400" fill="#edf0f5" text-anchor="start">내 다른 파일은 못 봅니다</text>
+<text x="484" y="532" font-size="15.5" font-weight="400" fill="#edf0f5" text-anchor="start">홈 폴더의 다른 파일은 못 봅니다</text>
 <path d="M466 549l7 7m0-7l-7 7" stroke="#f08a80" stroke-width="2.2" stroke-linecap="round"/>
-<text x="484" y="558" font-size="15.5" font-weight="400" fill="#edf0f5" text-anchor="start">명령은 인터넷을 못 씁니다</text>
+<text x="484" y="558" font-size="15.5" font-weight="400" fill="#edf0f5" text-anchor="start">명령은 허락 없이 인터넷을 못 씁니다</text>
 <rect x="442" y="594" width="336" height="42" rx="11" fill="#1a1e27" stroke="#363d4b" stroke-width="1.6"/>
 <text x="610" y="621" font-size="15.5" font-weight="400" fill="#aab3c2" text-anchor="middle">내가 쓰던 폴더는 그대로입니다</text>
 <path d="M342 432H438" fill="none" stroke="#7d8798" stroke-width="2" marker-end="url(#head)"/>
