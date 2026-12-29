@@ -175,7 +175,7 @@ pub fn preview(ws: &Workspace, body: &[u8]) -> Result<Value> {
         let brought = files.get(&format!("agents/{a}/{v}.yml")).cloned();
         parse::<Agent>(&brought.or_else(|| ws.agent_text(a, v).ok())?).ok()
     });
-    crate::reach::compare(&mut reach, &[]);
+    crate::reach::compare(&mut reach, None);
     let rules: Vec<Value> = files
         .keys()
         .filter(|k| k.starts_with("rules/"))

@@ -1245,10 +1245,11 @@ impl Core {
             .permissions
             .secrets
             .iter()
-            // Its own first. One without an owner is for whoever asks for it by name.
+            // Its own and nobody else's. One without an owner gets here only through a setting that names it.
             .filter_map(|n| {
-                let own = self.secrets.get(&format!("{}/{n}", m.name));
-                own.or_else(|| self.secrets.get(n).filter(|_| !n.contains('/'))).map(|v| (n.clone(), v))
+                let own = format!("{}/{n}", m.name);
+                let may = refused(&own, Some(&m.name)).is_none();
+                self.secrets.get(&own).filter(|_| may).map(|v| (n.clone(), v))
             })
             .collect();
         for (k, f) in fields {

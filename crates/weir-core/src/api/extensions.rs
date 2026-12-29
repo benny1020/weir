@@ -81,7 +81,7 @@ impl Core {
             .secrets
             .iter()
             .map(|s| {
-                let saved = names.contains(&format!("{}/{s}", x.manifest.name)) || names.contains(s);
+                let saved = names.contains(&format!("{}/{s}", x.manifest.name));
                 json!({"name": s, "saved": saved})
             })
             .collect();

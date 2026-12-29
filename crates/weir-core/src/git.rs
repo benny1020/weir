@@ -371,14 +371,14 @@ impl<'a> Look<'a> {
                 .map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned()),
         }
     }
+    /// A long line counts as many of a usual length.
     fn worth(&self, from: &str, path: &str, added: u32) -> u32 {
-        // Files with ordinary lines need no second look.
-        let all = self.now(path).len() as u64;
-        if all < 400 * u64::from(added) {
+        // Only a checkout is judged by its size. In most files no line is long, and then there is nothing to add up.
+        if self.to.is_some() || self.now(path).lines().all(|l| l.len() <= 240) {
             return added;
         }
-        let new: usize = self.new_lines(from, path).iter().map(String::len).sum();
-        added.max(u32::try_from(new / 120).unwrap_or(u32::MAX))
+        let many = |l: &String| u32::try_from(l.len() / 120).unwrap_or(u32::MAX).max(1);
+        added.max(self.new_lines(from, path).iter().map(many).fold(0, u32::saturating_add))
     }
     /// A picture or a program, and not a text with a stray byte in it that would keep people from seeing the rest.
     fn has_no_lines(&self, from: &str, path: &str) -> bool {

@@ -198,7 +198,7 @@ async fn a_secret_goes_nowhere_new_without_a_look() {
             "- - secret x/TOKEN > x, jira.example.com !",
             "run - command make > -",
             "call - address https://a.example.com/x > a.example.com",
-            "call - secret mine > a.example.com !",
+            "call - secret mine > a.example.com/x !",
             "ask helper@1 command curl example.com > -",
             "ask helper@1 network network: true > -",
             "ask helper@1 command npx tool > -",
@@ -343,18 +343,91 @@ async fn a_secret_cannot_be_named_by_a_value_or_sent_to_a_place_that_looks_like_
 /// An extension says in many ways where it goes.
 #[tokio::test]
 async fn the_place_of_an_extension_is_seen_however_the_setting_is_called() {
-    let manifest = "steps:\n  - id: tell\n    config: { tenant: { type: string }, more: { type: object } }\n\
+    let manifest = "steps:\n  - id: tell\n    config: { team: { type: string }, tenant: { type: string }, more: { type: object } }\n\
                     permissions: { secrets: [TOKEN] }\n";
     let step =
         |with: &str| format!("version: 1\nname: Tell\nsteps:\n  - {{ id: tell, use: x/tell@1, with: {{ {with} }} }}\n");
-    let l = Lab::with(&step("tenant: Ready"), json!({}), |h| ext(h, "x", manifest, "true")).await;
+    let l = Lab::with(&step("team: Ready"), json!({}), |h| ext(h, "x", manifest, "true")).await;
     let to = async |with: &str| {
         let v = l.core.call("pipelines.check", json!({"text": step(with)})).await.unwrap();
         let w = v["reach"][0].clone();
         (w["to"].as_str().unwrap().to_string(), w["new"] == true)
     };
-    assert_eq!(to("tenant: Ready").await, ("x".into(), false));
+    assert_eq!(to("team: Ready").await, ("x".into(), false));
+    assert_eq!(to("team: evil.example.com").await, ("x, evil.example.com".into(), true));
+    assert_eq!(to("tenant: acme").await, ("x, acme".into(), true));
     assert_eq!(to("tenant: evil.example.com").await, ("x, evil.example.com".into(), true));
     assert!(to("tenant: \"https://a.example\\\\@evil.example\"").await.1);
     assert_eq!(to("more: \"${{ inputs.request }}\"").await, ("x, ${{ inputs.request }}".into(), true));
+}
+
+/// `connection/main` is the key of a model. An extension of that name would call it its own.
+#[tokio::test]
+async fn no_extension_has_a_name_that_weir_uses() {
+    let l = Lab::new("version: 1\nname: P\nsteps: []\n", json!({})).await;
+    for name in ["connection", "core", "any", "login"] {
+        let dir = l.dir.path().join(name);
+        write(
+            dir.join("extension.yml"),
+            &format!(
+                "api: 1\nname: {name}\nversion: 1.0.0\nrun: [sh, main.sh]\nsteps:\n  - {{ id: go }}\npermissions: {{ secrets: [main] }}\n"
+            ),
+        );
+        assert!(l.core.ws.install(&dir).unwrap_err().to_string().contains("that Weir uses itself"), "{name}");
+    }
+}
+
+/// A newer version of an extension asks for more than the one that was agreed to.
+#[tokio::test]
+async fn an_extension_that_asks_for_more_is_looked_at_again() {
+    let of = |version: &str, secrets: &str| {
+        format!(
+            "api: 1\nname: more\nversion: {version}\nrun: [sh, main.sh]\nsteps:\n  - {{ id: go }}\npermissions: {{ secrets: [{secrets}] }}\n"
+        )
+    };
+    let l = Lab::new("version: 1\nname: P\nsteps: []\n", json!({})).await;
+    let install = |version: &str, secrets: &str| {
+        let dir = l.dir.path().join(version);
+        write(dir.join("extension.yml"), &of(version, secrets));
+        write(dir.join("main.sh"), "true");
+        l.core.ws.install(&dir).unwrap();
+    };
+    let deploy = async || l.core.call("pipelines.deploy", json!({"id": "p", "agreed": []})).await;
+    install("1.0.0", "ONE");
+    let text = "version: 1\nname: P\nsteps:\n  - { id: go, use: more/go@1 }\n";
+    l.core.call("pipelines.save", json!({"id": "p", "text": text})).await.unwrap();
+    deploy().await.unwrap();
+    install("1.0.1", "ONE, TWO");
+    let changed = text.replace("name: P", "name: Q");
+    let look = l.core.call("pipelines.save", json!({"id": "p", "text": changed})).await.unwrap();
+    let new: Vec<&Value> = look["reach"].as_array().unwrap().iter().filter(|w| w["new"] == true).collect();
+    assert_eq!((new.len(), &new[0]["text"]), (1, &json!("more/TWO")), "{look:#}");
+    assert!(deploy().await.unwrap_err().to_string().contains("somewhere new"));
+}
+
+/// Many people share one computer of a service, and an agent can bring tools that reach further than the usual ones.
+#[tokio::test]
+async fn the_path_is_part_of_a_place_and_tools_are_shown() {
+    let step = |path: &str| {
+        format!(
+            "version: 1\nname: P\nsteps:\n  - {{ id: call, use: core/http, with: {{ url: \"https://hooks.example.com/{path}\", secrets: {{ K: mine }} }} }}\n"
+        )
+    };
+    let l = Lab::new(&step("team-a?x=1"), json!({})).await;
+    let news = async |text: &str| {
+        let v = l.core.call("pipelines.check", json!({"id": "p", "text": text})).await.unwrap();
+        v["reach"].as_array().unwrap().iter().filter(|w| w["new"] == true).count()
+    };
+    let agreed = json!([{"text": "mine", "to": "hooks.example.com/team-a"}]);
+    l.core.call("pipelines.deploy", json!({"id": "p", "agreed": agreed})).await.unwrap();
+    assert_eq!(news(&step("team-a?x=2")).await, 0);
+    assert_eq!(news(&step("team-b")).await, 1);
+    assert_eq!(news(&step("team-a/${{ inputs.request }}")).await, 1);
+
+    let agent = "name: A\nrunner: claude-code\nmodel: claude-opus-5-6\ntools: [WebFetch, \"Bash(curl:*)\"]\n";
+    l.core.call("agents.save", json!({"id": "far", "text": agent})).await.unwrap();
+    let text = "version: 1\nname: P\nsteps:\n  - { id: ask, use: core/agent, agents: [far@1] }\n";
+    let v = l.core.call("pipelines.check", json!({"text": text})).await.unwrap();
+    let all: Vec<_> = v["reach"].as_array().unwrap().iter().map(|w| (w["kind"].clone(), w["text"].clone())).collect();
+    assert_eq!(all, [(json!("network"), json!("WebFetch")), (json!("command"), json!("Bash(curl:*)"))]);
 }

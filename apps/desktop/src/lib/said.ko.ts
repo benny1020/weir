@@ -301,6 +301,7 @@ export const KO: Record<string, string> = {
   "`api: {}` is not supported by this version of Weir. It speaks api 1":
     "이 Weir는 `api: {}`를 모릅니다. api 1을 씁니다",
   "`name` uses a-z, 0-9, - and _": "`name`에는 영문 소문자, 숫자, -, _만 쓸 수 있습니다",
+  "`{}` is a name that Weir uses itself. Choose another one": "`{}`는 Weir가 쓰는 이름입니다. 다른 이름을 고르세요",
   "`version` looks like 1.2.0": "`version`은 1.2.0처럼 적습니다",
   "`run` is the command that starts the extension": "`run`에 확장을 시작하는 명령을 적으세요",
   "add a trigger, step, runner or notifier": "트리거, 스텝, 실행기, 알림 중 하나를 넣으세요",

@@ -604,6 +604,9 @@ pub fn with_defaults(with: &Obj, config: &BTreeMap<String, Field>) -> Obj {
     out
 }
 
+/// Names that mean something else before a slash: `core/http`, or `connection/main` for the key of a model.
+const OURS: [&str; 6] = ["connection", "core", "demo", "login", "any", "weir"];
+
 pub fn check_manifest(m: &Manifest) -> Vec<String> {
     let mut out = vec![];
     if m.api != 1 {
@@ -611,6 +614,9 @@ pub fn check_manifest(m: &Manifest) -> Vec<String> {
     }
     if !valid_id(&m.name) {
         out.push("`name` uses a-z, 0-9, - and _".into())
+    }
+    if OURS.contains(&m.name.as_str()) {
+        out.push(format!("`{}` is a name that Weir uses itself. Choose another one", m.name))
     }
     let v: Vec<_> = m.version.split('.').collect();
     if v.len() != 3 || v.iter().any(|x| x.parse::<u32>().is_err()) {

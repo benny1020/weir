@@ -26,7 +26,7 @@ Tests and harness checks are started by Weir itself, inside macOS `sandbox-exec`
 
 - The key of a model connection goes to the model. No step, MCP server or extension can name it.
 - An extension gets secrets of its own, and those that you pick for it in its settings.
-- A secret travels over `https://` only, to a place that is written in the pipeline and not to one that comes from a value. Its name has to be written there too. An address that programs could read in two ways is refused.
+- A secret travels over `https://` only, to an address that is written in the pipeline. Its host never comes from a value. A part of its path can, and you see which. Its name has to be written there too. An address that programs could read in two ways is refused.
 - A pipeline shows which secrets it sends where, which commands it runs and which addresses it calls. When a secret would go somewhere it did not go before, nothing is deployed or tried out until you have agreed. This holds for a pipeline from somebody else in particular.
 
 ## Approvals

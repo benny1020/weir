@@ -32,11 +32,18 @@ pub fn read(url: &str) -> Result<Place<'_>, &'static str> {
     if at.contains("${{") {
         return Err(FROM_VALUE);
     }
-    let (host, port) = at.rsplit_once(':').map_or((at, None), |(h, p)| (h, Some(p)));
-    let name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
-    let sound = !host.is_empty() && host.chars().all(name) && port.is_none_or(|p| p.parse::<u16>().is_ok());
-    let odd = |c: char| c == '\\' || c.is_control();
-    if sound && !url.contains(odd) { Ok(Place { at, encrypted }) } else { Err(ODD) }
+    // `[::1]:8080`, or a name.
+    let numbers = at.strip_prefix('[').and_then(|x| x.split_once(']'));
+    let (host, port) = match numbers {
+        Some((n, rest)) => (n, rest.strip_prefix(':').or((!rest.is_empty()).then_some("none"))),
+        None => at.rsplit_once(':').map_or((at, None), |(h, p)| (h, Some(p))),
+    };
+    let fits = |c: char| match numbers {
+        Some(_) => c.is_ascii_hexdigit() || matches!(c, ':' | '.'),
+        None => c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'),
+    };
+    let sound = !host.is_empty() && host.chars().all(fits) && port.is_none_or(|p| p.parse::<u16>().is_ok());
+    if sound && !url.contains(char::is_control) { Ok(Place { at, encrypted }) } else { Err(ODD) }
 }
 
 /// Why nothing secret can be sent there. It may only travel encrypted, or stay on this computer.
@@ -74,12 +81,18 @@ mod tests {
             ("https://jira.example.com/x?y=a@b", "jira.example.com"),
             ("https://jira.example.com?@evil.example", "jira.example.com"),
             ("http://127.0.0.1:8080", "127.0.0.1:8080"),
+            ("https://[2001:db8::1]:8443/x", "[2001:db8::1]:8443"),
+            // Past the host it is only a sign like any other.
+            ("https://good.example/\\@evil.example", "good.example"),
+            ("https://good.example/find?q=a\\b", "good.example"),
         ] {
             assert_eq!(read(url).unwrap().at, at, "{url}");
         }
         for odd in [
             "https://good.example\\@evil.example/x",
-            "https://good.example/\\@evil.example",
+            "https://[::1]evil.example/",
+            "https://[good.example]/",
+            "https://[::1",
             "https://good.example@evil.example/",
             "https://good.example%2F@evil.example/",
             "https://good.example\t.evil.example/",
@@ -88,7 +101,6 @@ mod tests {
             "https://good.example:80:90/",
             "https://good.example:x/",
             "https://göod.example/",
-            "https://[::1]/",
             "https:///x",
             "https://",
             "HTTPS://good.example",

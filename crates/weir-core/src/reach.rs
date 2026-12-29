@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::address::{is_host, shown};
+use crate::address::{is_host, read, shown};
 use crate::check::carried;
 use crate::expr;
 use crate::ext::split;
@@ -38,11 +38,6 @@ pub struct Way {
     #[serde(skip)]
     settled: bool,
 }
-impl Way {
-    fn asks(&self) -> bool {
-        self.kind == What::Secret && !self.settled
-    }
-}
 
 /// What has to be looked up to know it.
 pub struct Known<'a> {
@@ -50,10 +45,12 @@ pub struct Known<'a> {
     pub entry: &'a dyn Fn(&str) -> Option<(Manifest, Entry)>,
 }
 
-/// Marks what goes somewhere that it did not go before.
-pub fn compare(now: &mut [Way], before: &[Way]) {
+/// Marks what goes somewhere that it did not go before. What an extension asks for in its manifest was agreed to with
+/// installing it. In a pipeline that is deployed already, a newer one that asks for more is still something new.
+pub fn compare(now: &mut [Way], before: Option<&[Way]>) {
     for w in now {
-        w.new = w.asks() && !before.iter().any(|b| b.asks() && (&b.text, &b.to) == (&w.text, &w.to));
+        let known = before.unwrap_or_default().iter().any(|b| b.kind == w.kind && (&b.text, &b.to) == (&w.text, &w.to));
+        w.new = w.kind == What::Secret && !known && (!w.settled || before.is_some());
     }
 }
 
@@ -73,9 +70,12 @@ pub fn of(p: &Pipeline, known: &Known) -> Vec<Way> {
             "core/command" => all.command(&expr::text(&s.with.get("run").cloned().unwrap_or_default())),
             "core/http" => {
                 let url = expr::text(&s.with.get("url").cloned().unwrap_or_default());
+                // On a computer that many share, the path is what says whose it is.
+                let whole = url.split_once("://").map_or(url.as_str(), |x| x.1).split('?').next().unwrap_or("");
+                let whole = if read(&url).is_ok() { whole.trim_end_matches('/').into() } else { shown(&url) };
                 all.add(What::Address, &url, Some(shown(&url)));
                 for (_, name) in carried(&s.with).unwrap_or_default() {
-                    all.add(What::Secret, name, Some(shown(&url)))
+                    all.add(What::Secret, name, Some(whole.clone()))
                 }
             }
             u if u.starts_with("core/") => {}
@@ -134,6 +134,11 @@ impl List {
         for run in h.before.iter().chain(h.checks.iter().map(|c| &c.run)) {
             self.command(run)
         }
+        // Tools beyond the usual ones: some of them reach the internet, and a shell runs what it is given.
+        for t in &a.tools {
+            let kind = if t.starts_with("Web") { What::Network } else { What::Command };
+            self.add(kind, t, None)
+        }
         if h.network == Some(true) {
             self.add(What::Network, "network: true", None)
         }
@@ -181,7 +186,7 @@ impl List {
 /// Values that say where something is: an address, the name of a computer, a setting that is called like it, and
 /// anything that is not known before the step runs and could have an address in it.
 fn addresses(key: &str, v: &Value, out: &mut Vec<String>) {
-    const CALLED: [&str; 7] = ["url", "site", "host", "address", "endpoint", "server", "domain"];
+    const CALLED: [&str; 9] = ["url", "site", "host", "address", "endpoint", "server", "domain", "tenant", "workspace"];
     let mut add = |p: String| {
         if !p.is_empty() && !out.contains(&p) {
             out.push(p)
