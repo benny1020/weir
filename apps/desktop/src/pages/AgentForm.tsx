@@ -42,11 +42,16 @@ export function AgentForm({
     [busy, run] = useAction();
   const { data: rules } = useCore<Json[]>("rules.list");
   useEffect(() => {
+    // An answer that comes late is about an older text, and must not take back what was pressed since.
+    let old = false;
     const timer = setTimeout(async () => {
       const r = await call("agents.check", { text });
-      setLook((l) => ({ agent: r.agent ?? l.agent, issues: r.issues }));
+      if (!old) setLook((l) => ({ agent: r.agent ?? l.agent, issues: r.issues }));
     }, 150);
-    return () => clearTimeout(timer);
+    return () => {
+      old = true;
+      clearTimeout(timer);
+    };
   }, [text]);
   const a = look.agent;
   const set: Set = (at, v) => {
@@ -882,18 +887,23 @@ function Told({ text, info }: { text: string; info: AgentInfo }) {
     [open, setOpen] = useState(-1);
   const where = repo || repos?.[0]?.id || "";
   useEffect(() => {
+    let old = false;
     const timer = setTimeout(
       () =>
         call("agents.preview", { text, repository: where, write }).then(
           (p) => {
+            if (old) return;
             setParts(p);
             setError("");
           },
-          (e) => setError(e.message),
+          (e) => old || setError(e.message),
         ),
       350,
     );
-    return () => clearTimeout(timer);
+    return () => {
+      old = true;
+      clearTimeout(timer);
+    };
   }, [text, where, write]);
   const total = useMemo(() => parts?.reduce((n, p) => n + p.tokens, 0) ?? 0, [parts]);
   const layer: Record<string, [string, string]> = {

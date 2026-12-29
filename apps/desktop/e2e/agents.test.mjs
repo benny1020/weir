@@ -131,3 +131,34 @@ test("what is typed can be saved with the next press", async () => {
     await w.close();
   }
 });
+
+test("an answer that comes late takes nothing back that was pressed since", async () => {
+  const w = await open();
+  const { page: p, call } = w;
+  try {
+    // The first look at the file takes longer than somebody needs for two presses.
+    let first = true;
+    await p.route("**/api/call", async (route) => {
+      const slow = first && route.request().postDataJSON().method === "agents.check";
+      if (slow) first = false;
+      if (slow) await new Promise((r) => setTimeout(r, 900));
+      await route.continue();
+    });
+    await w.go("/agents/developer");
+    const harness = p.getByRole("region", { name: "하네스" });
+    await until("the first look is on its way", async () => !first);
+    await harness.getByRole("button", { name: "다른 명령" }).click();
+    await p.waitForTimeout(1000);
+    await harness.getByRole("button", { name: "린트" }).click();
+    await p.getByRole("button", { name: /v2 저장/ }).click();
+    const saved = () => call("agents.get", { id: "developer", version: 2 }).catch(() => undefined);
+    await until("it is saved", async () => !!(await saved()));
+    const { agent } = await saved();
+    assert.deepEqual(
+      agent.harness.checks.map((c) => c.run),
+      ["${{ repository.commands.test }}", "./scripts/check.sh"],
+    );
+  } finally {
+    await w.close();
+  }
+});
