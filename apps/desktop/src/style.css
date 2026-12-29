@@ -2478,3 +2478,15 @@ input[aria-invalid="true"] {
     display: none;
   }
 }
+/* Offered beside every finding, so it stays quiet until somebody looks for it. */
+.as-rule {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 400;
+  white-space: nowrap;
+  color: var(--ink3);
+}
+.as-rule:hover,
+.as-rule:focus-visible {
+  color: var(--blue-ink);
+}

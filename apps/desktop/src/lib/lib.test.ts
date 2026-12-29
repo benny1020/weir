@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hear } from "./agui";
-import { addStep, clean, removeStep, setPath, setStep, slug } from "./edit";
+import { addStep, clean, hasRule, removeStep, setPath, setStep, slug, withRule } from "./edit";
 import { layout, lines } from "./map";
 import type { Step } from "./types";
 
@@ -174,4 +174,14 @@ it("makes a name for files that people recognise", () => {
   expect(slug("보안 담당")).toBe("boan-damdang");
   expect(slug("접근성 리뷰어 2")).toBe("jeopgeunseong-ribyueo-2");
   expect(slug("?!")).toBe("");
+});
+it("puts a rule after the ones that are there", () => {
+  expect(withRule("", "Never log a card number")).toBe("- Never log a card number");
+  expect(withRule(undefined, " One\n\nTwo ")).toBe("- One\n  Two");
+  expect(withRule("Be kind.\n- First\n\n", "Second")).toBe("Be kind.\n- First\n- Second");
+});
+it("knows a rule that is there already", () => {
+  const rules = withRule("Be kind.\n- First", "Over\ntwo lines");
+  for (const known of ["Be kind.", "First", " Over\ntwo lines"]) expect(hasRule(rules, known)).toBe(true);
+  for (const other of ["Second", "", " "]) expect(hasRule(rules, other)).toBe(false);
 });

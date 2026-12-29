@@ -9,6 +9,7 @@ import { InboxPage } from "./pages/Inbox";
 import { PipelinesPage } from "./pages/Pipelines";
 import { RepositoryPage } from "./pages/Repositories";
 import { ReviewPage } from "./pages/Review";
+import { RuleDialog } from "./pages/Rule";
 import { RunPage } from "./pages/Run";
 import { RunsPage } from "./pages/Runs";
 import { SettingsPage } from "./pages/Settings";
@@ -178,6 +179,7 @@ export function App() {
         <Nav to="settings" icon="gear" name={t("설정", "Settings")} on={page === "settings"} />
       </nav>
       <main className="main">{(pages[page] ?? pages.inbox)()}</main>
+      <RuleDialog />
       <Toasts />
     </div>
   );

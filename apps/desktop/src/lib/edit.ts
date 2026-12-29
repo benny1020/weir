@@ -163,3 +163,16 @@ export const freeId = (taken: string[], base: string) => {
   if (!taken.includes(base)) return base;
   for (let n = 2; ; n++) if (!taken.includes(`${base}-${n}`)) return `${base}-${n}`;
 };
+
+// Rules are lines of the instructions that everybody, a repository or an agent has.
+const line = (rule: string) =>
+  `- ${rule
+    .trim()
+    .split(/\s*\n\s*/)
+    .join("\n  ")}`;
+/** The instructions with one more rule at the end. */
+export const withRule = (instructions: string | undefined, rule: string) =>
+  [instructions?.trimEnd(), line(rule)].filter(Boolean).join("\n");
+/** Whether it says so already, with or without a dash in front. */
+export const hasRule = (instructions: string | undefined, rule: string) =>
+  !!rule.trim() && (instructions ?? "").replace(/^\s*-\s*/gm, "").includes(line(rule).slice(2));
