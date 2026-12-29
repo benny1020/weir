@@ -159,6 +159,14 @@ test("the repository of a new pipeline is chosen and never guessed", async () =>
       const id = await until("the editor opens", async () => /pipelines\/(.+)$/.exec(p.url())?.[1]);
       return { id, text: (await call("pipelines.get", { id })).text };
     };
+    // The button for adding one stands beside the field and is as high as it, whatever is chosen.
+    const level = async () => {
+      const [field, add] = await Promise.all(
+        [where, dialog.getByRole("button", { name: "레포지토리 추가" })].map((x) => x.boundingBox()),
+      );
+      assert.ok(Math.abs(field.y - add.y) < 6 && Math.abs(field.height - add.height) < 6, JSON.stringify([field, add]));
+      assert.ok(add.width < 180, `it is ${add.width} wide`);
+    };
     const begin = async () => {
       await w.go("/pipelines");
       await b("새 파이프라인").click();
@@ -171,6 +179,9 @@ test("the repository of a new pipeline is chosen and never guessed", async () =>
     assert.ok(await make.isDisabled());
     await dialog.getByRole("button", { name: "먼저 레포지토리를 골라 주세요" }).click();
     assert.ok(await where.evaluate((el) => el === document.activeElement));
+    await level();
+    await where.selectOption({ label: "모든 레포지토리 (시작할 때 고름)" });
+    await level();
     await where.selectOption({ label: "order-service" });
     const one = await made();
     assert.equal(one.id, "order-service-development");

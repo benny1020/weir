@@ -125,7 +125,7 @@ export function PipelinesPage() {
                       <div className="sub failing" title={said(p.problem.text)}>
                         {t(
                           `${with_(starts(p.problem.use), "으로는", "로는")} 새 일이 시작되지 않습니다. `,
-                          `No work starts from ${starts(p.problem.use)}. `,
+                          `“${starts(p.problem.use)}” starts no work. `,
                         )}
                         {inline(said(p.problem.text))}
                       </div>
@@ -305,7 +305,7 @@ function New({ taken, wanted, onClose }: { taken: string[]; wanted: string; onCl
           </Labelled>
         </div>
         <Button
-          className="beside"
+          className="by-field"
           kind={empty && !where ? "pri" : undefined}
           icon="plus"
           onClick={() => go("repositories")}

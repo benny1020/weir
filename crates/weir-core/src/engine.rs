@@ -1160,11 +1160,11 @@ impl Core {
             track: Some(self.track(sr)),
             ..Default::default()
         };
-        let (mut closed, mut who) = (None, false);
+        let (mut closed, mut missed) = (None, None);
         let end = proc::run(job, token, |_, l| {
             let l = hide.text(l);
             closed = closed.take().or_else(|| crate::sandbox::closed(&l));
-            who |= crate::sandbox::asks_who(&l);
+            missed = missed.take().or_else(|| crate::sandbox::refused_by_registry(&l));
             if tail.len() == 80 {
                 tail.pop_front();
             }
@@ -1173,14 +1173,22 @@ impl Core {
             false
         })
         .await?;
-        if let (None, true, Some(r)) = (&closed, who, &snap.repository) {
-            let shut = crate::sandbox::asked_for(&expand(&r.path)).into_iter().filter(|f| !r.readable.contains(f));
-            closed = Some(shut.collect::<Vec<_>>().join("`, `")).filter(|s| !s.is_empty())
-        }
-        if let (Some(path), true) = (closed, end != End::Exit(0)) {
-            tail.push_back(format!(
-                "\nThe sandbox keeps `{path}` closed. If this needs it, open it in the settings of the repository."
-            ))
+        if end != End::Exit(0) {
+            if let Some(path) = closed {
+                tail.push_back(format!(
+                    "\nThe sandbox keeps `{path}` closed. If this needs it, open it in the settings of the repository."
+                ))
+            } else if let (Some(file), Some(r)) = (missed, &snap.repository)
+                && let shut = crate::sandbox::asked_for(&expand(&r.path))
+                && let Some(shut) = shut.iter().find(|f| f.contains(file) && !r.readable.contains(f))
+            {
+                // For the agent as well: it is to leave the code alone.
+                tail.push_back(format!(
+                    "\nA package registry has refused this command, which says nothing about the code. The sandbox keeps \
+                     `{shut}` closed. If the password is in there, a person can give it to this step as a secret, or \
+                     open that file in the settings of the repository."
+                ))
+            }
         }
         Ok((end, tail.into_iter().collect::<Vec<_>>().join("\n")))
     }

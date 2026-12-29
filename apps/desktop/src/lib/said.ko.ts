@@ -372,6 +372,8 @@ export const KO: Record<string, string> = {
     "`{}` 레포지토리에 `{}` 명령이 없어 이 스텝을 건너뜁니다",
   "only {} MB are free where the checkouts are made. Make room, then try this again":
     "작업 폴더가 있는 디스크에 {}MB만 남았습니다. 공간을 비운 뒤 다시 하세요",
+  "A package registry has refused this command, which says nothing about the code. The sandbox keeps `{}` closed. If the password is in there, a person can give it to this step as a secret, or open that file in the settings of the repository.":
+    "패키지 저장소가 이 명령을 거절했습니다. 코드 문제가 아닙니다. 샌드박스가 `{}`를 닫아 두었습니다. 비밀번호가 거기에 있다면 이 스텝에 비밀값으로 주거나, 레포지토리 화면에서 그 파일을 열어 주세요.",
   "`{}` is no repository": "`{}` 레포지토리가 없습니다",
   "`every: {}` has to be `10s` or more": "`every: {}`는 `10s` 이상이어야 합니다",
 

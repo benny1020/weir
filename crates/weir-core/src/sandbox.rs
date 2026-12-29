@@ -301,12 +301,22 @@ pub fn asked_for(repo: &Path) -> Vec<String> {
     there.map(|(file, _)| format!("~/{file}")).collect()
 }
 
-/// Whether a line of an error reads as if a registry wanted to know who asks. A closed file looks as if it were not
-/// there, so a tool that finds no password in it says this and not which file it missed.
-pub fn asks_who(line: &str) -> bool {
-    ["E401", "E403", "ENEEDAUTH", "401 Unauthorized", "403 Forbidden", "status code 401", "status code 403"]
-        .iter()
-        .any(|w| line.contains(w))
+/// Which settings a build tool may miss when a registry for packages does not know who asks. A closed file looks as if
+/// it were not there, so the tool says this and not which file it wanted. A test of the product can print `401` as well,
+/// so only the words of the tools count, and each of them points to its own file and to no other.
+pub fn refused_by_registry(line: &str) -> Option<&'static str> {
+    let has = |words: &[&str]| words.iter().any(|w| line.contains(w));
+    let refused = has(&["401", "403"]);
+    [
+        (has(&["code E401", "code E403", "ENEEDAUTH", "ERR_PNPM_FETCH_401", "ERR_PNPM_FETCH_403"]), ".npmrc"),
+        (has(&["Response Code: 401", "Response Code: 403"]), ".yarnrc.yml"),
+        (has(&["401 Error, Credentials not correct"]), "pip.conf"),
+        (has(&["pull access denied for"]), ".docker/config.json"),
+        (has(&["Could not GET", "Could not HEAD"]) && refused, ".gradle/"),
+        (has(&["Could not transfer artifact"]) && refused, ".m2/settings.xml"),
+    ]
+    .into_iter()
+    .find_map(|(yes, file)| yes.then_some(file))
 }
 
 /// The path that a line of an error says was closed, for people as `~/…`.
@@ -837,11 +847,18 @@ mod tests {
         let line = format!("npm error EPERM: operation not permitted, open '{}/.npmrc'", home().display());
         assert_eq!(closed(&line).as_deref(), Some("~/.npmrc"));
         assert_eq!(closed("cat: /etc/master.passwd: Permission denied"), None);
-        for line in ["npm error code E401", "Received status code 401 from server: Unauthorized", "403 Forbidden - GET"]
-        {
-            assert!(asks_who(line), "{line}");
+        for (line, file) in [
+            ("npm error code E401", ".npmrc"),
+            ("> Could not GET 'https://repo.example.com/a.pom'. Received status code 401 from server", ".gradle/"),
+            ("Could not transfer artifact a:b:pom:1 from/to own (https://x): status code: 403", ".m2/settings.xml"),
+        ] {
+            assert_eq!(refused_by_registry(line), Some(file), "{line}");
+            assert!(ASKED.iter().any(|(f, _)| f.contains(file)), "{file} is nothing that can be opened");
         }
-        assert!(!asks_who("expected 401 to equal 200") && !asks_who("ok 403"));
+        for line in ["expected 401 to equal 200", "GET /orders 403 Forbidden", "Could not GET 'https://x/': timed out"]
+        {
+            assert_eq!(refused_by_registry(line), None, "{line}");
+        }
         let repo = tempfile::tempdir().unwrap();
         assert_eq!(asked_for(repo.path()), Vec::<String>::new());
         for (file, marks) in ASKED {

@@ -2144,7 +2144,7 @@ input[type="radio"] {
   white-space: nowrap;
 }
 /* A button next to a field, at the height of the field and not of its label. */
-.beside {
+.by-field {
   margin-top: 26px;
 }
 .two {
