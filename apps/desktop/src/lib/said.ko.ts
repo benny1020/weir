@@ -404,7 +404,8 @@ export const KO: Record<string, string> = {
   "GITLAB_TOKEN may not merge into {}": "GITLAB_TOKEN에 {} 브랜치로 병합할 권한이 없습니다",
   "GitHub is holding the merge: ": "GitHub가 병합을 막고 있습니다: ",
   "GitHub is holding the merge: {}": "GitHub가 병합을 막고 있습니다: {}",
-  "GitHub needs a sign-in. Run: gh auth login": "GitHub 로그인이 필요합니다. 터미널에서 gh auth login을 실행하세요",
+  "GitHub needs a sign-in. Run `gh auth login` in a terminal":
+    "GitHub 로그인이 필요합니다. 터미널에서 `gh auth login`을 실행하세요",
   "GitLab does not accept GITLAB_TOKEN. It may have run out":
     "GitLab이 GITLAB_TOKEN을 받지 않습니다. 만료됐을 수 있습니다",
   "GitLab does not merge it yet": "GitLab이 아직 병합하지 않습니다",

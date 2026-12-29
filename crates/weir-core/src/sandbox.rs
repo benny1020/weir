@@ -301,6 +301,14 @@ pub fn asked_for(repo: &Path) -> Vec<String> {
     there.map(|(file, _)| format!("~/{file}")).collect()
 }
 
+/// Whether a line of an error reads as if a registry wanted to know who asks. A closed file looks as if it were not
+/// there, so a tool that finds no password in it says this and not which file it missed.
+pub fn asks_who(line: &str) -> bool {
+    ["E401", "E403", "ENEEDAUTH", "401 Unauthorized", "403 Forbidden", "status code 401", "status code 403"]
+        .iter()
+        .any(|w| line.contains(w))
+}
+
 /// The path that a line of an error says was closed, for people as `~/…`.
 pub fn closed(line: &str) -> Option<String> {
     if !["Operation not permitted", "EPERM", "AccessDenied"].iter().any(|w| line.contains(w)) {
@@ -829,6 +837,11 @@ mod tests {
         let line = format!("npm error EPERM: operation not permitted, open '{}/.npmrc'", home().display());
         assert_eq!(closed(&line).as_deref(), Some("~/.npmrc"));
         assert_eq!(closed("cat: /etc/master.passwd: Permission denied"), None);
+        for line in ["npm error code E401", "Received status code 401 from server: Unauthorized", "403 Forbidden - GET"]
+        {
+            assert!(asks_who(line), "{line}");
+        }
+        assert!(!asks_who("expected 401 to equal 200") && !asks_who("ok 403"));
         let repo = tempfile::tempdir().unwrap();
         assert_eq!(asked_for(repo.path()), Vec::<String>::new());
         for (file, marks) in ASKED {

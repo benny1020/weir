@@ -4,7 +4,7 @@ import { command, ending, push, start, Wait } from "./weir.mjs";
 const gh = (args, cwd, input) =>
   command("gh", args, { cwd, input, env: { GH_PROMPT_DISABLED: "1" } }).catch((error) => {
     if (/gh auth login|authentication/i.test(error.message))
-      throw new Error("GitHub needs a sign-in. Run: gh auth login");
+      throw new Error("GitHub needs a sign-in. Run `gh auth login` in a terminal");
     throw error;
   });
 const PR = "number,url,state,isDraft,headRefOid,mergeStateStatus,reviewDecision";

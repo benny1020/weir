@@ -23,7 +23,7 @@ import { openUrl } from "../lib/core";
 import { Icon } from "../ui/icons";
 import { PipelineMap } from "../ui/Map";
 import { ByWords } from "../ui/ByWords";
-import { Button, Dialog, Empty, Labelled, Loading, Switch } from "../ui/parts";
+import { Button, Dialog, Empty, inline, Labelled, Loading, Switch } from "../ui/parts";
 import { Leaving, Reaches } from "./Deploy";
 
 /** The repository that a new pipeline is wanted for. */
@@ -112,17 +112,22 @@ export function PipelinesPage() {
                       <span style={{ whiteSpace: "nowrap" }}>{p.repository}</span>
                     )}
                   </td>
-                  <td>
+                  <td className={p.problem ? "roomy" : undefined}>
                     <span className="row wrap" style={{ gap: 5 }}>
                       {(p.triggers ?? []).map((x: string, i: number) => (
                         <span key={i} className="chip">
+                          {p.problem?.use === x && <i className="dot bad" />}
                           {starts(x)}
                         </span>
                       ))}
                     </span>
                     {p.problem && (
-                      <div className="sub two failing" title={said(p.problem)}>
-                        {said(p.problem)}
+                      <div className="sub failing" title={said(p.problem.text)}>
+                        {t(
+                          `${with_(starts(p.problem.use), "으로는", "로는")} 새 일이 시작되지 않습니다. `,
+                          `No work starts from ${starts(p.problem.use)}. `,
+                        )}
+                        {inline(said(p.problem.text))}
                       </div>
                     )}
                   </td>
@@ -243,6 +248,7 @@ function New({ taken, wanted, onClose }: { taken: string[]; wanted: string; onCl
     box = useRef<HTMLSelectElement>(null);
   const x = data?.find((d) => d.id === pick),
     // Chosen and not guessed: with several of them a guess would be the wrong one without anybody noticing.
+    empty = repos?.length === 0,
     // One that is gone by now is none.
     there = [ANY, NONE].includes(repo) || repos?.some((r) => r.id === repo),
     chosen = there ? repo : repos?.length === 1 ? repos[0].id : "",
@@ -266,12 +272,23 @@ function New({ taken, wanted, onClose }: { taken: string[]; wanted: string; onCl
     });
   return (
     <Dialog huge title={t("새 파이프라인", "New pipeline")} onClose={onClose}>
-      <div className="row wrap" style={{ gap: 12, alignItems: "flex-end" }}>
+      <div className="row wrap" style={{ gap: 12, alignItems: "flex-start" }}>
         <div style={{ flex: "0 1 420px" }}>
-          <Labelled label={t("어느 레포지토리에서 일하나요?", "Which repository is it for?")}>
+          <Labelled
+            label={t("어느 레포지토리에서 일하나요?", "Which repository is it for?")}
+            help={
+              where === ANY &&
+              t(
+                "직접 시작만 됩니다. 티켓이나 예약으로 시작하려면 하나를 고르세요.",
+                "Starts by hand only. Choose one repository to start from tickets or on a schedule.",
+              )
+            }
+          >
             <select ref={box} value={where} onChange={(e) => setRepo(e.target.value)}>
               <option value="" disabled>
-                {t("레포지토리를 고르세요", "Choose a repository")}
+                {empty
+                  ? t("등록된 레포지토리가 없습니다", "No repository yet")
+                  : t("레포지토리를 고르세요", "Choose a repository")}
               </option>
               {repos?.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -287,17 +304,14 @@ function New({ taken, wanted, onClose }: { taken: string[]; wanted: string; onCl
             </select>
           </Labelled>
         </div>
-        <Button icon="plus" onClick={() => go("repositories")}>
+        <Button
+          className="beside"
+          kind={empty && !where ? "pri" : undefined}
+          icon="plus"
+          onClick={() => go("repositories")}
+        >
           {t("레포지토리 추가", "Add a repository")}
         </Button>
-        {where === ANY && (
-          <p className="sub grow">
-            {t(
-              "직접 시작만 할 수 있습니다. 티켓이나 예약으로 시작하려면 레포지토리 하나를 고르세요.",
-              "It can only be started by hand. Choose one repository to start from tickets or on a schedule.",
-            )}
-          </p>
-        )}
       </div>
       {!data ? (
         <Loading />
@@ -381,9 +395,11 @@ function New({ taken, wanted, onClose }: { taken: string[]; wanted: string; onCl
                     type="button"
                     className="link"
                     style={{ paddingBottom: 8 }}
-                    onClick={() => box.current?.focus()}
+                    onClick={() => (empty ? go("repositories") : box.current?.focus())}
                   >
-                    {t("먼저 레포지토리를 골라 주세요", "Choose a repository first")}
+                    {empty
+                      ? t("먼저 레포지토리를 추가해 주세요", "Add a repository first")
+                      : t("먼저 레포지토리를 골라 주세요", "Choose a repository first")}
                   </button>
                 )}
               </div>

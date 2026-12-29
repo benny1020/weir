@@ -50,7 +50,8 @@ test("a GitLab of one's own is connected from the page of a repository", async (
     // Another server than the one that is set up is said, and is no error: SSH can have a name of its own.
     git("remote", "set-url", "origin", "git@gitlab.example.com:team/shop.git");
     await p.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await p.getByText("서버는 gitlab.example.com인데 연결된 곳은 code.example.com입니다").waitFor();
+    await p.getByText("Git 주소는 gitlab.example.com입니다. 같은 GitLab이면 그대로 두세요").waitFor();
+    await p.getByText("code.example.com의 team/shop에 MR을 만듭니다").waitFor();
     git("remote", "set-url", "origin", "git@code.example.com:team/shop.git");
 
     // Without https somebody has to say yes, whichever button is pressed.
@@ -113,10 +114,22 @@ test("what a run may read, where it works and which secret a command gets is sai
     await call("repositories.save", { id: "shop", repository: { name: "shop", path, base: "main", commands } });
     const shop = async () => (await call("repositories.get", { id: "shop" })).repository;
     await w.go("/repositories/shop");
+    // Few need it, so it is folded away and says so. A file is in one place only, however it was opened.
+    const files = p.getByText("에이전트에게 더 열어 줄 파일");
+    assert.ok(!(await p.getByLabel("~/.gradle/gradle.properties").isVisible()));
+    await files.click();
     await p.getByLabel("~/.gradle/gradle.properties").check();
+    await p.getByText("1개 열림").waitFor();
+    assert.equal(await p.getByLabel("읽기만").inputValue(), "");
+    await p.getByLabel("읽기만").fill("~/work/shared");
+    await p.getByLabel("읽기만").press("Tab");
+    await p.getByText("2개 열림").waitFor();
     if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-asks.png` });
     await w.button("저장", { exact: true }).click();
-    await until("it is saved", async () => (await shop()).readable?.[0] === "~/.gradle/gradle.properties");
+    await until(
+      "it is saved",
+      async () => (await shop()).readable?.join() === "~/.gradle/gradle.properties,~/work/shared",
+    );
 
     await w.go("/settings/general");
     const folder = p.getByLabel("작업 폴더");
@@ -143,24 +156,38 @@ steps:
       .first()
       .click();
     const secrets = p.getByRole("textbox", { name: /^비밀값/ });
-    await secrets.fill("REGISTRY_PASSWORD=registry");
+    await secrets.fill("REGISTRY_PASSWORD=registry\nSCAN=scanner-token");
     await secrets.press("Tab");
     await until("it is in the file", async () =>
-      (await call("pipelines.get", { id: "t" })).text.includes("secrets: { REGISTRY_PASSWORD: registry }"),
+      (await call("pipelines.get", { id: "t" })).text.includes(
+        "secrets: { REGISTRY_PASSWORD: registry, SCAN: scanner-token }",
+      ),
     );
+    await p.getByText("아직 저장되지 않음: registry, scanner-token").waitFor();
     if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-secret.png` });
 
     // It is said before the start that the value is not there, and no longer once it is.
     await call("pipelines.deploy", { id: "t", agreed: (await call("pipelines.get", { id: "t" })).reach });
     await w.go("/start/t");
-    const said = p.getByText("registry 값이 저장되어 있지 않습니다");
+    const said = p.getByText("저장되지 않은 비밀값이 있습니다: registry, scanner-token.");
     await said.waitFor();
     if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-start.png` });
     await w.button("저장하러 가기").click();
-    await p.getByLabel("이름", { exact: true }).fill("registry");
-    await p.getByLabel("값", { exact: true }).fill("of-the-registry");
-    await w.button("저장", { exact: true }).click();
-    await until("it is saved", async () => (await call("secrets.list")).includes("registry"));
+    // Nobody has to remember what they are called.
+    const name = p.getByLabel("이름", { exact: true }),
+      value = p.getByLabel("값", { exact: true });
+    for (const [n, left] of [
+      ["registry", "scanner-token"],
+      ["scanner-token", ""],
+    ]) {
+      await until("the name is there", async () => (await name.inputValue()) === n);
+      assert.equal(await p.getByRole("button", { name: "scanner-token" }).count(), left ? 1 : 0);
+      if (process.env.SHOT && left) await p.screenshot({ path: `${process.env.SHOT}-secrets.png` });
+      await until("it can be typed", () => value.evaluate((el) => el === document.activeElement));
+      await value.fill(`value-of-${n}`);
+      await w.button("저장", { exact: true }).click();
+      await until("it is saved", async () => (await call("secrets.list")).includes(n));
+    }
     await w.go("/start/t");
     await p.getByRole("heading", { name: "이렇게 진행됩니다" }).waitFor();
     await said.waitFor({ state: "detached" });

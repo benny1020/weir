@@ -25,7 +25,12 @@ export function HostChoice({
   const name = value || hosts.found,
     title = (name?: string | null) => hosts.all.find((h) => h.name === name)?.title,
     chosen = data.extensions.find((x) => x.name === name),
-    [ready, says] = where(hosts, value, name, title(name));
+    [ready, says] = where(
+      { ...hosts, server: (chosen && isFilled(chosen) && linked(chosen, hosts)) || hosts.server },
+      value,
+      name,
+      title(name),
+    );
   return (
     <>
       <Labelled label={t("코드 저장소", "Code host")}>
@@ -47,6 +52,15 @@ export function HostChoice({
       {chosen && hasSettings(chosen) && <Connection key={chosen.name} x={chosen} hosts={hosts} unsaved={unsaved} />}
     </>
   );
+}
+
+/** The server that an extension is set up for, or nothing while that is not said. */
+function linked(x: Extension, hosts: Hosts): string {
+  const url = String(x.values.url ?? "");
+  if (!URL.canParse(url)) return "";
+  const at = new URL(url).hostname;
+  // The address that comes with the extension is not the one of a self-hosted server, whatever its name is.
+  return at === hosts.server || url !== String(x.settings.url?.default ?? "") ? at : "";
 }
 
 /** Whether pull requests go anywhere, and where. */
@@ -81,26 +95,23 @@ function where(
 function Connection({ x, hosts, unsaved }: { x: Extension; hosts: Hosts; unsaved: Unsaved }) {
   const [edit, setEdit] = useState(false),
     url = String(x.values.url ?? ""),
-    at = URL.canParse(url) ? new URL(url).hostname : "",
-    // The address that comes with the extension is not the one of a self-hosted server, whatever its name is.
-    known = !x.settings.url || !hosts.server || at === hosts.server || url !== String(x.settings.url.default ?? "");
+    at = linked(x, hosts),
+    known = !x.settings.url || !hosts.server || !!at;
   if (known && isFilled(x) && !edit) {
-    // SSH can have a name of its own, so this is not wrong for sure.
-    const same = !at || !hosts.server || at === hosts.server;
     return (
       <>
         <p className="row sub">
-          <i className={same ? "dot ok" : "dot wait"} />
+          <i className="dot ok" />
           <span className="cut">{t(`${x.title} 연결 저장됨: ${url}`, `${x.title} is set up: ${url}`)}</span>
           <button type="button" className="link" onClick={() => setEdit(true)}>
             {t("고치기", "Change")}
           </button>
         </p>
-        {!same && (
-          <p className="note wait">
+        {at && hosts.server && at !== hosts.server && (
+          <p className="note">
             {t(
-              `이 레포지토리의 서버는 ${hosts.server}인데 연결된 곳은 ${at}입니다. 같은 ${x.title}이 아니면 주소와 토큰을 고치세요.`,
-              `This repository is on ${hosts.server}, and what is set up is ${at}. If that is another ${x.title}, change the address and the token.`,
+              `Git 주소는 ${hosts.server}입니다. 같은 ${x.title}이면 그대로 두세요. 다르면 연결을 고치세요.`,
+              `The Git address is ${hosts.server}. If that is the same ${x.title}, leave it. If not, change the connection.`,
             )}
           </p>
         )}

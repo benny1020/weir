@@ -1160,10 +1160,11 @@ impl Core {
             track: Some(self.track(sr)),
             ..Default::default()
         };
-        let mut closed = None;
+        let (mut closed, mut who) = (None, false);
         let end = proc::run(job, token, |_, l| {
             let l = hide.text(l);
             closed = closed.take().or_else(|| crate::sandbox::closed(&l));
+            who |= crate::sandbox::asks_who(&l);
             if tail.len() == 80 {
                 tail.pop_front();
             }
@@ -1172,6 +1173,10 @@ impl Core {
             false
         })
         .await?;
+        if let (None, true, Some(r)) = (&closed, who, &snap.repository) {
+            let shut = crate::sandbox::asked_for(&expand(&r.path)).into_iter().filter(|f| !r.readable.contains(f));
+            closed = Some(shut.collect::<Vec<_>>().join("`, `")).filter(|s| !s.is_empty())
+        }
         if let (Some(path), true) = (closed, end != End::Exit(0)) {
             tail.push_back(format!(
                 "\nThe sandbox keeps `{path}` closed. If this needs it, open it in the settings of the repository."

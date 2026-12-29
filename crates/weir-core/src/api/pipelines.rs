@@ -75,8 +75,13 @@ impl Core {
         let triggers = p.as_ref().map(|p| p.triggers.iter().map(|t| t.uses.clone()).collect::<Vec<_>>());
         let problem = self
             .db
-            .row("SELECT error FROM triggers WHERE pipeline = ?1 AND error IS NOT NULL LIMIT 1", [&id])?
-            .map(|x| x["error"].clone());
+            .rows("SELECT trigger, error FROM triggers WHERE pipeline = ?1 AND error IS NOT NULL", [&id])?
+            .into_iter()
+            .find_map(|x| {
+                // Which one of them it is. One that was taken out since is nobody's concern.
+                let t = p.as_ref()?.triggers.iter().find(|t| x["trigger"] == key(t))?;
+                Some(json!({"use": t.uses, "text": x["error"]}))
+            });
         let recent = self
             .db
             .rows("SELECT id, status FROM runs WHERE pipeline = ?1 AND test = 0 ORDER BY id DESC LIMIT 10", [&id])?;
