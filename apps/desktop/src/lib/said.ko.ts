@@ -372,6 +372,7 @@ export const KO: Record<string, string> = {
     "`{}` 레포지토리에 `{}` 명령이 없어 이 스텝을 건너뜁니다",
   "only {} MB are free where the checkouts are made. Make room, then try this again":
     "작업 폴더가 있는 디스크에 {}MB만 남았습니다. 공간을 비운 뒤 다시 하세요",
+  "`{}` is no repository": "`{}` 레포지토리가 없습니다",
   "`every: {}` has to be `10s` or more": "`every: {}`는 `10s` 이상이어야 합니다",
 
   // Expressions.

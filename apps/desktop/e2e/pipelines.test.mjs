@@ -1,7 +1,7 @@
 // Building a pipeline: the map, the form and the YAML are the same thing.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { open, until } from "./lib.mjs";
@@ -205,6 +205,23 @@ test("the repository of a new pipeline is chosen and never guessed", async () =>
     await p.keyboard.press("Escape");
     await begin();
     assert.equal(await where.inputValue(), "");
+
+    // Also when somebody went away without closing the window, and when the repository is gone by then.
+    const add = async () => {
+      await w.go("/repositories/billing-api");
+      await p.getByRole("complementary").getByRole("button", { name: "더하기" }).click();
+      await where.waitFor();
+    };
+    await add();
+    await p.goBack();
+    await p.getByRole("complementary").waitFor();
+    await w.go("/pipelines");
+    await b("새 파이프라인").waitFor();
+    assert.equal(await dialog.count(), 0, "it opened by itself");
+    await add();
+    rmSync(join(w.dir, "home/repositories/billing-api.yml"));
+    await p.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await until("it is not chosen any more", async () => (await where.inputValue()) !== "billing-api");
     assert.deepEqual(w.problems, []);
   } finally {
     await w.close();

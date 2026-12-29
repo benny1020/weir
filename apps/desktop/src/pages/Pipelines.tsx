@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   call,
   download,
@@ -35,11 +35,14 @@ const ANY = "any",
 export function PipelinesPage() {
   const { data } = useCore<Json[]>("pipelines.list"),
     starts = useStarts(),
-    // From the page of a repository somebody comes here to make one for it.
-    [dialog, setDialog] = useState<"" | "new" | "import">(recall(NEW) ? "new" : ""),
+    // From the page of a repository somebody comes here to make one for it. That holds for this visit alone.
+    [wanted] = useState<string>(() => recall(NEW) ?? ""),
+    [dialog, setDialog] = useState<"" | "new" | "import">(wanted ? "new" : ""),
     [out, setOut] = useState<Json>(null),
     [up, setUp] = useState<Json>(null),
     [, run] = useAction();
+  const first = useRef(true);
+  useEffect(() => forget(NEW), []);
   const toggle = (p: Json, on: boolean) =>
     run(async () => {
       await call("pipelines.toggle", { id: p.id, on });
@@ -215,8 +218,9 @@ export function PipelinesPage() {
       {dialog === "new" && (
         <New
           taken={data?.map((p) => p.id) ?? []}
+          wanted={first.current ? wanted : ""}
           onClose={() => {
-            forget(NEW);
+            first.current = false;
             setDialog("");
           }}
         />
@@ -228,18 +232,20 @@ export function PipelinesPage() {
   );
 }
 
-function New({ taken, onClose }: { taken: string[]; onClose: () => void }) {
+function New({ taken, wanted, onClose }: { taken: string[]; wanted: string; onClose: () => void }) {
   const { data } = useCore<Json[]>("templates.list"),
     { data: repos } = useCore<Json[]>("repositories.list"),
     crew = useCrew(),
     [busy, run] = useAction();
   const [pick, setPick] = useState("development"),
-    [repo, setRepo] = useState<string>(recall(NEW) ?? ""),
+    [repo, setRepo] = useState(wanted),
     [name, setName] = useState(""),
     box = useRef<HTMLSelectElement>(null);
   const x = data?.find((d) => d.id === pick),
     // Chosen and not guessed: with several of them a guess would be the wrong one without anybody noticing.
-    chosen = repo || (repos?.length === 1 ? repos[0].id : ""),
+    // One that is gone by now is none.
+    there = [ANY, NONE].includes(repo) || repos?.some((r) => r.id === repo),
+    chosen = there ? repo : repos?.length === 1 ? repos[0].id : "",
     where = chosen === NONE && x?.code ? "" : chosen;
   const steps = useMemo<Step[]>(() => x?.steps ?? [], [x]);
   const own = ![ANY, NONE, ""].includes(where);
@@ -255,7 +261,6 @@ function New({ taken, onClose }: { taken: string[]; onClose: () => void }) {
         repository: where === NONE ? undefined : where,
         name: name.trim() || undefined,
       });
-      forget(NEW);
       refresh("pipelines.");
       go("pipelines", id);
     });

@@ -321,7 +321,7 @@ pub fn within_another() -> bool {
             fn sandbox_check(pid: libc::pid_t, operation: *const libc::c_char, kind: libc::c_int, ...) -> libc::c_int;
         }
         // SAFETY: without an operation it only says whether there is a sandbox around this process.
-        cfg!(debug_assertions) && unsafe { sandbox_check(libc::getpid(), std::ptr::null(), 0) } != 0
+        cfg!(debug_assertions) && unsafe { sandbox_check(libc::getpid(), std::ptr::null(), 0) } == 1
     }
     #[cfg(not(target_os = "macos"))]
     false

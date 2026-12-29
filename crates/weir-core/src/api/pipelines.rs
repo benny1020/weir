@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::setup::starter;
 use super::{P, TEMPLATES};
 use crate::bundle;
-use crate::check::parse;
+use crate::check::{parse, valid_id};
 use crate::engine::{Core, audit};
 use crate::ext::Extension;
 use crate::host;
@@ -191,6 +191,9 @@ impl Core {
         let id = p.s("id")?;
         if self.ws.pipelines().iter().any(|x| x == id) {
             bail!("there is already a pipeline called `{id}`")
+        }
+        if let Some(r) = p.o("repository").filter(|r| !valid_id(r)) {
+            bail!("`{r}` is no repository")
         }
         let mut t = match p.o("text") {
             Some(t) => t.to_string(),
