@@ -1,5 +1,5 @@
 // The ways to a model. The core has the same two behind one interface, in access.rs.
-import { t } from "./words";
+import { particle, t } from "./words";
 
 /** How an agent gets to its model, and what helps when that does not work. */
 export interface Reach {
@@ -60,11 +60,11 @@ const login: Way = {
 const key: Way = {
   says: (r) => ({
     "sign-in": t(
-      `API 키 "${r.connection}"을(를) 쓸 수 없습니다. 모델 연결에서 키와 주소를 확인하거나 앱 로그인으로 바꾸세요.`,
+      `API 키 "${r.connection}"${particle(r.connection ?? "", "을", "를")} 쓸 수 없습니다. 모델 연결에서 키와 주소를 확인하거나 앱 로그인으로 바꾸세요.`,
       `The API key "${r.connection}" cannot be used. Check the key and the address under Model connections, or change to the app's sign-in.`,
     ),
     model: t(
-      `API 키 "${r.connection}"(으)로는 ${r.model} 모델을 쓸 수 없습니다. 그곳의 모델 이름을 적거나 에이전트의 모델을 바꾸세요.`,
+      `API 키 "${r.connection}"${particle(r.connection ?? "", "으로는", "로는")} ${r.model} 모델을 쓸 수 없습니다. 그곳의 모델 이름을 적거나 에이전트의 모델을 바꾸세요.`,
       `The API key "${r.connection}" does not have ${r.model}. Say what the model is called there, or give the agent another one.`,
     ),
     quota: t(

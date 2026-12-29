@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::check::{self, Issue, Known, parse, valid_id};
 use crate::ext::{Extension, split};
 use crate::model::*;
+use crate::reach::{self, Way};
 
 #[derive(Clone)]
 pub struct Workspace {
@@ -270,6 +271,18 @@ impl Workspace {
             }
         }
         k
+    }
+
+    /// What a pipeline gets hold of outside its checkout, with the agents it has here.
+    pub fn reach(&self, p: &Pipeline) -> Vec<Way> {
+        self.reach_with(p, &|uses| {
+            let (id, v) = at(uses);
+            self.agent(id, v?).ok()
+        })
+    }
+    pub fn reach_with(&self, p: &Pipeline, agent: &dyn Fn(&str) -> Option<Agent>) -> Vec<Way> {
+        let all = reach::entries(self.extensions().0);
+        reach::of(p, &reach::Known { agent, entry: &|uses| reach::find(&all, uses) })
     }
 
     /// Read a pipeline file, join it with its standard and check all of it.

@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use anyhow::{Context as _, Result};
 use serde_json::{Value, json};
 
 #[derive(Debug, Clone, Default)]
@@ -20,6 +21,10 @@ pub struct Walls {
     pub hidden: Vec<PathBuf>,
     /// Extra writable folders from the repository settings.
     pub writable: Vec<PathBuf>,
+    /// The `.git` that the checkout belongs to. Git has to read it, and only Weir writes there.
+    pub store: Option<PathBuf>,
+    /// What Weir hands to a check. Read, and never written.
+    pub given: Vec<PathBuf>,
 }
 
 /// Where package managers keep downloads, by name. Weir starts `git`, `gh`, the agents and their MCP servers
@@ -61,20 +66,93 @@ const CACHES: [&str; 34] = [
     "Library/pnpm/store",
     ".local/share/pnpm/store",
 ];
-const PRIVATE: [&str; 13] = [
+/// Sign-ins, keys and what somebody has typed. Never opened, wherever they are.
+const PRIVATE: [&str; 63] = [
     ".config/gh",
+    ".config/hub",
+    ".config/glab-cli",
     ".config/gcloud",
     ".config/op",
+    ".config/rclone",
+    ".config/doctl",
+    ".config/stripe",
+    ".config/configstore",
+    ".config/composer/auth.json",
     ".ssh",
     ".aws",
     ".azure",
+    ".oci",
     ".kube",
+    ".fly",
+    ".vercel",
+    ".netlify",
+    ".terraform.d",
+    ".databrickscfg",
+    ".boto",
+    ".s3cfg",
+    ".vault-token",
     ".gnupg",
+    ".password-store",
     ".netrc",
+    ".pgpass",
+    ".my.cnf",
     ".git-credentials",
+    ".pypirc",
+    ".gem/credentials",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".composer/auth.json",
     ".codex/auth.json",
+    ".codex/sessions",
+    ".codex/history.jsonl",
+    ".claude.json",
     ".claude/.credentials.json",
+    ".claude/history.jsonl",
+    ".zsh_history",
+    ".zsh_sessions",
+    ".bash_history",
+    ".bash_sessions",
+    ".local/share/fish",
+    ".python_history",
+    ".node_repl_history",
+    ".irb_history",
+    ".psql_history",
+    ".mysql_history",
+    ".sqlite_history",
+    ".rediscli_history",
+    ".lesshst",
+    ".viminfo",
     "Library/Keychains",
+    "Library/Cookies",
+    "Library/Safari",
+    "Library/Mail",
+    "Library/Messages",
+    "Library/Calendars",
+    "Library/Accounts",
+    "Library/Containers",
+    "Library/Group Containers",
+];
+/// What people keep, and what other apps keep for them: browsers, chats, notes. Parts of it have to be opened again. A
+/// repository is often in `Documents`, and Weir's own checkouts are in `Application Support`.
+const PERSONAL: [&str; 9] = [
+    "Documents",
+    "Desktop",
+    "Downloads",
+    "Pictures",
+    "Movies",
+    "Music",
+    "Library/Application Support",
+    "Library/Mobile Documents",
+    "Library/CloudStorage",
+];
+/// Tools for builds and tests that keep their things among those of the apps.
+const TOOLS: [&str; 6] = [
+    "Library/Application Support/go",
+    "Library/Application Support/fnm",
+    "Library/Application Support/mise",
+    "Library/Application Support/virtualenv",
+    "Library/Application Support/Coursier",
+    "Library/Application Support/pypoetry/config.toml",
 ];
 
 fn home() -> PathBuf {
@@ -108,10 +186,27 @@ fn real(p: &Path) -> PathBuf {
 fn programs() -> Vec<PathBuf> {
     crate::proc::path_var().split(':').map(|d| real(Path::new(d))).collect()
 }
-/// A path as a Seatbelt string. Anything that could end the string is refused.
+/// A path as a Seatbelt string, or nothing if it could end the string.
 fn quoted(p: &Path) -> Option<String> {
     let s = real(p).to_string_lossy().into_owned();
     (!s.contains(['"', '\\', '\n'])).then(|| format!("\"{s}\""))
+}
+/// Every one of them, or no rule at all: one that is left out would leave its folder open.
+fn all(list: &[PathBuf]) -> Result<String> {
+    let one = |p: &PathBuf| {
+        let q = quoted(p).with_context(|| format!("the sandbox has no way to name the folder {}", p.display()))?;
+        Ok(format!("(subpath {q})"))
+    };
+    Ok(list.iter().map(one).collect::<Result<Vec<_>>>()?.join(" "))
+}
+/// Everything in `folder` except the way to `inner`, for rules that know no exceptions.
+fn around(folder: &Path, inner: &Path) -> Vec<PathBuf> {
+    let Ok(rest) = inner.strip_prefix(folder) else { return vec![folder.into()] };
+    let Some(next) = rest.components().next().map(|c| folder.join(c)) else { return vec![] };
+    let others = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
+    let mut out: Vec<PathBuf> = others.filter(|p| *p != next).collect();
+    out.extend(around(&next, inner));
+    out
 }
 
 impl Walls {
@@ -122,50 +217,79 @@ impl Walls {
         all.filter(|p| !programs.iter().any(|d| d.starts_with(p) || p.starts_with(d))).collect()
     }
 
-    fn profile(&self) -> String {
-        let h = home();
-        let sub = |list: Vec<PathBuf>| {
+    /// Places among people's own things that a build needs all the same.
+    fn opened(&self) -> Vec<PathBuf> {
+        let (h, personal) = (home(), PERSONAL.map(|c| real(&home().join(c))));
+        let mut out = vec![real(&self.tree)];
+        out.extend(self.store.iter().chain(&self.given).map(|p| real(p)));
+        out.extend(TOOLS.iter().map(|c| h.join(c)));
+        out.extend(self.open_folders());
+        // A program there comes with its folder: `…/node/bin` needs `…/node/lib`.
+        for p in programs().into_iter().filter(|p| personal.iter().any(|d| p.starts_with(d))) {
+            let up = p.parent().filter(|up| !personal.iter().any(|d| d.starts_with(up)));
+            out.push(up.map_or(p.clone(), Path::to_path_buf))
+        }
+        out
+    }
+    fn never(&self) -> Vec<PathBuf> {
+        PRIVATE.iter().map(|c| home().join(c)).chain(self.hidden.clone()).collect()
+    }
+
+    fn profile(&self) -> Result<String> {
+        // An opening that cannot be named stays closed. A wall that cannot be named ends it here.
+        let open = |list: Vec<PathBuf>| {
             list.iter().filter_map(|p| quoted(p)).map(|q| format!("(subpath {q})")).collect::<Vec<_>>().join(" ")
         };
         let mut write = vec![self.tree.clone(), std::env::temp_dir(), "/private/tmp".into(), "/dev".into()];
         write.extend(self.open_folders());
-        let mut hide: Vec<PathBuf> = PRIVATE.iter().map(|c| h.join(c)).collect();
-        hide.extend(self.hidden.clone());
-        // Later rules win, so the walls come after the openings.
-        format!(
+        let git = quoted(&self.tree.join(".git")).context("the sandbox has no way to name the checkout")?;
+        let mut fixed = programs();
+        fixed.extend(self.store.iter().chain(&self.given).cloned());
+        let personal = all(&PERSONAL.map(|c| home().join(c)))?;
+        // Later rules win. So the openings come after what is closed in general, and what is never open comes last.
+        // Whether a folder is there may be seen, because programs look at every part of a path on their way.
+        Ok(format!(
             "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* {})\n\
-             (deny file-write* (literal {git}) (subpath {git}) {})\n(deny file-read* file-write* {})\n\
+             (deny file-write* (literal {git}) (subpath {git}) {})\n\
+             (deny file-read* {personal})\n(allow file-read-metadata {personal})\n(allow file-read* {})\n\
+             (deny file-read* file-write* {})\n\
              (deny mach-lookup (global-name \"com.apple.SecurityServer\") \
              (global-name \"com.apple.securityd.xpc\") (global-name \"com.apple.secd\"))\n",
-            sub(write),
-            sub(programs()),
-            sub(hide),
-            git = quoted(&self.tree.join(".git")).unwrap_or_else(|| "\"/dev/null/none\"".into())
-        )
+            open(write),
+            all(&fixed)?,
+            open(self.opened()),
+            all(&self.never())?,
+        ))
     }
 
     /// Wrap a command the core runs itself.
-    pub fn wrap(&self, argv: Vec<String>) -> Vec<String> {
+    pub fn wrap(&self, argv: Vec<String>) -> Result<Vec<String>> {
         if !cfg!(target_os = "macos") {
-            return argv;
+            return Ok(argv);
         }
-        let mut out = vec!["/usr/bin/sandbox-exec".into(), "-p".into(), self.profile()];
+        let mut out = vec!["/usr/bin/sandbox-exec".into(), "-p".into(), self.profile()?];
         out.extend(argv);
-        out
+        Ok(out)
     }
 
     /// Settings for Claude Code: its shell is sandboxed and its file tools are fenced.
     pub fn claude(&self, write: bool, network: bool) -> Value {
         let abs = |p: &Path| real(p).to_string_lossy().into_owned();
         let tree = abs(&self.tree);
-        let hidden: Vec<String> =
-            PRIVATE.iter().map(|c| abs(&home().join(c))).chain(self.hidden.iter().map(|p| abs(p))).collect();
+        let mut hidden: Vec<String> = self.never().iter().map(|p| abs(p)).collect();
         let mut deny = vec![format!("Edit(/{tree}/.git)"), format!("Edit(/{tree}/.git/**)")];
         for p in &hidden {
-            deny.extend([format!("Read(/{p})"), format!("Read(/{p}/**)"), format!("Edit(/{p}/**)")])
+            deny.push(format!("Edit(/{p}/**)"))
+        }
+        // Its rules for reading have no exceptions, so the way to the checkout is left out of them.
+        hidden.extend(PERSONAL.iter().flat_map(|c| around(&real(&home().join(c)), Path::new(&tree))).map(|p| abs(&p)));
+        for p in &hidden {
+            deny.extend([format!("Read(/{p})"), format!("Read(/{p}/**)")])
         }
         let writable: Vec<String> = self.open_folders().iter().map(|p| abs(p)).collect();
+        let readable: Vec<String> = self.opened().iter().map(|p| abs(p)).collect();
         let mut fixed = vec![format!("{tree}/.git")];
+        fixed.extend(self.store.iter().map(|p| abs(p)));
         for p in programs() {
             deny.push(format!("Edit(/{}/**)", p.display()));
             fixed.push(p.to_string_lossy().into_owned())
@@ -176,7 +300,12 @@ impl Walls {
                 "failIfUnavailable": true,
                 "autoAllowBashIfSandboxed": write,
                 "allowUnsandboxedCommands": false,
-                "filesystem": { "denyRead": hidden, "denyWrite": fixed, "allowWrite": writable },
+                "filesystem": {
+                    "denyRead": hidden,
+                    "allowRead": readable,
+                    "denyWrite": fixed,
+                    "allowWrite": writable
+                },
                 "network": { "allowedDomains": if network { vec!["*"] } else { vec![] } }
             },
             "permissions": { "deny": deny }
@@ -221,7 +350,7 @@ mod tests {
     async fn sh(w: &Walls, script: &str) -> (End, String) {
         let mut out = String::new();
         let job = Job {
-            argv: w.wrap(vec!["sh".into(), "-c".into(), script.into()]),
+            argv: w.wrap(vec!["sh".into(), "-c".into(), script.into()]).unwrap(),
             dir: w.tree.clone(),
             limit: std::time::Duration::from_secs(20),
             ..Default::default()
@@ -245,7 +374,7 @@ mod tests {
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("weir.db"), "approvals").unwrap();
         std::os::unix::fs::symlink(&data, tree.join("link")).unwrap();
-        let w = Walls { tree: tree.clone(), hidden: vec![data.clone()], writable: vec![] };
+        let w = Walls { tree: tree.clone(), hidden: vec![data.clone()], ..Default::default() };
         assert_eq!(sh(&w, "echo hi > ok.txt && cat ok.txt").await, (End::Exit(0), "hi\n".into()));
         for (what, script) in [
             ("write next to the tree", "echo x > ../x"),
@@ -276,10 +405,76 @@ mod tests {
         assert!(mine.open_folders().iter().all(|p| !programs().contains(p)), "settings opened a folder of programs");
     }
 
+    /// People's own things stay closed, and what a build needs among them is open: its checkout, which is in
+    /// `Application Support`, the repository it belongs to, and the tools.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn what_people_keep_is_not_read() {
+        let apps = home().join("Library/Application Support");
+        std::fs::create_dir_all(&apps).unwrap();
+        let base = tempfile::Builder::new().prefix("weir-test-").tempdir_in(&apps).unwrap();
+        let (repo, tree) = (base.path().join("shop"), base.path().join("trees/1"));
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        crate::git::git(&repo, &["init", "-q", "-b", "main"]).unwrap();
+        let sha = crate::git::commit_all(&repo, "init").unwrap();
+        crate::git::add_worktree(&repo, &tree, "weir/1", &sha).unwrap();
+        std::fs::create_dir_all(base.path().join("trees/2")).unwrap();
+        std::fs::write(base.path().join("trees/2/b.txt"), "of another run\n").unwrap();
+        let given = crate::git::given(&tree);
+        std::fs::create_dir_all(&given).unwrap();
+        std::fs::write(given.join("result.json"), "{}").unwrap();
+        let w = Walls {
+            tree: tree.clone(),
+            store: crate::git::store(&tree),
+            given: vec![given.clone()],
+            ..Default::default()
+        };
+        assert_eq!(w.store.as_deref(), Some(repo.join(".git").canonicalize().unwrap().as_path()));
+        for (what, script) in [
+            ("use its checkout", "cat a.txt && echo x > b.txt && ls"),
+            ("ask Git", "git log --oneline && git diff --stat && git status --short"),
+            ("read what a check is given", "cat ../1.given/result.json"),
+            ("find its place, as programs do", "python3 -c 'import os; os.path.realpath(\".\"); os.lstat(\"../..\")'"),
+        ] {
+            let (end, out) = sh(&w, script).await;
+            assert_eq!(end, End::Exit(0), "it could not {what}: {out}");
+        }
+        for (what, script) in [
+            ("read another run", "cat ../2/b.txt"),
+            ("read the repository itself", "cat ../../shop/a.txt"),
+            ("list the apps", "ls ../.."),
+            ("write into the repository", "echo x > ../../shop/.git/config"),
+            ("change what a check is given", "echo x > ../1.given/result.json"),
+        ] {
+            let (end, out) = sh(&w, script).await;
+            assert_ne!(end, End::Exit(0), "it could {what}: {out}");
+        }
+        // The rules of Claude Code know no exceptions, so none of them may be about a folder the checkout is in.
+        let c = w.claude(true, false);
+        let real = tree.canonicalize().unwrap();
+        for p in c["sandbox"]["filesystem"]["denyRead"].as_array().unwrap() {
+            assert!(!real.starts_with(p.as_str().unwrap()), "{p} hides the checkout");
+        }
+        let denied = c["permissions"]["deny"].to_string();
+        assert!(denied.contains("trees/2") && denied.contains("/Documents/**") && !denied.contains("trees/1/**\\\""));
+        crate::git::remove_worktree(&repo, &tree);
+        assert!(!given.exists());
+    }
+
+    /// A wall that cannot be written down must not be left out without a word.
+    #[test]
+    fn a_folder_without_a_name_for_the_sandbox_stops_the_command() {
+        let w = Walls { tree: "/x/tree".into(), hidden: vec!["/x/a\"b".into()], ..Default::default() };
+        assert!(w.wrap(vec!["true".into()]).is_err());
+        let w = Walls { tree: "/x/tr\"ee".into(), ..Default::default() };
+        assert!(w.wrap(vec!["true".into()]).is_err());
+    }
+
     /// The same list goes to Claude Code and Codex, which bring their own sandbox.
     #[test]
     fn no_folder_that_agents_may_write_to_holds_programs() {
-        let w = Walls { tree: "/x/tree".into(), hidden: vec![], writable: vec!["/usr".into(), home()] };
+        let w = Walls { tree: "/x/tree".into(), writable: vec!["/usr".into(), home()], ..Default::default() };
         for p in w.open_folders() {
             assert!(programs().iter().all(|d| !d.starts_with(&p) && !p.starts_with(d)), "{}", p.display());
             assert!(!p.ends_with("bin"), "{}", p.display());

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hear } from "./agui";
-import { addStep, clean, removeStep, setPath, setStep } from "./edit";
+import { addStep, clean, removeStep, setPath, setStep, slug } from "./edit";
 import { layout, lines } from "./map";
 import type { Step } from "./types";
 
@@ -167,4 +167,11 @@ describe("an answer that arrives piece by piece", () => {
     ]);
     expect(hear({ text: "", parts: [] }, start)).toBeNull();
   });
+});
+
+it("makes a name for files that people recognise", () => {
+  expect(slug("Security reviewer")).toBe("security-reviewer");
+  expect(slug("보안 담당")).toBe("boan-damdang");
+  expect(slug("접근성 리뷰어 2")).toBe("jeopgeunseong-ribyueo-2");
+  expect(slug("?!")).toBe("");
 });

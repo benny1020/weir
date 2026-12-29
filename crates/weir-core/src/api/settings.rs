@@ -101,7 +101,7 @@ impl Core {
         let walls = crate::sandbox::Walls {
             tree: dir.clone(),
             hidden: vec![self.data.join("weir.db"), self.ws.home.clone()],
-            writable: vec![],
+            ..Default::default()
         };
         let none = CancellationToken::new();
         let schema = json!({

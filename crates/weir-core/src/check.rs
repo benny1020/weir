@@ -7,8 +7,10 @@ use serde_json::Value;
 
 use crate::access::LOGIN;
 use crate::expr;
+use crate::ext::split;
 use crate::model::*;
 use crate::runner::tools;
+use crate::secrets::refused;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Issue {
@@ -255,6 +257,7 @@ pub fn check(p: &Pipeline, text: &str, known: &Known) -> Vec<Issue> {
         match s.uses.as_str() {
             "core/command" if !need("run") => bad("`with.run` is the command to run".into()),
             "core/http" if !need("url") => bad("`with.url` is the address to call".into()),
+            "core/http" => http_secrets(&s.with).into_iter().for_each(&mut bad),
             "core/ask" if !need("question") => bad("`with.question` is what to ask".into()),
             "core/wait" if !need("for") => bad("`with.for` is how long to wait, such as `30m`".into()),
             "core/wait" if duration(s.with["for"].as_str().unwrap_or("")).is_none() => {
@@ -373,6 +376,29 @@ pub fn check(p: &Pipeline, text: &str, known: &Known) -> Vec<Issue> {
     out
 }
 
+/// Why a call may not carry the secrets that it names.
+pub fn http_secrets(with: &Obj) -> Vec<String> {
+    let names: Vec<String> =
+        with.get("secrets").and_then(Value::as_object).into_iter().flat_map(|o| o.values()).map(expr::text).collect();
+    let mut out: Vec<String> = names.iter().filter_map(|n| refused(n, None)).collect();
+    if let Some(why) = address_problem(with.get("url").and_then(Value::as_str).unwrap_or(""))
+        && !names.is_empty()
+    {
+        out.push(format!("`with.url`: {why}"))
+    }
+    out
+}
+/// The same for a server of tools.
+pub fn mcp_secrets(name: &str, m: &Mcp) -> Vec<String> {
+    let mut out: Vec<String> = m.secrets.values().filter_map(|n| refused(n, None)).collect();
+    if let Some(why) = m.url.as_deref().and_then(address_problem)
+        && !m.secrets.is_empty()
+    {
+        out.push(format!("MCP `{name}`: {why}"))
+    }
+    out
+}
+
 fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
     match v {
         Value::String(s) => out.push(s),
@@ -421,9 +447,11 @@ fn entry(uses: &str, kind: Kind, with: &Obj, known: &Known, bad: &mut dyn FnMut(
     for (key, x) in with {
         match e.config.get(key) {
             None => bad(format!("`{name}` has no setting called `{key}`")),
-            Some(f) if x.as_str().is_some_and(|s| s.contains("${{")) || x.is_null() => {
-                let _ = f;
+            Some(f) if f.kind == "secret" && x.is_string() => {
+                let owner = split(uses).map(|s| s.0);
+                refused(x.as_str().unwrap_or(""), owner).into_iter().for_each(&mut *bad)
             }
+            Some(_) if x.as_str().is_some_and(|s| s.contains("${{")) || x.is_null() => {}
             Some(f) => {
                 let ok = match f.kind.as_str() {
                     "number" => x.is_number(),
@@ -490,16 +518,22 @@ pub fn check_agent(a: &Agent, connections: &[Connection], known: &Known) -> Vec<
         if m.command.is_some() == m.url.is_some() {
             bad(format!("MCP `{name}` needs either `command` or `url`"))
         }
+        mcp_secrets(name, m).into_iter().for_each(&mut bad);
     }
     harness(&a.harness, &mut bad);
-    if a.harness.network == Some(true) && a.runner == "claude-code" {
-        out.push(
-            Issue::plain(
+    if a.harness.network == Some(true) {
+        let warn = |m: &str| Issue::plain(m).warn();
+        match a.runner.as_str() {
+            "claude-code" => out.push(warn(
                 "with `network: true` this agent's shell can reach the internet and the sign-ins saved on this \
                  computer",
-            )
-            .warn(),
-        );
+            )),
+            // Its sandbox has no list of what may not be read.
+            "codex" => out.push(warn(
+                "with `network: true` this agent's shell can read every file that you can read, and reach the internet",
+            )),
+            _ => {}
+        }
     }
     out
 }
@@ -574,6 +608,11 @@ pub fn check_manifest(m: &Manifest) -> Vec<String> {
     }
     if m.run.is_empty() {
         out.push("`run` is the command that starts the extension".into())
+    }
+    for s in m.permissions.secrets.iter().filter(|s| s.contains('/')) {
+        out.push(format!(
+            "`permissions.secrets` has `{s}`. An extension has secrets of its own, so write the name alone"
+        ))
     }
     let mut ids = HashSet::new();
     for (kind, list) in

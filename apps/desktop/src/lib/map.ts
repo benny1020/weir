@@ -147,7 +147,7 @@ export function layout(
   const more = run ? 42 : 0;
   const names = steps.map((s) => wide(s.name || s.id) + 78 + more);
   const people = steps.flatMap((s) => (s.agents ?? []).map((a) => wide(crewOf(a.use).name) * 0.93 + 56 + more));
-  const W = Math.round(Math.min(198 + more, Math.max(170 + more / 2, ...names, ...people)));
+  const W = Math.round(Math.min(222 + more, Math.max(170 + more / 2, ...names, ...people)));
   const nodes: Node[] = [],
     edges: Edge[] = [],
     bands: Band[] = [],

@@ -447,3 +447,21 @@ steps:
         assert_eq!(plan.matches("Where is it stored?").count(), 1, "{plan}");
     }
 }
+
+/// Going on although a test failed is allowed where nothing locks it, but never without a word.
+#[tokio::test]
+async fn what_did_not_pass_is_left_behind_with_a_reason() {
+    let l = Lab::new(
+        "version: 1\nname: Work\nsteps:\n  - { id: test, use: core/command, with: { run: \"exit 1\" }, on_fail: { max: 0 } }\n  \
+         - { id: ok, use: core/approval }\n",
+        json!({}),
+    )
+    .await;
+    let id = l.start("go");
+    let w = l.asked(id, "failed").await["id"].as_i64().unwrap();
+    let no = l.core.decide(w, &json!({"action": "skip"})).await.unwrap_err().to_string();
+    assert!(no.contains("say why"), "{no}");
+    l.core.decide(w, &json!({"action": "skip", "note": "The server of that test is down"})).await.unwrap();
+    let last = l.asked(id, "approval").await;
+    assert_eq!(last["payload"]["overruled"][0]["reason"], "The server of that test is down");
+}

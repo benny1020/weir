@@ -302,7 +302,8 @@ const films = {
       };
       await wait(w, 900);
       for (const id of ["claude-code-team", "openai-harness", "development", "anthropic-process"]) {
-        await pick(say("어떤 방식으로 할까요?", "Which pipeline?"), id);
+        const { name } = (await w.call("pipelines.list")).find((x) => x.id === id);
+        await w.press(p.getByRole("radio", { name: new RegExp(`^${name}`) }));
         await wait(w, 1000);
       }
       await pick(say("어느 레포지토리에서 할까요?", "In which repository?"), "payments");

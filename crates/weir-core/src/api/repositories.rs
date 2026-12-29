@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail};
 use serde_json::{Value, json};
 
 use super::P;
@@ -35,6 +35,9 @@ impl Core {
     pub(super) fn save_repository(&self, p: &P) -> Result<Value> {
         let (id, r) = (p.s("id")?, serde_json::from_value::<Repository>(p.0["repository"].clone())?);
         let d = expand(&r.path);
+        if !git::is_branch(&r.base) {
+            bail!("`{}` is not a name for a branch", r.base)
+        }
         git::base(&d, &r.base)?;
         git::globs(&r.protected)?;
         self.ws.save_repository(id, &serde_saphyr::to_string(&r)?)?;

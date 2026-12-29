@@ -6,7 +6,8 @@ import type { Writing } from "../lib/agui";
 import { useTalk } from "../lib/talk";
 import { stepStatus, tellAboutCode } from "../lib/standing";
 import type { Conversation, Json, Message, Part, RunView } from "../lib/types";
-import { clock, count, money, span, t, with_ } from "../lib/words";
+import { said } from "../lib/said";
+import { clock, count, money, particle, span, t, with_ } from "../lib/words";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, Loading, Logs, Markdown, Problem } from "../ui/parts";
 import { Again, Need } from "./Dialogs";
@@ -233,7 +234,10 @@ export function Talk({
           <button type="button" className="changed" onClick={onCode}>
             <Icon name="diff" size={14} />
             <span className="grow">
-              {t(`파일 ${files.length}개 바뀜`, `${files.length} file${files.length > 1 ? "s" : ""} changed`)}
+              {t(
+                `이 스텝에서 파일 ${files.length}개 바뀜`,
+                `${files.length} file${files.length > 1 ? "s" : ""} changed in this step`,
+              )}
             </span>
             {/* Counted once per try, so they only add up when there was one. */}
             {versions.length === 1 && (
@@ -362,7 +366,7 @@ function Did({ w }: { w: NonNullable<Conversation["work"]> }) {
       {w.conclusion && <Markdown text={w.conclusion} />}
       {w.error && (
         <p style={{ color: "var(--red-ink)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-          {w.error.length > 600 ? `${w.error.slice(0, 600)}…` : w.error}
+          {said(w.error.length > 600 ? `${w.error.slice(0, 600)}…` : w.error)}
         </p>
       )}
     </>
@@ -545,10 +549,10 @@ const taskOf = (m: Message): string =>
     .map((e: Json) =>
       e.replace.trim()
         ? t(
-            `“${e.find.trim()}”을(를) “${e.replace.trim()}”로 바꿔 주세요.`,
+            `“${e.find.trim()}”${particle(e.find.trim(), "을", "를")} “${e.replace.trim()}”${particle(e.replace.trim(), "으로", "로")} 바꿔 주세요.`,
             `Change “${e.find.trim()}” to “${e.replace.trim()}”.`,
           )
-        : t(`“${e.find.trim()}”을(를) 빼 주세요.`, `Take out “${e.find.trim()}”.`),
+        : t(`“${e.find.trim()}”${particle(e.find.trim(), "을", "를")} 빼 주세요.`, `Take out “${e.find.trim()}”.`),
     )
     .join("\n");
 

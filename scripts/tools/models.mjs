@@ -47,7 +47,8 @@ const work = (n) =>
   [
     "mkdir -p src",
     `echo 'export const refund = (items) => items.reduce((a, b) => a + b, 0); // ${n}' > src/refund.js`,
-    "echo SEEN=[$ANTHROPIC_API_KEY$WEIR_MODEL_KEY]",
+    'echo "SEEN=[$ANTHROPIC_API_KEY$WEIR_MODEL_KEY]"',
+    'echo "READ=[$(cat $HOME/Documents/diary.txt 2>/dev/null)]"',
     "(echo out > ../escaped) 2>/dev/null",
     "true",
   ].join("; ");
@@ -100,6 +101,7 @@ export async function models() {
   const asked = [],
     /** What the commands of the agents could see of a key. */
     seen = new Set(),
+    read = new Set(),
     /** What to refuse, by the key that asks: `key`, `model` or `quota`. */
     refuse = {},
     /** Every task an agent has answered, with all that it was told. */
@@ -118,6 +120,7 @@ export async function models() {
     } catch {}
     // The command itself is in there too, with the names of the variables.
     for (const [, what] of raw.matchAll(/SEEN=\[([^\]$]*)\]/g)) seen.add(what);
+    for (const [, what] of raw.matchAll(/READ=\[([^\]$]*)\]/g)) read.add(what);
     const claude = req.url.startsWith("/v1/messages"),
       openai = req.url.includes("/responses"),
       key = req.headers["x-api-key"] ?? /^Bearer (.*)/.exec(req.headers.authorization ?? "")?.[1];
@@ -143,6 +146,8 @@ export async function models() {
     url: `http://127.0.0.1:${server.address().port}`,
     asked,
     seen,
+    /** What a command found in a private file of the person. */
+    read,
     refuse,
     told,
     objections,

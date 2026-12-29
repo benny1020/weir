@@ -142,9 +142,20 @@ export const setPath = (text: string, path: string[], value: Json) =>
         : doc.createNode(clean(value));
     doc.setIn(path, node);
   });
-/** A short name for files and settings. Empty when nothing of the text can be used. */
+const HANGUL = [
+  "g kk n d tt r m b pp s ss  j jj ch k t p h",
+  "a ae ya yae eo e yeo ye o wa wae oe yo u wo we wi yu eu ui i",
+  " k k k n n n t l k m l l l p l m p p t t ng t t k t p t",
+].map((x) => x.split(" "));
+/** Korean as it is written in Latin letters, one syllable after the other. */
+const latin = (s: string) =>
+  s.normalize("NFC").replace(/[가-힣]/g, (c) => {
+    const n = c.charCodeAt(0) - 0xac00;
+    return HANGUL[0][Math.floor(n / 588)] + HANGUL[1][Math.floor((n % 588) / 28)] + HANGUL[2][n % 28];
+  });
+/** A short name for files and settings, that people still recognise. Empty when nothing of the text can be used. */
 export const slug = (s: string) =>
-  s
+  latin(s)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");

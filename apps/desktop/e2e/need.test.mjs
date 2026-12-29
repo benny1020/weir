@@ -110,8 +110,10 @@ steps:
     await w.go(`/inbox/${wait.id}`);
     await p.getByText("An empty list is refunded").waitFor();
     await p.getByText("위의 내용은 돌려보낼 때 함께 전달되니").waitFor();
+    await p.getByText("자동으로 1번 돌려보냈지만").waitFor();
     // The way over the map says so as well.
-    await w.button("앞 스텝으로").click();
+    await w.button("다른 방법").click();
+    await p.getByRole("menuitem", { name: /다른 스텝으로 돌아가기/ }).click();
     await p.getByText('"검사"에서 나온 지적은 함께 전달됩니다.').waitFor();
     if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-back.png` });
     await p.keyboard.press("Escape");

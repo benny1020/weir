@@ -201,6 +201,11 @@ async fn go() -> Result<bool> {
                     println!("note  {what} {} is not here", x["use"].as_str().unwrap_or(""))
                 }
             }
+            // What it gets hold of, before anybody deploys it.
+            for w in p["reach"].as_array().into_iter().flatten() {
+                let to = w["to"].as_str().map_or(String::new(), |to| format!(", goes to {to}"));
+                println!("note  {}: {}{to}", w["kind"].as_str().unwrap_or(""), w["text"].as_str().unwrap_or(""))
+            }
             let r = core.call("pipelines.import", json!({"from": a.word(1, "")?, "id": a.word(2, "a name")?})).await?;
             println!("Imported as a draft: {}", r["id"].as_str().unwrap_or(""));
         }

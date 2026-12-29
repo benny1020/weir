@@ -11,7 +11,7 @@ part clippy cargo clippy -q --workspace --all-targets -- -D warnings
 part build cargo test -q -p weir-core -p weir-cli --no-run
 part binary cargo build -q -p weir-cli
 part unit cargo test -q -p weir-core --lib &
-for t in app flow harness outside talk claude access back again; do part "$t" cargo test -q -p weir-core --test "$t" & done
+for t in app flow harness outside talk claude access back again reach; do part "$t" cargo test -q -p weir-core --test "$t" & done
 part crash cargo test -q -p weir-cli &
 part extensions node --test extensions/tests/*.test.mjs &
 (

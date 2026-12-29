@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::access::{self, Access};
+use crate::check::mcp_secrets;
 use crate::engine::{Core, Outcome, State};
 use crate::expr::{self, text};
 use crate::git;
@@ -580,12 +581,22 @@ impl Core {
         if let Some(m) = self.month_over(access.as_ref())? {
             return Ok(Err(Trouble::Quota(m)));
         }
-        let secrets: BTreeMap<String, String> = agent
+        if let Some(why) = agent.mcp.iter().flat_map(|(name, m)| mcp_secrets(name, m)).next() {
+            return Ok(Err(Trouble::Other(why)));
+        }
+        let mut secrets: BTreeMap<String, String> = agent
             .mcp
             .values()
             .flat_map(|m| m.secrets.values())
             .filter_map(|n| self.secrets.get(n).map(|v| (n.clone(), v)))
             .collect();
+        let ext = match agent.runner.split_once('/') {
+            Some((x, _)) => Some(self.ws.extension(x, s.snap.ext.get(x).map_or("dev", |v| v))?),
+            None => None,
+        };
+        if let Some(x) = &ext {
+            secrets.extend(self.ext_secrets(&x.manifest, &Obj::new(), &BTreeMap::new()))
+        }
         let hide = Redact::new(secrets.values().cloned().chain(access.endpoint().map(|e| e.key.into())));
         let walls = self.walls(s.run, s.snap);
         let minutes = q.limits.and_then(|l| l.minutes).unwrap_or(60.0);
@@ -595,10 +606,6 @@ impl Core {
         let named = format!("{}/{}", q.key, at(&u.uses).0);
         let keys = [named.as_str(), q.key, if q.live { "talk" } else { q.key }];
         let demo_key = format!("{}#{}", keys.into_iter().find(|k| demo[*k].is_array()).unwrap_or(q.key), q.turn);
-        let ext = match agent.runner.split_once('/') {
-            Some((x, _)) => Some(self.ws.extension(x, s.snap.ext.get(x).map_or("dev", |v| v))?),
-            None => None,
-        };
         let going = q.resume.clone();
         let mut out = runner::run(
             AgentJob {
@@ -754,6 +761,7 @@ impl Core {
                         .then(|| format!("Existing tests may not be deleted. Bring back: {}", gone.join(", "))),
                 );
                 let lines: u32 = changed.iter().map(|c| c.added + c.removed).sum();
+                let odd: Vec<&str> = changed.iter().filter(|c| c.binary).map(|c| c.path.as_str()).collect();
                 if let Some(m) = h.max_files {
                     add(
                         say(&format!("파일 {m}개 이하"), &format!("At most {m} files")),
@@ -764,18 +772,17 @@ impl Core {
                 if let Some(m) = h.max_lines {
                     add(
                         say(&format!("{m}줄 이하"), &format!("At most {m} lines")),
-                        (lines > m).then(|| format!("{lines} lines changed. Make the change smaller.")),
+                        if odd.is_empty() {
+                            (lines > m).then(|| format!("{lines} lines changed. Make the change smaller."))
+                        } else {
+                            Some(format!("The lines of these files cannot be counted: {}", odd.join(", ")))
+                        },
                     )
                 }
                 let mut leaks = vec![];
-                for c in changed.iter().filter(|c| c.added > 0 && !bad.contains(&c.path)) {
-                    for l in
-                        look.diff(sha, Some(&c.path))?.lines().filter(|l| l.starts_with('+') && !l.starts_with("+++"))
-                    {
-                        if let Some(what) = leaked(l) {
-                            leaks.push(format!("{}: {what}", c.path));
-                            break;
-                        }
+                for c in changed.iter().filter(|c| c.kind != "delete" && !bad.contains(&c.path)) {
+                    if let Some(what) = look.new_lines(sha, &c.path).iter().find_map(|l| leaked(l)) {
+                        leaks.push(format!("{}: {what}", c.path))
                     }
                 }
                 if !s.st.marked.is_empty() {
@@ -816,7 +823,8 @@ impl Core {
         }
         if !h.checks.is_empty() && out.iter().all(|c| c["ok"] == true) {
             // Checks can read what was handed in, so a reviewer can have checks as well.
-            let dir = tempfile_dir(&self.data)?;
+            let dir = git::given(&tree).join(uuid::Uuid::now_v7().to_string());
+            std::fs::create_dir_all(&dir)?;
             std::fs::write(dir.join("result.json"), result.to_string())?;
             std::fs::write(dir.join("changed.txt"), paths.join("\n"))?;
             let env: BTreeMap<String, String> = [("WEIR_RESULT", "result.json"), ("WEIR_CHANGED", "changed.txt")]
@@ -853,13 +861,6 @@ impl Core {
 
 fn snap_allow(s: &Scene, u: &AgentUse) -> Vec<String> {
     s.snap.agents.get(&u.uses).map(|a| a.harness.allow_paths.clone()).unwrap_or_default()
-}
-
-/// Outside the hidden app folder, because the sandboxed check has to read it.
-fn tempfile_dir(_: &std::path::Path) -> Result<std::path::PathBuf> {
-    let d = std::env::temp_dir().join(format!("weir-{}", uuid::Uuid::now_v7()));
-    std::fs::create_dir(&d)?;
-    Ok(d)
 }
 
 /// Make sure every part of a result is there, whatever the runner gave.
@@ -939,6 +940,7 @@ async fn fetch(url: &str) -> Result<String> {
         "/usr/bin/curl",
         "-q",
         "-sSL",
+        "--globoff",
         "--proto",
         "=https",
         "--max-time",

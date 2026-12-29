@@ -50,7 +50,10 @@ export function RunsPage({ pipeline }: { pipeline?: string }) {
   const before = useRef(found);
   if (found) before.current = found;
   const data = found ?? before.current;
-  const name = stats?.pipelines.find((p) => p.id === pipeline)?.name ?? pipeline,
+  // One that has not run yet is only known to the list of pipelines.
+  const { data: every } = useCore<{ id: string; name?: string }[]>(pipeline ? "pipelines.list" : null),
+    known = (list?: { id: string; name?: string }[]) => list?.find((p) => p.id === pipeline)?.name;
+  const name = known(stats?.pipelines) ?? known(every) ?? pipeline,
     all = stats?.all,
     filtered = show !== "all" || !!repository || !!words;
   const again = (fn: () => void) => {

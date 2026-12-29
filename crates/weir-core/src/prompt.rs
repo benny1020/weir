@@ -143,10 +143,10 @@ pub fn material(name: &str, body: &str) -> String {
 }
 
 /// An artifact as a file in the repository.
-pub fn markdown(a: &Value, choices: &[Value]) -> String {
+pub fn markdown(a: &Value, choices: &[Value], ko: bool) -> String {
     let mut s = format!("# {}\n\n{}\n\n{}\n", text(&a["title"]), text(&a["conclusion"]), text(&a["body"]).trim());
     if !choices.is_empty() {
-        s += "\n## Decisions\n\n";
+        s += if ko { "\n## 사람이 정한 것\n\n" } else { "\n## Decisions\n\n" };
         for c in choices {
             s += &format!("- {} **{}**\n", text(&c["question"]), text(&c["label"]))
         }

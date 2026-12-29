@@ -2,11 +2,12 @@
 // folded away.
 import { useEffect, useMemo, useState } from "react";
 import { LOGIN, TOOLS, toolOf } from "../lib/access";
-import { call, forget, go, refresh, saveText, toast, useAction, useCore, useKept } from "../lib/core";
+import { call, forget, go, refresh, saveText, toast, useAction, useCore, useKept, wrong } from "../lib/core";
 import { modelWord } from "../lib/crew";
 import { setPath } from "../lib/edit";
 import type { Agent, AgentInfo, Issue, Json } from "../lib/types";
-import { count, t } from "../lib/words";
+import { said } from "../lib/said";
+import { count, t, with_ } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { Button, Labelled, Lines, Loading, Seg, Switch, Text } from "../ui/parts";
 
@@ -55,9 +56,13 @@ export function AgentForm({
       // At once, and not only when the file has been checked: the next press builds on this one.
       setLook((l) => ({ ...l, agent: l.agent && withValue(l.agent, path, v) }));
     } catch (e) {
-      toast((e as Error).message, "bad");
+      wrong(e as Error);
     }
   };
+  useEffect(() => {
+    // Back to what is saved: nothing is left to be remembered.
+    if (text === text0) forget(draft);
+  }, [text]);
   const changed = text !== text0,
     bad = look.issues.some((i) => i.error);
   const save = () =>
@@ -66,7 +71,7 @@ export function AgentForm({
       forget(draft);
       refresh("agents.", "pipelines.");
       if (info.used.length && r.version !== version) onSaved({ info, version: r.version });
-      else toast(t(`v${r.version}으로 저장했습니다`, `Saved as v${r.version}`));
+      else toast(t(`${with_(`v${r.version}`, "으로", "로")} 저장했습니다`, `Saved as v${r.version}`));
     });
   if (!a)
     return look.issues.length ? (
@@ -80,18 +85,28 @@ export function AgentForm({
   return (
     <>
       <div className="grow" style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-        <div className="row wrap" style={{ padding: "16px 22px 12px", gap: "10px 13px" }}>
-          <span
-            className="tile"
-            style={{ width: 42, height: 42, borderRadius: 12, fontSize: 17, background: a.color || "var(--blue)" }}
-          >
-            {a.name[0]}
-          </span>
-          <div style={{ flex: "1 1 190px", minWidth: 0 }}>
-            <h2 className="cut" style={{ fontSize: 18, fontWeight: 650 }}>
-              {a.name}
-            </h2>
-            <p className="sub cut">{a.description}</p>
+        <div className="agent-top">
+          <div className="row" style={{ gap: 13 }}>
+            <span className="tile" style={{ background: a.color || "var(--blue)" }}>
+              {a.name[0]}
+            </span>
+            <div className="grow">
+              <div className="quiet name">
+                <Text
+                  aria-label={t("에이전트 이름", "Name of the agent")}
+                  value={a.name}
+                  onSave={(v) => v.trim() && set("name", v.trim())}
+                />
+              </div>
+              <div className="quiet">
+                <Text
+                  aria-label={t("한 줄 설명", "In one line")}
+                  value={a.description ?? ""}
+                  placeholder={t("한 줄 설명을 적으세요", "Say in one line what it does")}
+                  onSave={(v) => set("description", v)}
+                />
+              </div>
+            </div>
           </div>
           <div className="row">
             <ModelPick a={a} text={text} onText={setText} />
@@ -107,6 +122,7 @@ export function AgentForm({
                 </option>
               ))}
             </select>
+            <span className="grow" />
             <Seg
               label={t("보기", "View")}
               value={tab}
@@ -123,11 +139,11 @@ export function AgentForm({
         ) : (
           <div
             className="scroll grow"
-            style={{ padding: "6px 22px 30px", display: "flex", flexDirection: "column", gap: 28 }}
+            style={{ padding: "18px 22px 30px", display: "flex", flexDirection: "column", gap: 28 }}
           >
             {look.issues.map((i, k) => (
               <div key={k} className={`note ${i.error ? "bad" : "wait"}`}>
-                {i.message}
+                {said(i.message)}
               </div>
             ))}
             <section className="sect">
@@ -153,17 +169,30 @@ export function AgentForm({
                 list={(h.checks ?? []).map((c) => (typeof c === "string" ? { run: c } : c))}
                 onChange={(v) => set(["harness", "checks"], v)}
               />
-              <Labelled
-                label={t("건드리면 안 되는 경로", "Paths it may not touch")}
-                help={t("한 줄에 하나씩", "One on each line")}
-              >
-                <Lines
-                  mono
-                  value={h.deny_paths ?? []}
-                  placeholder=".github/**"
-                  onSave={(v) => set(["harness", "deny_paths"], v)}
-                />
-              </Labelled>
+              <div className="two-up">
+                <Labelled
+                  label={t("건드리면 안 되는 경로", "Paths it may not touch")}
+                  help={t("한 줄에 하나씩", "One on each line")}
+                >
+                  <Lines
+                    mono
+                    value={h.deny_paths ?? []}
+                    placeholder=".github/**"
+                    onSave={(v) => set(["harness", "deny_paths"], v)}
+                  />
+                </Labelled>
+                <Labelled
+                  label={t("이 경로만 바꿀 수 있음", "May change only these paths")}
+                  help={t("비우면 어디든", "Anywhere when empty")}
+                >
+                  <Lines
+                    mono
+                    value={h.allow_paths ?? []}
+                    placeholder="src/**"
+                    onSave={(v) => set(["harness", "allow_paths"], v)}
+                  />
+                </Labelled>
+              </div>
             </section>
             <More a={a} set={set} />
           </div>
@@ -178,7 +207,13 @@ export function AgentForm({
               : t("저장하면 새 버전이 됩니다.", "Saving makes a new version.")}
           </span>
           {changed && (
-            <Button kind="ghost" onClick={() => setText(text0)}>
+            <Button
+              kind="ghost"
+              onClick={() => {
+                setText(text0);
+                forget(draft);
+              }}
+            >
               {t("되돌리기", "Discard")}
             </Button>
           )}
@@ -474,7 +509,6 @@ function inShort(a: Agent): string {
   return [
     a.effort && a.effort !== "medium" && t(`추론 ${word(EFFORTS(), a.effort)}`, `Effort ${word(EFFORTS(), a.effort)}`),
     a.connection && t("모델 연결 따로 정함", "Its own model connection"),
-    n(h.allow_paths) > 0 && t(`경로 ${n(h.allow_paths)}곳만`, `Only ${n(h.allow_paths)} paths`),
     h.max_files && t(`파일 ${h.max_files}개까지`, `Up to ${h.max_files} files`),
     h.max_lines && t(`${h.max_lines}줄까지`, `Up to ${h.max_lines} lines`),
     n(h.before) > 0 && t("시작 전 명령", "Commands first"),
@@ -506,59 +540,39 @@ function More({ a, set }: { a: Agent; set: Set }) {
       </summary>
       {open && (
         <div className="col" style={{ gap: 26, paddingTop: 18 }}>
-          <div className="row wrap" style={{ gap: 12 }}>
-            <div style={{ flex: "1 1 150px" }}>
-              <Labelled label={t("이름", "Name")}>
-                <Text value={a.name} onSave={(v) => v && set("name", v)} />
-              </Labelled>
-            </div>
-            <div style={{ flex: "2 1 240px" }}>
-              <Labelled label={t("한 줄 설명", "In one line")}>
-                <Text value={a.description ?? ""} onSave={(v) => set("description", v)} />
-              </Labelled>
-            </div>
-          </div>
           {tool && (
-            <div className="row wrap" style={{ gap: 18, alignItems: "flex-end" }}>
-              <div className="field">
-                {t("추론 강도", "Effort")}
-                <Seg
-                  label={t("추론 강도", "Effort")}
-                  value={a.effort ?? "medium"}
-                  onChange={(v) => set("effort", v)}
-                  options={EFFORTS()}
-                />
-              </div>
-              <div style={{ flex: "1 1 180px" }}>
-                <Labelled label={t("모델 연결", "Model connection")}>
-                  <select value={a.connection ?? ""} onChange={(e) => set("connection", e.target.value)}>
-                    <option value="">
-                      {t("설정대로", "As in the settings")} ({keys.find((c) => c.used)?.connection.name ?? login})
-                    </option>
-                    <option value={LOGIN}>{login}</option>
-                    {keys.map((c) => (
-                      <option key={c.connection.id} value={c.connection.id}>
-                        {t(`API 키: ${c.connection.name}`, `API key: ${c.connection.name}`)}
+            <section className="sect">
+              <h3>{t("모델", "Model")}</h3>
+              <div className="row wrap" style={{ gap: 18, alignItems: "flex-end" }}>
+                <div className="field">
+                  {t("추론 강도", "Effort")}
+                  <Seg
+                    label={t("추론 강도", "Effort")}
+                    value={a.effort ?? "medium"}
+                    onChange={(v) => set("effort", v)}
+                    options={EFFORTS()}
+                  />
+                </div>
+                <div style={{ flex: "1 1 180px" }}>
+                  <Labelled label={t("모델 연결", "Model connection")}>
+                    <select value={a.connection ?? ""} onChange={(e) => set("connection", e.target.value)}>
+                      <option value="">
+                        {t("설정대로", "As in the settings")} ({keys.find((c) => c.used)?.connection.name ?? login})
                       </option>
-                    ))}
-                  </select>
-                </Labelled>
+                      <option value={LOGIN}>{login}</option>
+                      {keys.map((c) => (
+                        <option key={c.connection.id} value={c.connection.id}>
+                          {t(`API 키: ${c.connection.name}`, `API key: ${c.connection.name}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </Labelled>
+                </div>
               </div>
-            </div>
+            </section>
           )}
           <section className="sect">
             <h3>{t("하네스 더 조이기", "A tighter harness")}</h3>
-            <Labelled
-              label={t("이 경로만 바꿀 수 있음", "May change only these paths")}
-              help={t("비우면 어디든. 한 줄에 하나씩", "Anywhere when empty. One on each line")}
-            >
-              <Lines
-                mono
-                value={h.allow_paths ?? []}
-                placeholder="src/**"
-                onSave={(v) => set(["harness", "allow_paths"], v)}
-              />
-            </Labelled>
             <div className="row wrap" style={{ gap: 14, alignItems: "flex-end" }}>
               {(
                 [
@@ -580,7 +594,7 @@ function More({ a, set }: { a: Agent; set: Set }) {
               ))}
             </div>
             <div className="field">
-              {t("비워 두면 안 되는 항목", "Parts that may not be empty")}
+              {t("결과에 꼭 들어가야 할 것", "What its result has to contain")}
               <div className="row wrap" style={{ gap: 6 }}>
                 {PARTS().map(([k, n]) => {
                   const on = !!h.require?.includes(k);
@@ -607,6 +621,23 @@ function More({ a, set }: { a: Agent; set: Set }) {
             >
               <Lines mono value={h.before ?? []} placeholder="npm ci" onSave={(v) => set(["harness", "before"], v)} />
             </Labelled>
+          </section>
+          <section className="sect">
+            <h3>{t("도구", "Tools")}</h3>
+            <Mcp list={a.mcp ?? {}} secrets={secrets ?? []} onChange={(v) => set("mcp", v)} />
+            {a.runner === "claude-code" && (
+              <Labelled
+                label={t("더 쓸 수 있는 도구", "Extra tools")}
+                help={t("한 줄에 하나씩, Claude Code의 도구 이름", "Claude Code tools, one on each line")}
+              >
+                <Lines
+                  mono
+                  value={a.tools ?? []}
+                  placeholder={"WebSearch\nBash(git log *)"}
+                  onSave={(v) => set("tools", v)}
+                />
+              </Labelled>
+            )}
             <label className="check">
               <Switch
                 label={t("셸의 인터넷", "Internet for its shell")}
@@ -616,46 +647,33 @@ function More({ a, set }: { a: Agent; set: Set }) {
               {t("에이전트가 부른 명령이 인터넷을 써도 됨", "Commands it runs may use the internet")}
             </label>
           </section>
-          <Mcp list={a.mcp ?? {}} secrets={secrets ?? []} onChange={(v) => set("mcp", v)} />
-          <div className="row wrap" style={{ gap: 14, alignItems: "flex-start" }}>
-            {a.runner === "claude-code" && (
-              <div style={{ flex: "2 1 240px" }}>
-                <Labelled
-                  label={t("더 쓸 수 있는 도구", "Extra tools")}
-                  help={t("한 줄에 하나씩, Claude Code의 도구 이름", "Claude Code tools, one on each line")}
-                >
-                  <Lines
-                    mono
-                    value={a.tools ?? []}
-                    placeholder={"WebSearch\nBash(git log *)"}
-                    onSave={(v) => set("tools", v)}
-                  />
-                </Labelled>
-              </div>
-            )}
-            <div style={{ flex: "1 1 110px" }}>
-              <Labelled label={t("시간 한도 (분)", "Time limit (min)")}>
-                <Text
-                  type="number"
-                  value={String(a.limits?.minutes ?? "")}
-                  placeholder="60"
-                  onSave={(v) => set(["limits", "minutes"], v ? Number(v) : null)}
-                />
-              </Labelled>
-            </div>
-            {a.runner === "claude-code" && (
+          <section className="sect">
+            <h3>{t("한도", "Limits")}</h3>
+            <div className="row wrap" style={{ gap: 14, alignItems: "flex-start" }}>
               <div style={{ flex: "1 1 110px" }}>
-                <Labelled label={t("비용 한도 (USD)", "Cost limit (USD)")}>
+                <Labelled label={t("시간 한도 (분)", "Time limit (min)")}>
                   <Text
                     type="number"
-                    value={String(a.limits?.cost_usd ?? "")}
-                    placeholder={t("제한 없음", "no limit")}
-                    onSave={(v) => set(["limits", "cost_usd"], v ? Number(v) : null)}
+                    value={String(a.limits?.minutes ?? "")}
+                    placeholder={t("기본 60", "60 as it comes")}
+                    onSave={(v) => set(["limits", "minutes"], v ? Number(v) : null)}
                   />
                 </Labelled>
               </div>
-            )}
-          </div>
+              {a.runner === "claude-code" && (
+                <div style={{ flex: "1 1 110px" }}>
+                  <Labelled label={t("비용 한도 (USD)", "Cost limit (USD)")}>
+                    <Text
+                      type="number"
+                      value={String(a.limits?.cost_usd ?? "")}
+                      placeholder={t("제한 없음", "no limit")}
+                      onSave={(v) => set(["limits", "cost_usd"], v ? Number(v) : null)}
+                    />
+                  </Labelled>
+                </div>
+              )}
+            </div>
+          </section>
         </div>
       )}
     </details>
@@ -683,9 +701,9 @@ function Mcp({
     setOpen(false);
   };
   return (
-    <section className="sect">
+    <div className="col" style={{ gap: 10 }}>
       <div className="row">
-        <h3 className="h3 grow">MCP</h3>
+        <span className="field grow">{t("MCP 서버", "MCP servers")}</span>
         {!open && (
           <Button small icon="plus" onClick={() => setOpen(true)}>
             {t("연결", "Connect")}
@@ -789,7 +807,7 @@ function Mcp({
                   type="text"
                   className="mono"
                   value={what}
-                  placeholder="npx -y @company/jira-mcp"
+                  placeholder="npx -y my-jira-mcp"
                   onChange={(e) => setWhat(e.target.value)}
                 />
               </Labelled>
@@ -813,7 +831,7 @@ function Mcp({
           )}
         </p>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -902,7 +920,7 @@ function Told({ text, info }: { text: string; info: AgentInfo }) {
         <input type="checkbox" checked={write} onChange={(e) => setWrite(e.target.checked)} />
         {t("코드를 바꾸는 스텝일 때", "In a step that changes code")}
       </label>
-      {error && <div className="note bad">{error}</div>}
+      {error && <div className="note bad">{said(error)}</div>}
       {total > 0 && (
         <div style={{ display: "flex", height: 8, borderRadius: 4, overflow: "hidden", gap: 2 }}>
           {parts!.map((p, i) => (
@@ -985,7 +1003,7 @@ const RawYaml = ({
     {issues.map((i, k) => (
       <div key={k} className={`note ${i.error ? "bad" : "wait"}`}>
         {i.line ? t(`${i.line}번째 줄: `, `Line ${i.line}: `) : ""}
-        {i.message}
+        {said(i.message)}
       </div>
     ))}
   </div>

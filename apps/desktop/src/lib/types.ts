@@ -116,6 +116,8 @@ export interface Entry {
   changes_outside: boolean;
 }
 export interface Extension {
+  /** The command that starts it. */
+  run?: string | string[];
   name: string;
   title: string;
   description: string;
@@ -226,6 +228,17 @@ export interface Message {
   parts?: Part[] | null;
   cost_usd?: number | null;
   tokens?: number;
+}
+/** Something that a pipeline does outside of its checkout. */
+export interface Outside {
+  step: string | null;
+  agent: string | null;
+  kind: "secret" | "command" | "address" | "network";
+  text: string;
+  /** Where a secret goes. */
+  to: string | null;
+  /** The version in use does not do this. */
+  new?: boolean;
 }
 /** How a group of runs went. */
 export interface Tally {

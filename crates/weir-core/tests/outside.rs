@@ -349,6 +349,27 @@ async fn an_expired_sign_in_goes_to_a_person_at_once() {
     assert_eq!(l.steps(id), ["look:failed"], "it was tried again although nothing had changed");
 }
 
+/// A runner that somebody wrote asks for its key in its manifest, like every other extension.
+#[tokio::test]
+async fn a_runner_gets_the_secrets_it_asks_for() {
+    let answer = "read l; case \"$l\" in *hush-hush*) t=yes;; *) t=no;; esac; \
+                  echo '{\"id\":1,\"result\":{\"result\":{\"title\":\"'$t'\",\"conclusion\":\"c\",\"body\":\"b\",\"verdict\":\"none\"}}}'";
+    let l = Lab::with(
+        "version: 1\nname: Work\nsteps:\n  - { id: look, use: core/agent, agents: [own@1] }\n",
+        json!({}),
+        |h| {
+            write(h.join("agents/own/1.yml"), "name: Own\nrunner: x/run@1\n");
+            ext(h, "permissions: { secrets: [TOKEN] }\nrunners:\n  - { id: run }\n", answer)
+        },
+    )
+    .await;
+    l.core.call("secrets.set", json!({"name": "x/TOKEN", "value": "hush-hush"})).await.unwrap();
+    let id = l.start("go");
+    l.until(id, "done").await;
+    let v = l.core.call("runs.get", json!({"id": id})).await.unwrap();
+    assert_eq!(v["artifacts"][0]["data"]["title"], "yes", "{}", v["artifacts"]);
+}
+
 #[tokio::test]
 async fn a_key_only_goes_to_a_safe_address() {
     let l = Lab::new(SEND.replace("use: x/send@1, with: { to: team }", "use: core/approval").as_str(), json!({})).await;

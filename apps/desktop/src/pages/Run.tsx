@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { call, go, refresh, useAction, useCore, useTick } from "../lib/core";
+import { call, go, openUrl, refresh, useAction, useCore, useTick } from "../lib/core";
 import { stepStatus, tellAboutCode } from "../lib/standing";
 import type { Json, RunView, Step } from "../lib/types";
 import { clock, span, statusKind, statusWord, t } from "../lib/words";
@@ -101,19 +101,22 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
             {r.branch && `, ${r.branch}`}
           </div>
         </div>
-        <Seg
-          label={t("보기", "View")}
-          value={mode}
-          onChange={setMode}
-          options={[
-            ["map", t("지도", "Map")],
-            ["time", t("시간", "Time")],
-            ...(v.repository ? [["code", t("코드", "Code")] as ["code", string]] : []),
-          ]}
-        />
+        {!(wide && talk) && (
+          <Seg
+            label={t("보기", "View")}
+            value={mode}
+            onChange={setMode}
+            options={[
+              ["map", t("지도", "Map")],
+              ["time", t("시간", "Time")],
+              ...(v.repository ? [["code", t("코드", "Code")] as ["code", string]] : []),
+            ]}
+          />
+        )}
         {pr && (
-          <Button icon="ext" onClick={async () => (await import("../lib/core")).openUrl(pr)}>
-            PR
+          // A step says where it is, so say where the press leads.
+          <Button icon="ext" title={pr} onClick={() => openUrl(pr)}>
+            {new URL(pr).hostname === "github.com" ? "PR" : `PR (${new URL(pr).hostname})`}
           </Button>
         )}
         {r.status === "running" && (
@@ -143,7 +146,7 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
       >
         <Progress steps={line} status={r.status} />
         <span>
-          <span className="sub">{t("지금까지", "So far")}</span>{" "}
+          <span className="sub">{ended ? t("걸린 시간", "Took") : t("지금까지", "So far")}</span>{" "}
           <b className="figure">{span(r.created_at, r.ended_at)}</b>
         </span>
         <span>
@@ -185,7 +188,7 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
                 again={() => setAgain(picked.id)}
               />
             ) : (
-              <RunPane v={v} pick={pick} />
+              <RunPane v={v} pick={pick} onCode={() => setMode("code")} link={pr} />
             )}
           </aside>
         </div>

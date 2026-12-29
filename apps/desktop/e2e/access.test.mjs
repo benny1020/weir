@@ -14,7 +14,7 @@ test("the app's sign-in and an API key are exchanged with one click", async () =
     await way(/앱 로그인/).waitFor();
     assert.equal(await way(/앱 로그인/).isChecked(), true);
 
-    // A new key can be used at once. A second one with a name that gives no short name gets its own.
+    // A new key can be used at once. Files know it by a short name that people recognise.
     for (const name of ["사내 게이트웨이", "예비 키"]) {
       await claude.getByRole("button", { name: "API 키 추가" }).click();
       const dialog = p.getByRole("dialog");
@@ -24,11 +24,11 @@ test("the app's sign-in and an API key are exchanged with one click", async () =
       await dialog.getByRole("button", { name: name === "예비 키" ? "저장만" : "저장하고 이걸로 일하기" }).click();
       await dialog.waitFor({ state: "detached" });
     }
-    await until("the key is used", async () => (await used()) === "claude");
+    await until("the key is used", async () => (await used()) === "sanae-geiteuwei");
     assert.equal(await way(/사내 게이트웨이/).isChecked(), true);
     assert.deepEqual(
       (await call("connections.list")).map((c) => c.connection.id),
-      ["claude", "claude-2"],
+      ["sanae-geiteuwei", "yebi-ki"],
     );
 
     // Codex is left alone, and an agent can go its own way.
@@ -50,6 +50,33 @@ test("the app's sign-in and an API key are exchanged with one click", async () =
     await until("the sign-in is used again", async () => !(await used()));
     assert.ok(!(await p.content()).includes("not-a-real-key"));
     assert.deepEqual(w.problems, []);
+  } finally {
+    await w.close();
+  }
+});
+
+test("what goes wrong is said beside the field, and in the person's language", async () => {
+  const w = await open();
+  const { page: p } = w;
+  try {
+    await w.go("/repositories");
+    await p.getByLabel("폴더", { exact: true }).fill("/nowhere");
+    await w.button("다음").click();
+    await p.getByRole("alert").getByText("Git 레포지토리가 아닌 폴더입니다").waitFor();
+    await p.getByLabel("폴더", { exact: true }).fill("/nowhere/else");
+    assert.equal(await p.getByRole("alert").count(), 0);
+
+    await w.go("/settings/models");
+    await w.button("API 키 추가").first().click();
+    const dialog = p.getByRole("dialog");
+    await dialog.getByLabel("이름", { exact: true }).fill("사내 게이트웨이");
+    await dialog.getByLabel(/^API 키/).fill("a-key");
+    await dialog.getByLabel(/^엔드포인트 주소/).fill("ftp://llm.example.com");
+    await dialog.getByRole("button", { name: "저장하고 이걸로 일하기" }).click();
+    await dialog.getByRole("alert").getByText("주소는 https://로 시작해야 합니다").waitFor();
+    await dialog.getByLabel(/^엔드포인트 주소/).fill("https://llm.example.com");
+    await dialog.getByRole("button", { name: "저장하고 이걸로 일하기" }).click();
+    await p.getByText("사내 게이트웨이로 일합니다", { exact: false }).waitFor();
   } finally {
     await w.close();
   }

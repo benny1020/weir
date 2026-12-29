@@ -44,7 +44,8 @@ async function desk(provider, { hosted = false } = {}) {
     repo = join(dir, "shop"),
     ai = await models();
   mkdirSync(join(repo, "src"), { recursive: true });
-  mkdirSync(join(dir, "user"));
+  for (const d of ["user/Documents", "tmp"]) mkdirSync(join(dir, d), { recursive: true });
+  writeFileSync(join(dir, "user/Documents/diary.txt"), "private");
   writeFileSync(join(repo, "package.json"), '{ "type": "module" }\n');
   writeFileSync(join(repo, "src/total.js"), "export const total = (a) => a.reduce((x, y) => x + y, 0);\n");
   writeFileSync(
@@ -64,7 +65,8 @@ async function desk(provider, { hosted = false } = {}) {
     PATH: hub ? hub.bin + delimiter + PATH : PATH,
     HOME: join(dir, "user"),
     USER: "sora",
-    TMPDIR: tmpdir(),
+    // One of its own: commands may write there, and nothing of Weir is in it.
+    TMPDIR: join(dir, "tmp"),
     WEIR_SECRETS: "memory",
     WEIR_NO_LOGIN_PATH: "1",
   };
@@ -174,6 +176,8 @@ for (const { provider, runner } of TOOLS)
       if (provider === "claude") assert.ok(d.ai.asked.every((a) => !a.headers.authorization));
       assert.ok(d.ai.seen.size, "no command was run");
       assert.deepEqual([...d.ai.seen], [""]);
+      // Codex can read whatever the person can. The docs say so.
+      if (provider === "claude") assert.deepEqual([...d.ai.read], [""], "a private file was read");
       assert.ok(
         !files(join(d.dir, "data")).some((f) => f.endsWith("/escaped")),
         "a command wrote outside its checkout",

@@ -5,6 +5,7 @@
 //! the database still says exactly what was finished.
 
 use std::collections::{BTreeMap, HashMap};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Semaphore, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
-use crate::check::{duration, with_defaults};
+use crate::check::{duration, http_secrets, with_defaults};
 use crate::expr::{self, text};
 use crate::ext::{Call, call, split};
 use crate::git;
@@ -24,7 +25,7 @@ use crate::model::*;
 use crate::proc::{self, End, Job, Redact, Track};
 use crate::prompt;
 use crate::sandbox::Walls;
-use crate::secrets::Secrets;
+use crate::secrets::{Secrets, refused};
 use crate::store::{Store, after, now, row};
 use crate::talk::Talk;
 use crate::ws::{Snapshot, Workspace};
@@ -134,8 +135,10 @@ fn claim(path: &std::path::Path) -> Option<std::fs::File> {
 
 impl Core {
     pub fn open(o: Options) -> Result<Arc<Core>> {
-        std::fs::create_dir_all(&o.home)?;
-        std::fs::create_dir_all(&o.data)?;
+        // What is in them is nobody else's business. A folder that is there already keeps the rights it has.
+        for dir in [&o.home, &o.data] {
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        }
         let ws = Workspace { home: o.home.canonicalize()? };
         let data = o.data.canonicalize()?;
         let db = Store::open(&data.join("weir.db"))?;
@@ -667,6 +670,8 @@ impl Core {
         Walls {
             tree: self.tree(run),
             hidden: hide,
+            store: git::store(&self.tree(run)),
+            given: vec![git::given(&self.tree(run))],
             writable: snap.repository.iter().flat_map(|r| &r.writable).map(|p| crate::sandbox::expand(p)).collect(),
         }
     }
@@ -793,19 +798,29 @@ impl Core {
                 .unwrap_or_default()
         };
         let lines: u32 = real.iter().map(|c| c.added + c.removed).sum();
+        // How much is in them, nobody can say.
+        let binary: Vec<&String> = real.iter().filter(|c| c.binary).map(|c| &c.path).collect();
         let guard = git::globs(&self.protected(snap))?;
         let hit: Vec<&String> = files.iter().filter(|f| guard.is_match(f)).collect();
         let few = files.len() <= snap.settings.small_files.unwrap_or(3) && lines <= 200;
         // Work that nobody asked for by hand always takes the full path.
-        let small = !files.is_empty() && few && hit.is_empty() && run["source"] == "manual";
-        let risk = if !hit.is_empty() || lines > 800 {
+        let small = !files.is_empty() && few && hit.is_empty() && binary.is_empty() && run["source"] == "manual";
+        let risk = if !hit.is_empty() || !binary.is_empty() || lines > 800 {
             "high"
         } else if few && !files.is_empty() {
             "low"
         } else {
             "medium"
         };
-        Ok(json!({"files": files, "lines": lines, "protected": hit, "small": small, "risk": risk, "actual": wrote}))
+        Ok(json!({
+            "files": files,
+            "lines": lines,
+            "protected": hit,
+            "binary": binary,
+            "small": small,
+            "risk": risk,
+            "actual": wrote,
+        }))
     }
 
     pub fn protected(&self, snap: &Snapshot) -> Vec<String> {
@@ -816,6 +831,9 @@ impl Core {
             "**/AGENTS.md",
             ".github/workflows/**",
             ".gitlab-ci.yml",
+            // They decide what Git shows and where else it gets code from.
+            "**/.gitattributes",
+            "**/.gitmodules",
             "**/.env",
             "**/.env.*",
         ]
@@ -962,7 +980,7 @@ impl Core {
         if git::globs(&self.protected(snap))?.is_match(&rel) {
             bail!("`save_as: {rel}` is a protected path")
         }
-        crate::ws::write(&file, &prompt::markdown(a, choices))?;
+        crate::ws::write(&file, &prompt::markdown(a, choices, snap.settings.language != "en"))?;
         git::commit_all(w.as_ref(), &format!("{}\n\nWeir run {}, step {}", text(&a["title"]), run["id"], step.id))?;
         Ok(Some(rel))
     }
@@ -985,7 +1003,7 @@ impl Core {
         self.note(id, sr, source, format!("$ {cmd}"));
         let mut tail = std::collections::VecDeque::new();
         let job = Job {
-            argv: walls.wrap(vec!["/bin/sh".into(), "-c".into(), cmd.into()]),
+            argv: walls.wrap(vec!["/bin/sh".into(), "-c".into(), cmd.into()])?,
             dir: walls.tree.clone(),
             env,
             limit: Duration::from_secs_f64((minutes * 60.0).clamp(1.0, 86_400.0)),
@@ -1012,6 +1030,10 @@ impl Core {
         id: i64,
         token: &CancellationToken,
     ) -> Result<Outcome> {
+        // Before anything is filled in, so that no value can say where a secret goes.
+        if let Some(why) = http_secrets(&step.with).into_iter().next() {
+            return Ok(Outcome::Failed(why));
+        }
         let w = expr::fill_all(&Value::Object(step.with.clone()), ctx)?;
         let url = text(&w["url"]);
         if !(url.starts_with("https://") || url.starts_with("http://")) {
@@ -1030,7 +1052,7 @@ impl Core {
             |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace(['\n', '\r'], " "));
         // Through a config on stdin: arguments are visible to every program on the computer.
         let mut conf = format!(
-            "url = {}\nrequest = {}\nsilent\nshow-error\nmax-time = 60\n\
+            "url = {}\nrequest = {}\nsilent\nshow-error\ngloboff\nmax-time = 60\n\
              max-filesize = 5000000\nwrite-out = \"\\n%{{http_code}}\"\n",
             quote(&url),
             quote(&method)
@@ -1118,7 +1140,10 @@ impl Core {
             with_defaults(expr::fill_all(&Value::Object(step.with.clone()), ctx)?.as_object().unwrap(), &e.config);
         let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
         let hide = Redact::new(secrets.values().cloned());
-        let config = self.with_secrets(cfg, &e.config);
+        let config = match self.with_secrets(name, cfg, &e.config) {
+            Ok(c) => c,
+            Err(why) => return Ok(Outcome::Failed(why.to_string())),
+        };
         let attempt = self
             .db
             .row("SELECT attempt FROM step_runs WHERE id = ?1", [sr])?
@@ -1209,14 +1234,16 @@ impl Core {
             .permissions
             .secrets
             .iter()
+            // Its own first. One without an owner is for whoever asks for it by name.
             .filter_map(|n| {
-                self.secrets.get(&format!("{}/{n}", m.name)).or_else(|| self.secrets.get(n)).map(|v| (n.clone(), v))
+                let own = self.secrets.get(&format!("{}/{n}", m.name));
+                own.or_else(|| self.secrets.get(n).filter(|_| !n.contains('/'))).map(|v| (n.clone(), v))
             })
             .collect();
         for (k, f) in fields {
             if f.kind == "secret"
-                && let Some((n, v)) =
-                    cfg.get(k).and_then(Value::as_str).and_then(|n| self.secrets.get(n).map(|v| (n.to_string(), v)))
+                && let Some(n) = cfg.get(k).and_then(Value::as_str).filter(|n| refused(n, Some(&m.name)).is_none())
+                && let Some((n, v)) = self.secrets.get(n).map(|v| (n.to_string(), v))
             {
                 s.insert(n, v);
             }
@@ -1225,7 +1252,7 @@ impl Core {
     }
 
     /// What happened so far, as Markdown. Used for pull requests.
-    /// Reviews that still said no when a person went on, with the reason and what the reviewer had said.
+    /// What had not passed when a person went on, with the reason and what had been wrong.
     pub(crate) fn overruled(&self, run: i64, snap: &Snapshot) -> Result<Vec<Value>> {
         let rows = self.db.rows(
             "SELECT step, output FROM step_runs WHERE run_id = ?1 AND stale = 0 AND status = 'done' \
@@ -1268,7 +1295,10 @@ impl Core {
         }
         let overruled = self.overruled(id, snap)?;
         if !overruled.is_empty() {
-            s += &format!("\n## {}\n\n", h("사람이 넘긴 리뷰", "Reviews a person overruled"));
+            s += &format!(
+                "\n## {}\n\n",
+                h("통과하지 못했지만 사람이 넘긴 것", "What did not pass and a person went on with")
+            );
             for o in &overruled {
                 s += &format!("- {}: {}\n", text(&o["name"]), text(&o["reason"]))
             }

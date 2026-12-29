@@ -141,6 +141,8 @@ impl Core {
                     "test"
                 } else if steers_checks(&c.path) {
                     "checks"
+                } else if c.binary {
+                    "binary"
                 } else {
                     continue;
                 };
@@ -370,9 +372,10 @@ impl Core {
                     bail!("the team standard requires this step, so it cannot be skipped")
                 }
                 let mut output = json!({"confirmed_by": me(), "kind": w["kind"]});
-                if overrule {
+                // Something did not hold, and a person goes on all the same. The last approval shows it once more.
+                if w["kind"] == "failed" {
                     if why.is_empty() {
-                        bail!("say why you go on although the review says no")
+                        bail!("say why it goes on although this did not pass")
                     }
                     said(&snap, &mut st, &step, why);
                     output["overruled"] = json!({"reason": why, "said": w["payload"]["message"]})

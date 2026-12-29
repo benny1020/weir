@@ -9,21 +9,24 @@ import test from "node:test";
 const main = new URL("../github/main.mjs", import.meta.url).pathname;
 const PR = { number: 7, url: "https://github.com/a/b/pull/7", state: "OPEN", isDraft: false, headRefOid: "aaa" };
 
-function ask(method, answers, { config = {}, run = {} } = {}) {
+function ask(method, answers, { config = {}, run = {}, report = "", prepare = () => {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "weir-gh-"));
   try {
+    prepare(dir);
     const gh = join(dir, "gh");
     writeFileSync(
       gh,
       `#!${process.execPath}
-const { appendFileSync } = require("node:fs"), args = process.argv.slice(2), said = ${JSON.stringify(answers)};
-appendFileSync(${JSON.stringify(join(dir, "asked"))}, args.join(" ") + "\\n");
+const { appendFileSync, readFileSync } = require("node:fs"), args = process.argv.slice(2);
+const said = ${JSON.stringify(answers)}, note = (l) => appendFileSync(${JSON.stringify(join(dir, "asked"))}, l + "\\n");
+note(args.join(" "));
+if (args.includes("--body-file")) note("body: " + readFileSync(0, "utf8").replaceAll("\\n", "|"));
 const hit = Object.keys(said).find((k) => args.join(" ").startsWith(k));
 if (hit === undefined) { console.error("unexpected: " + args.join(" ")); process.exit(1); }
 console.log(typeof said[hit] === "string" ? said[hit] : JSON.stringify(said[hit]));`,
     );
     chmodSync(gh, 0o755);
-    const params = { config, dry_run: false, run: { dir, branch: "weir/1", sha: "aaa", ...run }, context: {} };
+    const params = { config, report, dry_run: false, run: { dir, branch: "weir/1", sha: "aaa", ...run }, context: {} };
     const { stdout } = spawnSync(process.execPath, [main], {
       input: JSON.stringify({ id: 1, method, params }) + "\n",
       env: { ...process.env, PATH: dir + delimiter + process.env.PATH },
@@ -93,4 +96,24 @@ test("a pull request that conflicts is not waited for", () => {
   const list = { ...checks([]), "pr list": [{ ...PR, mergeStateStatus: "DIRTY" }] };
   assert.match(ask("run:checks", list).error.message, /conflicts with/);
   assert.match(ask("run:merge", list, { run: { approved: "aaa", base: "main" } }).error.message, /conflicts with main/);
+});
+test("the text of a pull request is handed over and lies in no file", () => {
+  const git = (dir, ...args) => spawnSync("git", ["-C", dir, ...args], { encoding: "utf8" });
+  const prepare = (dir) => {
+    git(dir, "init", "-q", "-b", "main");
+    git(dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first");
+    git(dir, "init", "-q", "--bare", "far.git");
+    git(dir, "remote", "add", "origin", join(dir, "far.git"));
+  };
+  const run = { base: "main", title: "A title" };
+  const said = { "pr list": [PR], "pr edit": "" };
+  const r = ask("run:pr", said, { config: { draft: true }, run, prepare, report: "## What changed\n\nA lot" });
+  assert.deepEqual(r.result.output, { number: 7, url: PR.url });
+  assert.ok(r.asked.includes("pr edit 7 --title A title --body-file -"), r.asked.join("\n"));
+  assert.ok(r.asked.includes("body: ## What changed||A lot||---|Made with Weir|"), r.asked.join("\n"));
+});
+test("the way to merge cannot be another option", () => {
+  const said = { "pr list": [PR], "pr merge": "" };
+  const r = ask("run:merge", said, { config: { method: "admin" }, run: { sha: "aaa", approved: "aaa" } });
+  assert.match(r.error.message, /squash, merge or rebase/);
 });

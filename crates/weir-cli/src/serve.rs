@@ -31,7 +31,7 @@ pub async fn run(core: Arc<Core>, port: u16, ui: Option<PathBuf>) -> Result<()> 
     }
     let token = std::env::var("WEIR_TOKEN")
         .ok()
-        .filter(|t| t.len() >= 16)
+        .filter(|t| fits(t))
         .unwrap_or_else(|| format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple()));
     let listen = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let port = listen.local_addr()?.port();
@@ -49,6 +49,11 @@ pub async fn run(core: Arc<Core>, port: u16, ui: Option<PathBuf>) -> Result<()> 
         })
         .await?;
     Ok(())
+}
+
+/// Whether the window takes this token from the address. One that it would leave there is never used.
+fn fits(token: &str) -> bool {
+    token.len() >= 16 && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
 fn here(app: &App, h: &HeaderMap) -> bool {
@@ -130,10 +135,22 @@ async fn file(State(app): State<App>, req: Request) -> Response {
             (
                 header::CONTENT_SECURITY_POLICY,
                 "default-src 'self'; style-src 'self' 'unsafe-inline'; \
-                 img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+                 img-src 'self' data:; connect-src 'self'; object-src 'none'; \
+                 base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             ),
         ],
         body,
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_token_is_one_that_the_window_takes() {
+        assert!(super::fits("0123456789abcdef") && super::fits("a-b-c-d-e-f-g-h-i"));
+        for bad in ["short", "with_underscores_in_it", "with/a/slash/in/it", "with spaces in it now"] {
+            assert!(!super::fits(bad), "{bad}");
+        }
+    }
 }

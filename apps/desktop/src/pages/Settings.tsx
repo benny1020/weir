@@ -52,6 +52,7 @@ function Rules() {
   if (!data) return <Loading />;
   const s = { ...data.settings, ...edits },
     set = (k: string, v: Json) => setEdits({ ...edits, [k]: v }),
+    changed = Object.keys(edits).some((k) => JSON.stringify(edits[k]) !== JSON.stringify(data.settings[k])),
     uses = (f: string) => (s.context ?? []).some((c: Json) => c.file === f);
   return (
     <>
@@ -122,7 +123,7 @@ function Rules() {
       </section>
       <section className="sect">
         <h3>{t("작은 변경", "Small changes")}</h3>
-        <div style={{ width: 200 }}>
+        <div style={{ width: 320 }}>
           <Labelled
             label={t("파일 몇 개까지", "Up to how many files")}
             help={t("보호 경로가 있으면 하나라도 작은 변경이 아닙니다", "Never when a protected path is touched")}
@@ -140,6 +141,7 @@ function Rules() {
         <Button
           kind="pri"
           busy={busy}
+          disabled={!changed}
           onClick={() =>
             run(async () => {
               await call("settings.save", { settings: s });
@@ -154,7 +156,7 @@ function Rules() {
             })
           }
         >
-          {t("저장", "Save")}
+          {changed ? t("저장", "Save") : t("저장됨", "Saved")}
         </Button>
       </div>
       {open && <Doc start={open} onClose={() => setOpen(null)} />}

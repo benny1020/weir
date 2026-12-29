@@ -1,4 +1,5 @@
 import {
+  Fragment,
   type ButtonHTMLAttributes,
   type ReactNode,
   useEffect,
@@ -10,6 +11,7 @@ import {
 } from "react";
 import { call, closeToast, listen, useToasts } from "../lib/core";
 import type { Field as FieldDef, Json } from "../lib/types";
+import { said } from "../lib/said";
 import { t } from "../lib/words";
 import { Icon, type IconName } from "./icons";
 
@@ -99,11 +101,22 @@ export const Tabs = <T extends string>({
     ))}
   </div>
 );
-export const Labelled = ({ label, help, children }: { label: string; help?: ReactNode; children: ReactNode }) => (
-  <label className="field">
+export const Labelled = ({
+  label,
+  help,
+  error,
+  children,
+}: {
+  label: string;
+  help?: ReactNode;
+  /** What is wrong with what was typed. It takes the place of the help. */
+  error?: string;
+  children: ReactNode;
+}) => (
+  <label className={error ? "field wrong" : "field"}>
     {label}
     {children}
-    {help && <small>{help}</small>}
+    {error ? <small role="alert">{error}</small> : help && <small>{help}</small>}
   </label>
 );
 
@@ -278,7 +291,10 @@ export const Toasts = () => (
   <div className="toasts" aria-live="polite">
     {useToasts().map((x) => (
       <div key={x.id} className={x.kind}>
-        <span className="grow">{x.text}</span>
+        <span className="grow">
+          {x.text}
+          {x.more && <small title={x.more}>{x.more}</small>}
+        </span>
         {x.action && (
           <Button
             small
@@ -295,6 +311,76 @@ export const Toasts = () => (
     ))}
   </div>
 );
+/** Rarer choices behind one button, each with a line that says what it does. */
+export function Menu({
+  name,
+  disabled,
+  items,
+}: {
+  name: string;
+  disabled?: boolean;
+  items: { name: string; help: string; off?: boolean; run: () => void }[];
+}) {
+  const [open, setOpen] = useState(false),
+    box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector<HTMLElement>("[role=menuitem]:not(:disabled)")?.focus();
+    const away = (e: Event) => !box.current?.contains(e.target as Node) && setOpen(false);
+    window.addEventListener("pointerdown", away);
+    return () => window.removeEventListener("pointerdown", away);
+  }, [open]);
+  const key = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape" && open) {
+      e.stopPropagation();
+      setOpen(false);
+      box.current?.querySelector<HTMLElement>("button")?.focus();
+    }
+    const all = [...(box.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)") ?? [])],
+      by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (!open || !by) return;
+    e.preventDefault();
+    all[(all.indexOf(document.activeElement as HTMLElement) + by + all.length) % all.length]?.focus();
+  };
+  return (
+    <div ref={box} className="menu" onKeyDown={key}>
+      <Button disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {name}
+        <Icon name="down" size={14} />
+      </Button>
+      {open && (
+        <div role="menu" aria-label={name}>
+          {items.map((x) => (
+            <button
+              type="button"
+              role="menuitem"
+              key={x.name}
+              disabled={x.off}
+              onClick={() => {
+                setOpen(false);
+                x.run();
+              }}
+            >
+              <b>{x.name}</b>
+              <span className="sub">{x.help}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+/** A path that breaks after its folders and not in the middle of a name. */
+export const Path = ({ of }: { of: string }) => (
+  <span className="mono path">
+    {of.split(/(?<=\/)/).map((x, i) => (
+      <Fragment key={i}>
+        {i > 0 && <wbr />}
+        {x}
+      </Fragment>
+    ))}
+  </span>
+);
 export const Loading = () => (
   <div className="empty">
     <span className="spin" />
@@ -303,7 +389,7 @@ export const Loading = () => (
 export const Problem = ({ text }: { text: string }) => (
   <div className="empty">
     <h2>{t("불러오지 못했습니다", "Could not load this")}</h2>
-    <p>{text}</p>
+    <p>{said(text)}</p>
   </div>
 );
 export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => (

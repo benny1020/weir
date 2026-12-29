@@ -14,6 +14,14 @@ test("a person takes the demo from the first start to the end", async () => {
     // Nothing can be approved while a choice is open.
     assert.ok(await b(/고를 것 2개 남음/).isDisabled());
 
+    // The button leads to what is missing, and says so when a box is still empty.
+    await p.getByText("다르게 하기").first().click();
+    await p.getByText("어떻게 할지 적어야 승인할 수 있습니다").waitFor();
+    await b(/고를 것 2개 남음/).click({ force: true });
+    await until("the empty box is ready to be written in", () =>
+      p.evaluate(() => document.activeElement?.getAttribute("placeholder") === "어떻게 할지 적어 주세요"),
+    );
+
     // Talking proposes a change, and only the button makes it.
     await p.getByLabel("에이전트에게 말하기").fill("통계는 이번에 빼 주세요");
     await p.keyboard.press("Enter");
@@ -39,6 +47,12 @@ test("a person takes the demo from the first start to the end", async () => {
     for (const file of must) await p.getByRole("button", { name: new RegExp(file.replace(/[/.]/g, "\\$&")) }).click();
     await b("승인", { exact: false }).click();
     await until("the run ends", async () => (await call("runs.get", { id: 1 })).run.status === "done");
+
+    // The end says what came out, and where to go on.
+    const outcome = p.getByRole("region", { name: "결과" });
+    await outcome.getByText(/파일 \d개를 바꿨습니다/).waitFor();
+    await outcome.getByText("weir/1").waitFor();
+    await outcome.getByRole("button", { name: "내 레포지토리로 시작하기" }).waitFor();
 
     const record = await call("record", { run: 1 });
     assert.equal(record.filter((r) => r.what === "approve").length, 2);

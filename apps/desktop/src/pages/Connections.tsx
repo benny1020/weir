@@ -1,10 +1,11 @@
 // Settings, Model connections: how the agents of each tool get to their model.
 import { useState } from "react";
 import { LOGIN, TOOLS, type ToolInfo } from "../lib/access";
-import { call, refresh, toast, useAction, useCore } from "../lib/core";
+import { call, refresh, toast, useAction, useCore, wrong } from "../lib/core";
 import { freeId, slug } from "../lib/edit";
+import { explain, said } from "../lib/said";
 import type { Json } from "../lib/types";
-import { t } from "../lib/words";
+import { t, with_ } from "../lib/words";
 import { Button, Dialog, Labelled, Lines } from "../ui/parts";
 import { toolState } from "./Setup";
 
@@ -67,7 +68,9 @@ function Ways({
     run(async () => {
       await call("connections.use", { provider: tool.provider, id });
       refresh("connections.");
-      toast(t(`${tool.name} 에이전트가 이제 ${name}(으)로 일합니다`, `${tool.name} agents now use ${name}`));
+      toast(
+        t(`${tool.name} 에이전트가 이제 ${with_(name, "으로", "로")} 일합니다`, `${tool.name} agents now use ${name}`),
+      );
     });
   return (
     <section className="sect" aria-label={tool.name}>
@@ -159,8 +162,14 @@ function Choice({
           {t("고치기", "Edit")}
         </Button>
       )}
-      <Button small busy={busy} disabled={!test} onClick={ask}>
-        {t("시험", "Test")}
+      <Button
+        small
+        busy={busy}
+        disabled={!test}
+        title={t("모델에 짧게 물어봅니다. 비용이 조금 듭니다", "Asks the model something short. It costs a little")}
+        onClick={ask}
+      >
+        {t("연결 확인", "Test")}
       </Button>
       {(more || busy || result) && (
         <div className="under">
@@ -173,7 +182,7 @@ function Choice({
                 "sign-in": t("로그인이나 키를 받아 주지 않습니다. ", "The sign-in or the key is not accepted. "),
                 model: t("이 모델을 쓸 수 없습니다. ", "This model cannot be used. "),
                 quota: t("사용 한도를 다 썼습니다. ", "The limit is used up. "),
-              }[result.kind as string] ?? "") + result.error}
+              }[result.kind as string] ?? "") + said(result.error)}
             </div>
           )}
         </div>
@@ -202,8 +211,13 @@ function KeyDialog({
 }) {
   const [c, setC] = useState<Json>(old ?? { name: "", provider: tool.provider, base_url: "", models: {} }),
     [key, setKey] = useState(""),
-    [busy, run] = useAction(),
-    set = (k: string, v: Json) => setC({ ...c, [k]: v });
+    [bad, setBad] = useState(""),
+    // Only the address can be wrong in a way that is seen before it is used.
+    [busy, run] = useAction((e) => (/address/.test(e.message) ? setBad(e.message) : wrong(e))),
+    set = (k: string, v: Json) => {
+      setC({ ...c, [k]: v });
+      setBad("");
+    };
   const save = (use: boolean) =>
     run(async () => {
       const id = old?.id ?? freeId([...taken, LOGIN], slug(c.name) || tool.provider);
@@ -212,7 +226,10 @@ function KeyDialog({
       refresh("connections.");
       toast(
         use
-          ? t(`${tool.name} 에이전트가 이제 ${c.name}(으)로 일합니다`, `${tool.name} agents now use ${c.name}`)
+          ? t(
+              `${tool.name} 에이전트가 이제 ${with_(c.name, "으로", "로")} 일합니다`,
+              `${tool.name} agents now use ${c.name}`,
+            )
           : t("저장했습니다", "Saved"),
       );
       onClose();
@@ -242,7 +259,11 @@ function KeyDialog({
           onChange={(e) => setKey(e.target.value)}
         />
       </Labelled>
-      <Labelled label={t("엔드포인트 주소", "Endpoint")} help={t("비우면 공식 API", "The official API when empty")}>
+      <Labelled
+        label={t("엔드포인트 주소", "Endpoint")}
+        help={t("비우면 공식 API", "The official API when empty")}
+        error={bad && explain(bad).text}
+      >
         <input
           type="text"
           className="mono"

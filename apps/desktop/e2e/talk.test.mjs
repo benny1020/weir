@@ -195,6 +195,10 @@ test("the example of the Anthropic process can be played and talked about", asyn
     await p.getByText("14개 중 11개 완료, 3개 건너뜀").waitFor();
     // Built twice, because one finding was shown to be true.
     assert.equal(await p.locator(".tries").first().innerText(), "2번째");
+    // It is a long one: the map is at its end, and says how much is above.
+    const above = p.getByRole("button", { name: /^위에 스텝 \d+개$/ });
+    await above.click();
+    await p.waitForTimeout(400);
     await p.getByRole("button", { name: "개발자와 대화" }).click();
     await p.getByRole("button", { name: "무엇을 왜 바꿨나요?" }).click();
     await p.getByText("지적 검증에서 사실로 확인돼").waitFor();

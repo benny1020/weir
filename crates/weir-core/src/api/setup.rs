@@ -6,7 +6,7 @@ use anyhow::Result;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{P, tempdir};
+use super::P;
 use crate::engine::Core;
 use crate::ext::Extension;
 use crate::git;
@@ -127,7 +127,7 @@ impl Core {
         for id in ["development", "anthropic-process", "claude-code-team", "openai-harness"] {
             let Some((_, text)) = start.pipelines.iter().find(|x| x.0 == id) else { continue };
             self.ws.save_pipeline(id, &text.replacen("\ntriggers:", "\nrepository: any\ntriggers:", 1))?;
-            self.deploy(id)?;
+            self.deploy(id, true)?;
         }
         Ok(())
     }
@@ -142,7 +142,8 @@ impl Core {
         if ["github", "jira-ticket", "http-notify"].into_iter().all(there) {
             return Ok(());
         }
-        let tmp = tempdir()?;
+        // Not in the usual temporary folder: commands of agents may write there, and these run outside the sandbox.
+        let tmp = self.data.join("tmp").join(uuid::Uuid::now_v7().to_string());
         for (f, t) in EXTENSIONS {
             crate::ws::write(&tmp.join(f), t)?;
         }
@@ -211,7 +212,7 @@ impl Core {
             self.ws.save_pipeline(id, &yaml)?;
         }
         *self.demo.lock().unwrap_or_else(|e| e.into_inner()) = answers(start);
-        self.deploy(id)?;
+        self.deploy(id, true)?;
         self.start(&P(&json!({"pipeline": id, "request": script["request"], "title": script["title"]})))
     }
 }

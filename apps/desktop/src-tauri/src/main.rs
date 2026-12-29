@@ -51,6 +51,17 @@ async fn save_text(app: AppHandle, name: String, text: String) -> Result<bool, S
     Ok(true)
 }
 
+/// The window shows this app and nothing else, whatever is dropped on it or pressed in it.
+fn stay<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("stay")
+        .on_navigation(|_, url| {
+            let own =
+                matches!((url.scheme(), url.host_str()), ("tauri", Some("localhost")) | (_, Some("tauri.localhost")));
+            own || (cfg!(debug_assertions) && url.host_str() == Some("localhost"))
+        })
+        .build()
+}
+
 fn open() -> anyhow::Result<Arc<Core>> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("HOME is not set"))?);
     let at = |var: &str, usual: &str| std::env::var_os(var).map_or_else(|| home.join(usual), Into::into);
@@ -105,6 +116,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(stay())
         .setup(|app| {
             let core = tauri::async_runtime::block_on(async { open() })?;
             app.manage(core.clone());

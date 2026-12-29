@@ -112,7 +112,9 @@ steps: []
       X-API-Key: api_key
 ```
 
-`with.secrets`의 키에는 헤더 이름(`X-API-Key`)을, 값에는 미리 저장한 비밀값의 이름(`api_key`)을 적습니다. `core/http`는 비밀값을 하나라도 헤더로 보내면 리다이렉트를 따라가지 않습니다.
+`with.secrets`의 키에는 헤더 이름(`X-API-Key`)을, 값에는 미리 저장한 비밀값의 이름(`api_key`)을 적습니다. `core/http`는 비밀값을 하나라도 헤더로 보내면 리다이렉트를 따라가지 않습니다. 이때 주소는 `https://`로 시작해야 하고, 호스트는 값으로 만들지 않고 직접 적어야 합니다.
+
+`github/token`처럼 앞에 이름이 붙은 비밀값은 그 확장(`github`)만 쓸 수 있습니다. 모델 연결의 키는 여기서 아예 쓸 수 없습니다. 파이프라인이 비밀값을 어떤 곳에 처음 보내게 되면, 배포할 때 사람이 확인해야 합니다.
 
 ## 값
 
@@ -123,12 +125,12 @@ steps: []
 | `steps.<id>.output` | 산출물의 `title`, `conclusion`, `body`, `files`, `risks` 등, 또는 확장이 돌려준 값 |
 | `event.*` | 트리거가 보낸 값. 에이전트에게는 지시가 아닌 자료로 전달됩니다 |
 | `run.id`, `run.title`, `run.branch`, `run.triggered` | 이 실행 |
-| `change.small` | 파일 3개 이하(`weir.yml`의 `small_files`), 200줄 이하, 보호 경로 없음, 사람이 직접 시작함 |
+| `change.small` | 파일 3개 이하(`weir.yml`의 `small_files`), 200줄 이하, 보호 경로 없음, 줄 수를 셀 수 없는 파일 없음, 사람이 직접 시작함 |
 | `change.risk` | `low`, `medium`, `high`. `seats: risk`여도 트리거로 시작한 일은 늘 사람이 봅니다 |
 | `change.files`, `change.lines`, `change.protected` | 처음에는 조사한 목록으로, 코드를 쓴 뒤에는 실제 변경으로 계산합니다 |
 | `repository.commands.*`, `repository.github` | 레포지토리 설정 |
 
-작은 변경이라 건너뛰었는데 실제 변경이 더 크면, Weir가 건너뛴 스텝을 실행한 다음 이어 갑니다.
+작은 변경이라 건너뛰었는데 실제 변경이 더 크면, Weir가 건너뛴 스텝을 실행한 다음 이어 갑니다. 그 뒤 검사에 실패해 스스로 되돌아갈 때는 이미 받은 계획 승인을 다시 묻지 않습니다. 사람이 돌려보내면 다시 묻습니다.
 
 `repository: any`인 파이프라인은 직접 시작만 할 수 있습니다. 스케줄이나 티켓은 어느 레포지토리의 일인지 말해 줄 수 없기 때문입니다.
 
@@ -148,7 +150,7 @@ context:
   - { name: API, url: https://example.com/openapi.json }
 tools: [WebSearch]                 # 더 쓸 Claude Code 도구
 mcp:
-  jira: { command: npx, args: [-y, "@company/jira-mcp"], allow: [get_issue], secrets: { JIRA_TOKEN: JIRA_TOKEN } }
+  jira: { command: node, args: [/path/to/your/jira-mcp.mjs], allow: [get_issue], secrets: { JIRA_TOKEN: JIRA_TOKEN } }
 limits: { minutes: 30, cost_usd: 5 }
 harness:
   before: [npm ci]                 # 먼저 돌리고 결과를 에이전트에게 줍니다

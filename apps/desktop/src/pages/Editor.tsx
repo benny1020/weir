@@ -1,10 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { call, forget, go, keep, recall, refresh, saveText, toast, useAction, useCore, useKept } from "../lib/core";
+import {
+  call,
+  forget,
+  go,
+  keep,
+  recall,
+  refresh,
+  saveText,
+  toast,
+  useAction,
+  useCore,
+  useKept,
+  wrong,
+} from "../lib/core";
 import { useCrew } from "../lib/crew";
 import { addStep, freeId, hasStep, moveStep, removeStep, setStep, setTop } from "../lib/edit";
 import { kindOf } from "../lib/map";
+import { DeployDialog, Leaving } from "./Deploy";
 import { PickRepository } from "./Start";
-import type { AgentInfo, Entry, Extension, Issue, Json, Pipeline, Step } from "../lib/types";
+import type { AgentInfo, Entry, Extension, Issue, Json, Pipeline, Outside, Step } from "../lib/types";
+import { said } from "../lib/said";
 import { t, with_ } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { KIND_COLOR, KIND_ICON, makeLayout, PipelineMap, toSvg, triggerWord } from "../ui/Map";
@@ -33,9 +48,10 @@ function Editor({ id, data }: { id: string; data: Json }) {
   const [draft] = useState<{ text: string; from: string } | undefined>(() => recall(`pipeline ${id}`)),
     fits = draft?.from === data.text;
   const [text, setText] = useState<string>(draft && fits ? draft.text : data.text),
-    [checked, setChecked] = useState<{ pipeline: Pipeline | null; issues: Issue[] }>({
+    [checked, setChecked] = useState<{ pipeline: Pipeline | null; issues: Issue[]; reach?: Outside[] }>({
       pipeline: data.pipeline,
       issues: data.issues,
+      reach: data.reach,
     }),
     [past, setPast] = useState<string[]>(draft && !fits ? [draft.text] : []);
   const [view, setView] = useState<"map" | "yaml">("map"),
@@ -43,6 +59,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
     [adding, setAdding] = useState<{ after: string | null; at: { x: number; y: number } } | null>(null),
     [play, setPlay] = useState<number | null>(null),
     [test, setTest] = useState(false),
+    [asking, setAsking] = useState(false),
     [busy, run] = useAction();
   const crew = useCrew(),
     { data: ext } = useCore<{ extensions: Extension[] }>("extensions.list"),
@@ -63,7 +80,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
     const n = ++ask.current,
       timer = setTimeout(async () => {
         try {
-          const r = await call("pipelines.check", { text });
+          const r = await call("pipelines.check", { id, text });
           if (n !== ask.current) return;
           setChecked(r);
           if (r.pipeline) {
@@ -72,7 +89,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
             refresh("pipelines.");
           }
         } catch (e) {
-          toast((e as Error).message, "bad");
+          wrong(e as Error);
         }
       }, 220);
     return () => clearTimeout(timer);
@@ -94,7 +111,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
       if (left === last.current) return;
       const mine = { text: left, from: last.current };
       keep(`pipeline ${id}`, mine);
-      call("pipelines.check", { text: left })
+      call("pipelines.check", { id, text: left })
         .then(async (r) => {
           if (!r.pipeline)
             return toast(
@@ -108,7 +125,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
           if (recall(`pipeline ${id}`) === mine) forget(`pipeline ${id}`);
           refresh("pipelines.");
         })
-        .catch((e) => toast((e as Error).message, "bad"));
+        .catch(wrong);
     };
   }, [id]);
   const change = useCallback(
@@ -120,7 +137,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
           setText(next);
         }
       } catch (e) {
-        toast((e as Error).message, "bad");
+        wrong(e as Error);
       }
     },
     [text],
@@ -186,12 +203,28 @@ function Editor({ id, data }: { id: string; data: Json }) {
     setSel(nid);
     setAdding(null);
   };
-  const deploy = () =>
+  const leaving = (checked.reach ?? []).filter((r) => r.new && r.kind === "secret");
+  const deploy = (what = text, back?: number) =>
     run(async () => {
-      await call("pipelines.save", { id, text });
-      const r = await call("pipelines.deploy", { id });
+      const before = data.number ? { number: data.number as number, text: data.deployed as string } : undefined;
+      if (back) {
+        setPast((x) => [...x.slice(-60), latest.current]);
+        setText(what);
+      }
+      await call("pipelines.save", { id, text: what });
+      const r = await call("pipelines.deploy", { id, agreed: true }),
+        v = with_(`v${r.number}`, "으로", "로");
+      setAsking(false);
       refresh("pipelines.", "overview");
-      toast(t(`v${r.number}으로 배포했습니다. 새 실행부터 적용됩니다.`, `Deployed as v${r.number}. New runs use it.`));
+      if (back) return toast(t(`v${back}의 내용을 ${v} 배포했습니다`, `Deployed v${back} again, as v${r.number}`));
+      toast(
+        t(`${v} 배포했습니다. 새 실행부터 적용됩니다.`, `Deployed as v${r.number}. New runs use it.`),
+        "ok",
+        before && {
+          name: t(`${with_(`v${before.number}`, "으로", "로")} 되돌리기`, `Back to v${before.number}`),
+          run: () => void deploy(before.text, before.number),
+        },
+      );
     });
   return (
     <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -219,7 +252,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
             ]}
           />
           <Button kind="ghost" icon="history" onClick={() => go("history", id)}>
-            {t("이력", "History")}
+            {t("실행 이력", "Past runs")}
           </Button>
           <span className="grow" style={{ minWidth: 0, textAlign: "right" }}>
             {errors.length ? (
@@ -251,7 +284,8 @@ function Editor({ id, data }: { id: string; data: Json }) {
             kind="pri"
             busy={busy}
             disabled={!!errors.length || (!changed && data.number) || !steps.length}
-            onClick={deploy}
+            // The first version changes nothing for anybody, unless a secret leaves with it.
+            onClick={() => (data.number || leaving.length ? setAsking(true) : void deploy())}
           >
             {t("배포", "Deploy")}
           </Button>
@@ -381,7 +415,18 @@ function Editor({ id, data }: { id: string; data: Json }) {
           )}
         </aside>
       </div>
-      {test && <TestRun id={id} text={text} onClose={() => setTest(false)} />}
+      {test && <TestRun id={id} text={text} reach={leaving} onClose={() => setTest(false)} />}
+      {asking && p && (
+        <DeployDialog
+          number={data.number}
+          before={data.deployed}
+          now={p}
+          reach={leaving}
+          busy={busy}
+          onClose={() => setAsking(false)}
+          onDeploy={() => void deploy()}
+        />
+      )}
     </div>
   );
 }
@@ -630,7 +675,7 @@ function Yaml({
                   {t(`${i.line}줄`, `line ${i.line}`)}
                 </span>
               )}
-              <span>{i.message}</span>
+              <span>{said(i.message)}</span>
             </div>
           ))}
         </div>
@@ -708,17 +753,24 @@ function Inspector({
           </h2>
           <div className="sub">
             {what}
-            {step.lock
-              ? t(", 팀 표준이 잠금", ", locked by the team standard")
-              : inherited
-                ? t(", 팀 표준에서 옴", ", from the team standard")
-                : ""}
+            {inherited && !step.lock ? t(", 팀 표준에서 옴", ", from the team standard") : ""}
           </div>
         </div>
       </div>
+      {step.lock && (
+        <div className="note row" style={{ alignItems: "flex-start" }}>
+          <Icon name="lock" size={15} />
+          <span className="grow">
+            {t(
+              "팀 표준이 잠근 스텝입니다. 회색 칸은 여기서 바꿀 수 없고, 설정 폴더의 standards에서 표준을 고쳐야 바뀝니다.",
+              "The team standard locks this step. What is grey cannot be changed here, only in the standard itself, under standards in the settings folder.",
+            )}
+          </span>
+        </div>
+      )}
       {issues.map((x, k) => (
         <div key={k} className={`note ${x.error ? "bad" : "wait"}`}>
-          {x.message}
+          {said(x.message)}
         </div>
       ))}
       <Labelled label={t("이름", "Name")}>
@@ -1030,9 +1082,9 @@ function Inspector({
           )}
         </Block>
       )}
-      <details>
-        <summary style={{ cursor: "pointer", fontSize: 13, fontWeight: 600, color: "var(--ink2)" }}>
-          {t("더 보기", "More")}
+      <details className="more">
+        <summary>
+          <b>{t("세부 설정", "More settings")}</b>
         </summary>
         <div className="col" style={{ gap: 14, paddingTop: 12 }}>
           <Labelled
@@ -1160,7 +1212,7 @@ function Placed({
         <div className="col" style={{ padding: "4px 12px 14px", gap: 12 }}>
           {info && Number(v) < info.version && (
             <Button small onClick={() => onChange({ ...a, use: `${id}@${info.version}` })}>
-              {t(`v${info.version}으로 올리기`, `Move to v${info.version}`)}
+              {t(`${with_(`v${info.version}`, "으로", "로")} 올리기`, `Move to v${info.version}`)}
             </Button>
           )}
           <p className="sub">
@@ -1267,7 +1319,7 @@ function Whole({
       <div style={{ padding: 18 }}>
         {issues.map((x, k) => (
           <div key={k} className="note bad">
-            {x.message}
+            {said(x.message)}
           </div>
         ))}
       </div>
@@ -1286,7 +1338,7 @@ function Whole({
       </div>
       {issues.map((x, k) => (
         <div key={k} className={`note ${x.error ? "bad" : "wait"}`}>
-          {x.message}
+          {said(x.message)}
         </div>
       ))}
       <Labelled label={t("이름", "Name")}>
@@ -1366,7 +1418,7 @@ function Whole({
                     />
                     {t("켤 때 이미 있는 것도 시작", "Also start for what already exists")}
                   </label>
-                  {s?.error && <div className="note bad">{s.error}</div>}
+                  {s?.error && <div className="note bad">{said(s.error)}</div>}
                 </>
               )}
             </div>
@@ -1493,7 +1545,18 @@ function Whole({
   );
 }
 
-function TestRun({ id, text, onClose }: { id: string; text: string; onClose: () => void }) {
+function TestRun({
+  id,
+  text,
+  reach,
+  onClose,
+}: {
+  id: string;
+  text: string;
+  /** Secrets that go somewhere new. */
+  reach: Outside[];
+  onClose: () => void;
+}) {
   const [request, setRequest] = useState(""),
     [repository, setRepository] = useKept("start repository", ""),
     [busy, run] = useAction();
@@ -1510,6 +1573,7 @@ function TestRun({ id, text, onClose }: { id: string; text: string; onClose: () 
         <textarea rows={4} value={request} onChange={(e) => setRequest(e.target.value)} />
       </Labelled>
       {any && <PickRepository value={repository} onChange={setRepository} />}
+      <Leaving list={reach} />
       <div>
         <Button
           kind="pri"
@@ -1517,7 +1581,7 @@ function TestRun({ id, text, onClose }: { id: string; text: string; onClose: () 
           disabled={!request.trim() || (any && !repository)}
           onClick={() =>
             run(async () => {
-              const r = await call("runs.start", { pipeline: id, test: true, text, request, repository });
+              const r = await call("runs.start", { pipeline: id, test: true, text, request, repository, agreed: true });
               go("runs", r.run);
             })
           }

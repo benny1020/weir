@@ -188,27 +188,18 @@ impl Core {
         let (run, snap, _) = self.run(id)?;
         let base = run["base_sha"].as_str().context("this run has no code")?;
         let tree = run["worktree"].as_str().map(PathBuf::from).filter(|w| w.exists());
-        if let Some(tree) = &tree {
-            let look = git::Look::at(tree)?;
-            return Ok(match path {
+        let said = |look: git::Look| -> Result<Value> {
+            Ok(match path {
                 Some(f) => json!({"path": f, "diff": prompt::cut(&look.diff(base, Some(f))?, 600_000)}),
                 None => json!(look.changed(base)?),
-            });
+            })
+        };
+        if let Some(tree) = &tree {
+            return said(git::Look::at(tree)?);
         }
         // The checkout is gone once a run has ended, but its branch has every commit.
         let repo = snap.repository.as_ref().map(|r| expand(&r.path)).context("no repository")?;
-        let branch = format!("refs/heads/{}", text(&run["branch"]));
-        let plain = ["diff", "--no-renames", "--no-color"];
-        Ok(match path {
-            Some(f) => {
-                let d = git::git(&repo, &[&plain[..], &["-U6", base, &branch, "--", f]].concat())?;
-                json!({"path": f, "diff": prompt::cut(&d, 600_000)})
-            }
-            None => git::git(&repo, &[&plain[..], &["--numstat", "-z", base, &branch]].concat())?
-                .split('\0')
-                .filter_map(numstat)
-                .collect(),
-        })
+        said(git::Look::of(&repo, format!("refs/heads/{}", text(&run["branch"]))))
     }
 
     pub(super) fn start(&self, p: &P) -> Result<Value> {
@@ -254,7 +245,12 @@ impl Core {
                 Some(t) => t.to_string(),
                 None => self.ws.pipeline_text(id)?,
             };
-            return Ok((self.ws.snapshot(id, &yaml, true)?, 0));
+            let snap = self.ws.snapshot(id, &yaml, true)?;
+            // Nobody has deployed this text, so nobody may have looked at it either.
+            if !p.b("agreed") && self.sends_anew(&snap)? {
+                bail!("this pipeline sends a secret somewhere new. Look at it before you run it")
+            }
+            return Ok((snap, 0));
         }
         let d = self
             .db
@@ -341,11 +337,4 @@ fn tally(id: Value, rows: &[&Value]) -> Value {
         "minutes": minutes.get(minutes.len() / 2),
         "cost_usd": if done.is_empty() { 0.0 } else { cost / done.len() as f64 },
     })
-}
-
-/// One `git diff --numstat -z` entry: added, removed and path.
-fn numstat(line: &str) -> Option<Value> {
-    let mut f = line.splitn(3, '\t');
-    let (a, r, p) = (f.next()?, f.next()?, f.next()?);
-    Some(json!({"path": p, "added": a.parse::<u32>().unwrap_or(0), "removed": r.parse::<u32>().unwrap_or(0)}))
 }

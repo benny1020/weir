@@ -168,6 +168,14 @@ pub fn preview(ws: &Workspace, body: &[u8]) -> Result<Value> {
         Some(r) if r == crate::ws::ANY || ws.repository(r).is_ok() => "here",
         Some(_) => "missing",
     };
+    // With the agents that come along, or else the ones that are here.
+    let mut reach = ws.reach_with(&full, &|uses| {
+        let (a, v) = at(uses);
+        let v = v?;
+        let brought = files.get(&format!("agents/{a}/{v}.yml")).cloned();
+        parse::<Agent>(&brought.or_else(|| ws.agent_text(a, v).ok())?).ok()
+    });
+    crate::reach::compare(&mut reach, &[]);
     let rules: Vec<Value> = files
         .keys()
         .filter(|k| k.starts_with("rules/"))
@@ -189,6 +197,7 @@ pub fn preview(ws: &Workspace, body: &[u8]) -> Result<Value> {
         "standard": std,
         "repository": {"name": full.repository, "state": repository, "choices": ws.repositories()},
         "rules": rules,
+        "reach": reach,
         "taken": ws.pipelines(),
     }))
 }

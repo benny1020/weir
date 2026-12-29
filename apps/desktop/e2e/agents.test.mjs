@@ -81,14 +81,14 @@ test("a new agent gets its own context, tools and MCP server", async () => {
     await p.getByText("세부 설정").click();
     await b("연결", { exact: true }).click();
     await p.getByLabel("이름", { exact: true }).last().fill("jira");
-    await p.getByLabel("명령이나 주소").fill("npx -y @company/jira-mcp");
+    await p.getByLabel("명령이나 주소").fill("npx -y my-jira-mcp");
     await p.getByRole("button", { name: "연결", exact: true }).last().click();
     await p.getByLabel(/^쓸 수 있는 도구/).fill("get_issue");
     await p.getByLabel(/^쓸 수 있는 도구/).blur();
     await b(/v2 저장/).click();
     const { agent } = await until("it is saved", () => call("agents.get", { id: "a11y-reviewer", version: 2 }));
     assert.equal(agent.context[0].text, "An order is never called a purchase.");
-    assert.deepEqual(agent.mcp.jira, { command: "npx", args: ["-y", "@company/jira-mcp"], allow: ["get_issue"] });
+    assert.deepEqual(agent.mcp.jira, { command: "npx", args: ["-y", "my-jira-mcp"], allow: ["get_issue"] });
 
     // The words are in what it will be told.
     await b("저장됨").waitFor();
@@ -108,13 +108,23 @@ test("what is typed can be saved with the next press", async () => {
     await w.go("/agents/architect");
     const words = p.getByLabel("지침", { exact: true });
     await words.press("Meta+ArrowDown");
+    await p.getByLabel("에이전트 이름").fill("설계 담당");
+    await words.press("Meta+ArrowDown");
     await words.pressSequentially("새 규칙 하나.\n그리고 ", { delay: 5 });
     // The button is ready while the cursor is still in the text, and the text stays as it was typed.
     const save = p.getByRole("button", { name: "v2 저장" });
     await save.waitFor();
     assert.ok((await words.inputValue()).endsWith("새 규칙 하나.\n그리고 "));
+    // Somebody looks at another agent first. The list says that something was left behind.
+    await p
+      .getByRole("button", { name: /^개 개발자|^개발자|개발자/ })
+      .first()
+      .click();
+    await p.getByText("저장 안 됨").waitFor();
+    await w.go("/agents/architect");
     await save.click();
     const { agent } = await until("it is saved", () => call("agents.get", { id: "architect", version: 2 }));
+    assert.equal(agent.name, "설계 담당");
     assert.match(agent.instructions, /새 규칙 하나\.\n그리고\n$/);
     assert.deepEqual(w.problems, []);
   } finally {

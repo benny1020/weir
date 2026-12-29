@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { call, go, pickFolder, refresh, toast, useAction, useCore } from "../lib/core";
 import type { Entry, Extension, Json } from "../lib/types";
-import { t } from "../lib/words";
+import { said } from "../lib/said";
+import { t, with_ } from "../lib/words";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, Dialog, Form, Labelled, Loading, Seg } from "../ui/parts";
 
@@ -110,7 +111,7 @@ export function ExtensionsPage({ name }: { name?: string }) {
               <div key={b.dir} className="note bad" style={{ marginBottom: 12 }}>
                 <b className="mono">{b.dir}</b>
                 <br />
-                {b.error}
+                {said(b.error)}
               </div>
             ))}
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(218px, 1fr))", gap: 12 }}>
@@ -243,7 +244,7 @@ function Detail({ e, x }: { e: Entry; x: Extension | null }) {
                 </div>
               ) : (
                 <div className="note bad" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-                  {out.error}
+                  {said(out.error)}
                 </div>
               ))}
           </section>
@@ -291,6 +292,7 @@ const Declared = ({ x }: { x: Extension }) => (
     <h3>{t("확장이 밝힌 내용", "What the extension says it uses")}</h3>
     <div className="card">
       {[
+        [t("시작하는 명령", "Started with"), [x.run ?? ""].flat().join(" ")],
         [t("인터넷", "Internet"), x.permissions.network.join(", ")],
         [t("비밀값", "Secrets"), x.permissions.secrets.join(", ")],
         [t("이 컴퓨터의 명령", "Commands here"), (x.permissions.commands ?? []).join(", ")],
@@ -429,7 +431,7 @@ function Checks({ x }: { x: Extension }) {
               refresh("extensions.", "pipelines.");
               toast(
                 t(
-                  `${r.title} ${r.version}을 설치했습니다. 이제 배포한 파이프라인에서 쓸 수 있습니다.`,
+                  `${r.title} ${with_(r.version, "을", "를")} 설치했습니다. 이제 배포한 파이프라인에서 쓸 수 있습니다.`,
                   `Installed ${r.title} ${r.version}. Deployed pipelines can use it now.`,
                 ),
               );

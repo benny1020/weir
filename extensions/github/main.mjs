@@ -1,13 +1,10 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { extension, retry, Wait } from "./weir.mjs";
 
 /** Always an argument list, never a shell, so a title cannot become a command. */
-const run = (command, args, cwd) =>
+const run = (command, args, cwd, input = "") =>
   new Promise((resolve, reject) => {
-    execFile(
+    const child = execFile(
       command,
       args,
       {
@@ -28,8 +25,11 @@ const run = (command, args, cwd) =>
         reject(/timeout|timed out|connection|could not resolve|502|503/i.test(text) ? retry(text) : new Error(text));
       },
     );
+    // It may be done before it has read all of it.
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
   });
-const gh = (args, cwd) => run("gh", args, cwd);
+const gh = (args, cwd, input) => run("gh", args, cwd, input);
 const PR = "number,url,state,isDraft,headRefOid,mergeStateStatus,reviewDecision";
 const find = async (dir, branch) =>
   JSON.parse(await gh(["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", PR], dir))[0];
@@ -93,38 +93,19 @@ extension({
       ],
       r.dir,
     );
-    const folder = await mkdtemp(join(tmpdir(), "weir-pr-"));
-    try {
-      const file = join(folder, "body.md");
-      await writeFile(file, `${report}\n\n---\nMade with Weir\n`);
-      let pr = await find(r.dir, r.branch);
-      if (pr && pr.state === "OPEN") {
-        log(`Updating pull request ${pr.number}`);
-        await gh(["pr", "edit", String(pr.number), "--title", title, "--body-file", file], r.dir);
-      } else {
-        await gh(
-          [
-            "pr",
-            "create",
-            "--head",
-            r.branch,
-            "--base",
-            r.base,
-            "--title",
-            title,
-            "--body-file",
-            file,
-            ...(config.draft ? ["--draft"] : []),
-          ],
-          r.dir,
-        );
-        pr = await find(r.dir, r.branch);
-      }
-      log(pr.url);
-      return { output: { number: pr.number, url: pr.url } };
-    } finally {
-      await rm(folder, { recursive: true, force: true });
+    // Handed over and not put into a file, where a command of an agent could change it on the way.
+    const body = `${report}\n\n---\nMade with Weir\n`;
+    let pr = await find(r.dir, r.branch);
+    if (pr && pr.state === "OPEN") {
+      log(`Updating pull request ${pr.number}`);
+      await gh(["pr", "edit", String(pr.number), "--title", title, "--body-file", "-"], r.dir, body);
+    } else {
+      const about = ["--head", r.branch, "--base", r.base, "--title", title, "--body-file", "-"];
+      await gh(["pr", "create", ...about, ...(config.draft ? ["--draft"] : [])], r.dir, body);
+      pr = await find(r.dir, r.branch);
     }
+    log(pr.url);
+    return { output: { number: pr.number, url: pr.url } };
   },
 
   async "run:checks"({ config, run: r, dry_run }) {
@@ -175,6 +156,8 @@ extension({
     if (pr.isDraft) await gh(["pr", "ready", String(pr.number)], r.dir);
     if (pr.reviewDecision === "REVIEW_REQUIRED") return new Wait(300, "Waiting for a review on GitHub");
     if (pr.reviewDecision === "CHANGES_REQUESTED") throw new Error("a reviewer asked for changes on GitHub");
+    if (!["squash", "merge", "rebase"].includes(config.method))
+      throw new Error("the way to merge is squash, merge or rebase");
     try {
       // GitHub refuses when the branch has moved past the approved commit.
       await gh(["pr", "merge", String(pr.number), `--${config.method}`, "--match-head-commit", sha], r.dir);

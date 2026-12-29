@@ -595,23 +595,29 @@ pub enum Provider {
 }
 
 impl Connection {
-    /// A key may only travel encrypted, or stay on this computer.
     pub fn address_problem(&self) -> Option<&'static str> {
-        let (safe, rest) = match (self.base_url.strip_prefix("https://"), self.base_url.strip_prefix("http://")) {
-            _ if self.base_url.is_empty() => return None,
-            (Some(rest), _) => (true, rest),
-            (_, Some(rest)) => (false, rest),
-            _ => return Some("the address has to start with https://"),
-        };
-        let place = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
-        // `http://localhost@example.com` goes to example.com.
-        if place.is_empty() || place.contains('@') {
-            return Some("this is not a usable address");
-        }
-        let (host, port) = place.rsplit_once(':').unwrap_or((place, "80"));
-        let here = ["127.0.0.1", "localhost"].contains(&host) && port.parse::<u16>().is_ok();
-        (!safe && !here).then_some("the address has to start with https://")
+        if self.base_url.is_empty() { None } else { address_problem(&self.base_url) }
     }
+}
+/// Why nothing secret can be sent there. It may only travel encrypted, or stay on this computer.
+pub fn address_problem(url: &str) -> Option<&'static str> {
+    let (safe, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+        (Some(rest), _) => (true, rest),
+        (_, Some(rest)) => (false, rest),
+        _ => return Some("the address has to start with https://"),
+    };
+    let place = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    // A value could come from an issue or from a model.
+    if place.contains("${{") {
+        return Some("a secret only goes to a place that is written out, not to one that comes from a value");
+    }
+    // `http://localhost@example.com` goes to example.com.
+    if place.is_empty() || place.contains('@') {
+        return Some("this is not a usable address");
+    }
+    let (host, port) = place.rsplit_once(':').unwrap_or((place, "80"));
+    let here = ["127.0.0.1", "localhost"].contains(&host) && port.parse::<u16>().is_ok();
+    (!safe && !here).then_some("the address has to start with https://")
 }
 
 /// Text in an extension's manifest: one text, or one for each language (`{ en: …, ko: … }`).

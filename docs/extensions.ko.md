@@ -62,7 +62,7 @@ permissions:
 ```
 
 - 종류는 `triggers`, `steps`, `notifiers`, `runners`이고 한 확장에 여러 개를 넣어도 됩니다.
-- 설정 타입: `string`, `text`(여러 줄), `number`, `boolean`, `list`, `object`, `secret`. `enum`을 적으면 고르는 칸이 됩니다. `secret`은 저장한 비밀값의 **이름**을 고르게 하고, 확장에는 값을 넘깁니다.
+- 설정 타입: `string`, `text`(여러 줄), `number`, `boolean`, `list`, `object`, `secret`. `enum`을 적으면 고르는 칸이 됩니다. `secret`은 저장한 비밀값의 **이름**을 고르게 하고, 확장에는 값을 넘깁니다. 확장은 자기 비밀값과 주인 없는 비밀값만 쓸 수 있고, 다른 확장의 것이나 모델 연결의 키는 쓸 수 없습니다.
 - `title`, `description`, `help`는 `{ ko: …, en: … }`로 두 언어를 적을 수 있습니다.
 - 파이프라인에서는 `deploy-event/failed@1`처럼 **이름/id@주 버전**으로 씁니다. 쓰는 쪽을 깨는 변경이면 주 버전을 올리세요.
 

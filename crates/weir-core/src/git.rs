@@ -1,7 +1,9 @@
 //! Git, always called with an argument list and never through a shell.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result, bail};
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -14,6 +16,19 @@ pub(crate) fn pin(dir: &Path) -> PathBuf {
     let mut p = dir.as_os_str().to_owned();
     p.push(".gitdir");
     p.into()
+}
+
+/// Beside a run's checkout as well: what a check is given to read. Its commands cannot write there.
+pub(crate) fn given(dir: &Path) -> PathBuf {
+    let mut p = dir.as_os_str().to_owned();
+    p.push(".given");
+    p.into()
+}
+/// Where the commits of a run's checkout are: the `.git` of the repository.
+pub(crate) fn store(dir: &Path) -> Option<PathBuf> {
+    let own = PathBuf::from(std::fs::read_to_string(pin(dir)).ok()?.trim());
+    let common = std::fs::read_to_string(own.join("commondir")).map_or(own.clone(), |c| own.join(c.trim()));
+    common.canonicalize().ok()
 }
 
 pub fn git(dir: &Path, args: &[&str]) -> Result<String> {
@@ -41,7 +56,8 @@ fn with_index(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String>
         .context("git is not installed")?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        bail!("git {}: {}", args.first().unwrap_or(&""), err.trim().lines().last().unwrap_or("failed"));
+        let what = args.iter().find(|a| !a.starts_with('-')).unwrap_or(&"");
+        bail!("git {what}: {}", err.trim().lines().last().unwrap_or("failed"));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_string())
 }
@@ -78,10 +94,17 @@ pub fn branch(run: i64, title: &str) -> String {
     if !slug.contains(|c: char| c.is_ascii_alphabetic()) { format!("weir/{run}") } else { format!("weir/{run}-{slug}") }
 }
 
+/// Whether a branch can be called that. The name comes from a file that others may have written, and must not become an
+/// option or a second ref.
+pub fn is_branch(name: &str) -> bool {
+    !name.starts_with('-') && git(Path::new("/"), &["check-ref-format", &format!("refs/heads/{name}")]).is_ok()
+}
+
 /// Gets the newest state of a branch from the remote, if there is one. False when that could not be reached.
 pub fn fetch(repo: &Path, name: &str) -> bool {
     let remote = git(repo, &["remote"]).unwrap_or_default();
-    !remote.lines().any(|r| r == "origin") || git(repo, &["fetch", "--quiet", "origin", name]).is_ok()
+    let get = || git(repo, &["fetch", "--quiet", "origin", &format!("refs/heads/{name}")]);
+    !remote.lines().any(|r| r == "origin") || (is_branch(name) && get().is_ok())
 }
 
 /// The commit a run starts from: the remote's copy of the base branch when there is one.
@@ -127,12 +150,13 @@ pub fn on_no_branch(dir: &Path) -> bool {
 pub fn remove_worktree(repo: &Path, dir: &Path) {
     let _ = git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]);
     let _ = std::fs::remove_file(pin(dir));
+    let _ = std::fs::remove_dir_all(given(dir));
 }
 
-/// Back to exactly how the tree was at `sha`, dropping whatever a stopped step left.
+/// Back to exactly how the tree was at `sha`, dropping whatever a stopped step left, repositories of its own too.
 pub fn reset(dir: &Path, sha: &str) -> Result<()> {
     git(dir, &["reset", "--hard", "--quiet", sha])?;
-    git(dir, &["clean", "-fdq"]).map(drop)
+    git(dir, &["clean", "-ffdq"]).map(drop)
 }
 
 /// Whether all of `work` is in `base` already, however it got there: merged, squashed or picked.
@@ -185,13 +209,36 @@ pub struct Changed {
     pub added: u32,
     pub removed: u32,
     pub kind: String,
+    /// It has no lines, so nobody can say how much of it changed, or see what.
+    pub binary: bool,
 }
 
-/// Reads a checkout through a copy of its index. Git locks the real one while somebody writes, and looking
-/// at a run must never get in the way of the run.
+/// Only what the two sides have in them decides what a diff says, and no program from somebody's settings.
+const PLAIN: [&str; 5] = ["diff", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv"];
+
+/// Whether this Git can take attributes from a commit. It can since 2.41, and a Mac may still have 2.39.
+fn takes_attributes() -> bool {
+    static CAN: OnceLock<bool> = OnceLock::new();
+    *CAN.get_or_init(|| {
+        let v = git(Path::new("/"), &["version"]).unwrap_or_default();
+        let mut n = v.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<u32>().ok());
+        (n.next().unwrap_or(0), n.next().unwrap_or(0)) >= (2, 41)
+    })
+}
+
+/// What changed in a checkout, or on a branch.
+///
+/// A line in `.gitattributes` can call any file binary, and then Git neither counts nor shows what is in it. An agent
+/// could hide its work like that. So attributes are taken from the commit it began with, and where Git still says that
+/// a file has no lines, the file itself is looked at.
+///
+/// A checkout is read through a copy of its index. Git locks the real one while somebody writes, and looking at a run
+/// must never get in the way of the run.
 pub struct Look<'a> {
     dir: &'a Path,
-    index: tempfile::TempPath,
+    index: Option<tempfile::TempPath>,
+    /// A branch or a commit, when there is no checkout any more.
+    to: Option<String>,
 }
 impl<'a> Look<'a> {
     pub fn at(dir: &'a Path) -> Result<Self> {
@@ -203,19 +250,33 @@ impl<'a> Look<'a> {
         if std::fs::copy(&real, &index).is_err() {
             std::fs::remove_file(&index)?
         }
-        let look = Look { dir, index };
+        let look = Look { dir, index: Some(index), to: None };
         // New files count as well.
         look.git(&["add", "-A", "-N"])?;
         Ok(look)
     }
+    pub fn of(repo: &'a Path, to: String) -> Self {
+        Look { dir: repo, index: None, to: Some(to) }
+    }
     fn git(&self, args: &[&str]) -> Result<String> {
-        with_index(self.dir, Some(&self.index), args)
+        with_index(self.dir, self.index.as_deref(), args)
+    }
+    fn compare(&self, from: &str, how: &[&str], paths: &[&str]) -> Result<String> {
+        let source = format!("--attr-source={from}");
+        let mut args: Vec<&str> = if takes_attributes() { vec![&source] } else { vec![] };
+        args.extend(PLAIN);
+        args.extend(how);
+        args.push(from);
+        args.extend(self.to.as_deref());
+        args.push("--");
+        args.extend(paths);
+        self.git(&args)
     }
 
-    /// Files that differ between `from` and the checkout.
+    /// Files that differ between `from` and now.
     pub fn changed(&self, from: &str) -> Result<Vec<Changed>> {
-        let kinds = self.git(&["diff", "--no-renames", "--name-status", "-z", from])?;
-        let mut kinds_of = std::collections::HashMap::new();
+        let kinds = self.compare(from, &["--name-status", "-z"], &[])?;
+        let mut kinds_of = HashMap::new();
         let mut it = kinds.split('\0');
         while let (Some(k), Some(p)) = (it.next(), it.next()) {
             let kind = match k {
@@ -225,27 +286,66 @@ impl<'a> Look<'a> {
             };
             kinds_of.insert(p.to_string(), kind);
         }
-        let counts = self.git(&["diff", "--no-renames", "--numstat", "-z", from])?;
-        let entries = counts.split('\0').filter_map(|l| {
+        let counts = self.compare(from, &["--numstat", "-z"], &[])?;
+        let mut out = vec![];
+        for l in counts.split('\0') {
             let mut f = l.splitn(3, '\t');
-            let (a, r, p) = (f.next()?, f.next()?, f.next()?);
-            Some(Changed {
-                path: p.into(),
-                added: a.parse().unwrap_or(0),
-                removed: r.parse().unwrap_or(0),
-                kind: kinds_of.get(p).copied().unwrap_or("modify").into(),
-            })
-        });
-        Ok(entries.collect())
+            let (Some(a), Some(r), Some(p)) = (f.next(), f.next(), f.next()) else { continue };
+            let (added, removed, binary) = match (a.parse(), r.parse()) {
+                (Ok(a), Ok(r)) => (a, r, false),
+                _ if self.has_no_lines(from, p) => (0, 0, true),
+                _ => {
+                    let (a, r) = self.count(from, p)?;
+                    (a, r, false)
+                }
+            };
+            let kind = kinds_of.get(p).copied().unwrap_or("modify").into();
+            out.push(Changed { path: p.into(), added, removed, kind, binary });
+        }
+        Ok(out)
     }
 
     /// What changed since `from`, in one file or in all of them.
     pub fn diff(&self, from: &str, path: Option<&str>) -> Result<String> {
-        let mut args = vec!["diff", "--no-renames", "--no-color", "-U6", from];
         if let Some(p) = path {
-            args.extend(["--", p])
+            let how: &[&str] = if self.has_no_lines(from, p) { &["-U6"] } else { &["--text", "-U6"] };
+            return self.compare(from, how, &[&format!(":(literal){p}")]);
         }
-        self.git(&args)
+        let odd: Vec<String> = self.changed(from)?.into_iter().filter(|c| c.binary).map(|c| c.path).collect();
+        let not: Vec<String> = odd.iter().map(|p| format!(":(exclude,literal){p}")).collect();
+        let paths: Vec<&str> = [":(top)"].into_iter().chain(not.iter().map(String::as_str)).collect();
+        let mut out = vec![self.compare(from, &["--text", "-U6"], &paths)?];
+        for p in &odd {
+            out.push(self.diff(from, Some(p))?)
+        }
+        Ok(out.join("\n").trim_matches('\n').to_string())
+    }
+
+    /// The lines that are new in a file. From its contents, so nothing about the file can hide them.
+    pub fn new_lines(&self, from: &str, path: &str) -> Vec<String> {
+        let before = show(self.dir, from, path).unwrap_or_default();
+        let known: HashSet<&str> = before.lines().collect();
+        self.now(path).lines().filter(|l| !known.contains(l)).map(String::from).collect()
+    }
+
+    fn now(&self, path: &str) -> String {
+        match &self.to {
+            Some(to) => show(self.dir, to, path).unwrap_or_default(),
+            None => inside(self.dir, path)
+                .and_then(|p| std::fs::read(p).ok())
+                .map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned()),
+        }
+    }
+    /// As Git itself tells it when no attribute says anything.
+    fn has_no_lines(&self, from: &str, path: &str) -> bool {
+        let odd = |t: &str| t.bytes().take(8000).any(|b| b == 0);
+        odd(&self.now(path)) || show(self.dir, from, path).is_some_and(|t| odd(&t))
+    }
+    fn count(&self, from: &str, path: &str) -> Result<(u32, u32)> {
+        let diff = self.compare(from, &["--text", "-U0"], &[&format!(":(literal){path}")])?;
+        let lines: Vec<&str> = diff.lines().skip_while(|l| !l.starts_with("@@")).collect();
+        let with = |c: char| lines.iter().filter(|l| l.starts_with(c)).count() as u32;
+        Ok((with('+'), with('-')))
     }
 }
 
@@ -367,6 +467,52 @@ mod tests {
         assert_eq!(std::fs::read_to_string(tree.join("a.txt")).unwrap(), "one\n");
         assert_eq!(head(d.path()).unwrap(), sha, "the user's own checkout moved");
         assert!(base(d.path(), "nope").is_err());
+    }
+
+    /// A line in `.gitattributes` would call the file binary, and then there was nothing to count or to see.
+    #[test]
+    fn attributes_cannot_hide_a_change() {
+        let d = repo();
+        let sha = head(d.path()).unwrap();
+        let long: String = (0..500).map(|i| format!("line {i}\n")).collect();
+        for hide in ["*.js -diff", "*.js binary", "* -diff", "*.js diff=x"] {
+            std::fs::write(d.path().join(".gitattributes"), format!("{hide}\n")).unwrap();
+            std::fs::write(d.path().join("a.js"), format!("{long}let hidden = 1;\n")).unwrap();
+            std::fs::write(d.path().join("a.png"), b"\x89PNG\0\0").unwrap();
+            let look = Look::at(d.path()).unwrap();
+            let all = look.changed(&sha).unwrap();
+            let of = |p: &str| all.iter().find(|c| c.path == p).unwrap();
+            assert_eq!((of("a.js").added, of("a.js").binary), (501, false), "{hide}");
+            assert!(of("a.png").binary, "{hide}");
+            assert_eq!(look.count(&sha, "a.js").unwrap(), (501, 0), "{hide}: without --attr-source");
+            for shown in [Some("a.js"), None].map(|p| look.diff(&sha, p).unwrap()) {
+                assert!(shown.contains("+let hidden = 1;"), "{hide}: {shown}");
+            }
+            assert!(look.diff(&sha, None).unwrap().contains("a.png"), "{hide}");
+            assert!(look.new_lines(&sha, "a.js").contains(&"let hidden = 1;".to_string()));
+        }
+        // The same on a branch without a checkout, however the user's own folder is set up.
+        let new = commit_all(d.path(), "hidden").unwrap();
+        let past = Look::of(d.path(), new);
+        assert_eq!(past.changed(&sha).unwrap().iter().find(|c| c.path == "a.js").unwrap().added, 501);
+        assert!(past.diff(&sha, Some("a.js")).unwrap().contains("+let hidden = 1;"));
+    }
+
+    #[test]
+    fn the_name_of_a_branch_cannot_be_an_option() {
+        for ok in ["main", "release/1.2", "기능"] {
+            assert!(is_branch(ok), "{ok}");
+        }
+        for bad in ["--upload-pack=touch x", "-x", "a:b", "a b", "a..b", ""] {
+            assert!(!is_branch(bad), "{bad}");
+        }
+        let (d, far) = (repo(), repo());
+        git(d.path(), &["remote", "add", "origin", &far.path().to_string_lossy()]).unwrap();
+        assert!(fetch(d.path(), "main") && find(d.path(), "refs/remotes/origin/main").is_some());
+        let mark = d.path().join("ran");
+        let evil = format!("--upload-pack=touch {}; git-upload-pack", mark.display());
+        assert!(!fetch(d.path(), &evil) && base(d.path(), &evil).is_err());
+        assert!(!mark.exists(), "the name of a branch started a program");
     }
 
     #[test]

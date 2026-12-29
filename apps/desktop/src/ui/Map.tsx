@@ -120,37 +120,42 @@ export function PipelineMap({
 }: MapProps) {
   const run = !!marks,
     box = useRef<HTMLDivElement>(null),
-    [size, setSize] = useState({ w: 0, h: 0 });
+    [size, setSize] = useState({ w: 0, h: 0 }),
+    [whole, setWhole] = useState(false);
+  // The names have to stay readable. What does not fit then follows the step that is looked at.
+  const least = still ? 0.25 : whole ? 0.3 : run ? 0.9 : 0.85;
   // Of all the ways to fold it, take the one that can be drawn largest in this window.
   const l = useMemo(() => {
     if (still) steps = steps.map((s) => ({ ...s, group: undefined }));
     let best = makeLayout(steps, triggers, crew, still ? 12 : undefined, run);
     if (!size.w) return best;
     const scale = (x: Layout) => Math.min(1, (size.w - 20) / x.width, (size.h - (still ? 10 : 60)) / x.height);
-    for (const fold of still ? [7, 5, 4] : [5, 4, 3]) {
-      const x = makeLayout(steps, triggers, crew, fold, run);
-      if (scale(x) > scale(best) * 1.04) best = x;
-    }
-    return best;
-  }, [steps, triggers, crew, size, still, run]);
+    const all = [best, ...(still ? [7, 5, 4] : [5, 4, 3, 2]).map((n) => makeLayout(steps, triggers, crew, n, run))];
+    for (const x of all) if (scale(x) > scale(best) * 1.04) best = x;
+    if (scale(best) >= least) return best;
+    // Not all of it can be seen at once. Then it should at least be no wider than the window.
+    const fits = all.filter((x) => x.width * least <= size.w - 12);
+    return fits.length
+      ? fits.reduce((a, b) => (b.height < a.height ? b : a))
+      : all.reduce((a, b) => (b.width < a.width ? b : a));
+  }, [steps, triggers, crew, size, still, run, least]);
   const world = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ x: 12, y: 8, k: 1 }),
-    [glide, setGlide] = useState(false),
-    [whole, setWhole] = useState(false);
+    [glide, setGlide] = useState(false);
   const v = useRef(view);
   v.current = view;
   const touched = useRef(false);
-  // In a run the names have to stay readable. What does not fit then follows the step that is looked at.
   const [reached, setReached] = useState<string>();
-  useEffect(() => setReached(undefined), [focus]);
-  const eye = run && !whole ? l.nodes.find((n) => n.id === (reached ?? focus)) : undefined,
-    least = still ? 0.25 : run && !whole ? 0.76 : 0.42;
+  useEffect(() => setReached(undefined), [focus, selected]);
+  const eye = still || whole ? undefined : l.nodes.find((n) => n.id === (reached ?? focus ?? selected));
   const fit = useCallback(() => {
     const b = box.current;
     if (!b || !b.clientWidth) return;
     const w = b.clientWidth,
       h = b.clientHeight - (still ? 10 : 60),
-      k = Math.min(1, Math.max(least, Math.min((w - 20) / l.width, h / l.height)));
+      wide = (w - 20) / l.width,
+      // A little smaller is better than an edge that is cut off.
+      k = Math.min(1, Math.max(Math.min(least, Math.max(wide, least * 0.8)), Math.min(wide, h / l.height)));
     // In the middle when it fits, and otherwise as far as it takes to have this step in sight.
     const along = (size: number, room: number, from: number, long: number, now: number, first: number) => {
       if (size * k <= room) return first;
@@ -290,6 +295,34 @@ export function PipelineMap({
         left: Math.max(8, Math.min(x * view.k + view.x + 14, (box.current?.clientWidth ?? 900) - 280)),
         top: Math.max(8, Math.min(y * view.k + view.y + 14, (box.current?.clientHeight ?? 700) - 392)),
       }))}
+      {!still &&
+        (["up", "down"] as const).map((way) => {
+          const out = l.nodes.filter((n) =>
+            way === "up" ? (n.y + n.h) * view.k + view.y < 12 : n.y * view.k + view.y > size.h - 60,
+          );
+          // The nearest one is brought into the middle, and with it those around it.
+          const next = way === "up" ? out.at(-1) : out[0];
+          return (
+            size.h > 0 &&
+            next && (
+              <button
+                type="button"
+                key={way}
+                className={`beyond ${way}`}
+                onClick={() => {
+                  touched.current = false;
+                  setGlide(true);
+                  setReached(next.id);
+                }}
+              >
+                <Icon name="down" size={13} width={2.25} />
+                {way === "up"
+                  ? t(`위에 스텝 ${out.length}개`, `${out.length} more above`)
+                  : t(`아래에 스텝 ${out.length}개`, `${out.length} more below`)}
+              </button>
+            )
+          );
+        })}
       {!still && (
         <div className="map-tools left">
           <Button small kind="ghost" icon="minus" name={t("작게", "Smaller")} onClick={() => zoom(1 / 1.15)} />
@@ -299,14 +332,14 @@ export function PipelineMap({
             small
             kind="ghost"
             icon="fit"
-            name={run && whole ? t("읽기 좋은 크기로", "Readable size") : t("전체 보기", "Show all of it")}
+            name={whole ? t("읽기 좋은 크기로", "Readable size") : t("전체 보기", "Show all of it")}
             onClick={() => {
               touched.current = false;
               const b = box.current!;
               setSize({ w: b.clientWidth, h: b.clientHeight });
-              // In a run this shows all of it, and once more brings back the readable size.
-              if (run) setWhole(!whole);
-              else fit();
+              // Once more brings back the readable size.
+              setWhole(!whole);
+              fit();
             }}
           />
         </div>

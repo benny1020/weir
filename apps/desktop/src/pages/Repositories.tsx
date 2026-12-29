@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { keep, call, forget, go, pickFolder, refresh, toast, useAction, useCore, useKept } from "../lib/core";
+import { explain } from "../lib/said";
 import type { Json, RunRow } from "../lib/types";
 import { ago, statusKind, statusWord, t } from "../lib/words";
 import { Icon } from "../ui/icons";
@@ -9,10 +10,12 @@ export function RepositoryPage({ id }: { id?: string }) {
   const { data, error } = useCore<Json>(id ? "repositories.get" : null, { id }),
     [found, setFound] = useState<Json>(null),
     [path, setPath] = useState(""),
-    [busy, run] = useAction();
+    [bad, setBad] = useState(""),
+    [busy, run] = useAction((e) => setBad(e.message));
   const inspect = (p: string) =>
     run(async () => {
       setPath(p);
+      setBad("");
       setFound(await call("repositories.inspect", { path: p }));
     });
   if (id)
@@ -29,13 +32,17 @@ export function RepositoryPage({ id }: { id?: string }) {
     );
   if (found)
     return <Edit id={found.id} start={found.repository} fresh github={found.github} onBack={() => setFound(null)} />;
+  const wrong = bad && explain(bad);
   return (
     <div className="sheet">
+      <div data-tauri-drag-region className="bar">
+        <h1 className="grow">{t("레포지토리 추가", "Add a repository")}</h1>
+      </div>
       <div className="empty" style={{ maxWidth: 520 }}>
         <span className="tile" style={{ background: "var(--blue)", width: 44, height: 44 }}>
           <Icon name="folder" size={22} />
         </span>
-        <h2>{t("레포지토리 추가", "Add a repository")}</h2>
+        <h2>{t("어느 폴더에서 일할까요?", "Which folder should it work in?")}</h2>
         <p>
           {t(
             "이 컴퓨터에 받아 둔 Git 폴더를 고르세요. 테스트와 린트 명령, 기준 브랜치는 찾아서 채웁니다. 여러분의 작업 폴더는 건드리지 않고, 실행마다 따로 복사본을 만들어 일합니다.",
@@ -49,7 +56,11 @@ export function RepositoryPage({ id }: { id?: string }) {
             aria-label={t("폴더", "Folder")}
             value={path}
             placeholder="~/work/order-service"
-            onChange={(e) => setPath(e.target.value)}
+            aria-invalid={!!wrong}
+            onChange={(e) => {
+              setPath(e.target.value);
+              setBad("");
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && path) void inspect(path);
             }}
@@ -67,6 +78,12 @@ export function RepositoryPage({ id }: { id?: string }) {
             {t("다음", "Next")}
           </Button>
         </div>
+        {wrong && (
+          <div className="field wrong" role="alert" style={{ textAlign: "left", width: "100%" }}>
+            <small>{wrong.text}</small>
+            {wrong.more && <small className="mono why">{wrong.more}</small>}
+          </div>
+        )}
       </div>
     </div>
   );

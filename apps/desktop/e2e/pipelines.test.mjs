@@ -57,6 +57,21 @@ test("a pipeline is made from a template, changed on the map, and deployed", asy
     await b("배포", { exact: true }).click();
     await until("it is deployed", async () => (await call("pipelines.get", { id })).number === 1);
 
+    // What everybody uses changes only after a look at what is different, and there is a way back.
+    const last = p.getByRole("dialog");
+    await yaml.fill(good.replace("name: 방향 확인", "name: 방향 정하기"));
+    await until("it can be deployed", async () => !(await b("배포", { exact: true }).isDisabled()));
+    await b("배포", { exact: true }).click();
+    await last.getByText("방향 정하기").waitFor();
+    await last.getByRole("button", { name: "v2로 배포" }).click();
+    await p.getByText("v2로 배포했습니다.", { exact: false }).waitFor();
+    await b("v1로 되돌리기").click();
+    await until("the first one is back", async () => {
+      const now = await call("pipelines.get", { id });
+      return now.number === 3 && now.text === good && now.deployed === good;
+    });
+    assert.equal(await yaml.inputValue(), good);
+
     // Undo goes back.
     await b("지도").click();
     await p.getByRole("button", { name: /^방향 확인, / }).click();

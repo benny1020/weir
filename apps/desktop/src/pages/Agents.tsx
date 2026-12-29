@@ -1,10 +1,10 @@
 // The agents, to be made once and placed into steps.
 import { Fragment, useState } from "react";
-import { call, go, refresh, toast, useAction, useCore } from "../lib/core";
+import { call, go, recall, refresh, toast, useAction, useCore } from "../lib/core";
 import { modelWord } from "../lib/crew";
 import { freeId, setPath, slug } from "../lib/edit";
 import type { Agent, AgentInfo, Json } from "../lib/types";
-import { t } from "../lib/words";
+import { t, with_ } from "../lib/words";
 import { Button, Dialog, Empty, Labelled, Loading, ProviderMark, providerOf } from "../ui/parts";
 import { ByWords } from "../ui/ByWords";
 import { AgentForm, type Saved } from "./AgentForm";
@@ -80,6 +80,9 @@ export function AgentsPage({ id }: { id?: string }) {
                               ? t("시연", "Demo")
                               : modelWord(a.agent!.model) || a.agent!.runner}
                           </span>
+                          {a.id !== now?.id && recall(`agent ${a.id}@${a.version}`) !== undefined && (
+                            <span className="chip wait">{t("저장 안 됨", "Not saved")}</span>
+                          )}
                         </>
                       )}
                     </span>
@@ -112,7 +115,7 @@ function Move({ info, version, onClose }: { info: AgentInfo; version: number; on
     [on, setOn] = useState(all.map((u) => u.pipeline)),
     [busy, run] = useAction();
   return (
-    <Dialog title={t(`v${version}으로 저장했습니다`, `Saved as v${version}`)} onClose={onClose}>
+    <Dialog title={t(`${with_(`v${version}`, "으로", "로")} 저장했습니다`, `Saved as v${version}`)} onClose={onClose}>
       <p>
         {t(
           "이 에이전트를 쓰는 파이프라인도 새 버전으로 올릴까요? 올린 뒤 배포해야 실행에 적용됩니다.",

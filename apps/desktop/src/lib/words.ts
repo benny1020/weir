@@ -25,12 +25,17 @@ export const useLanguage = () =>
 export const t = (korean: string, english: string) => (ko ? korean : english);
 export const pickWord = (pair: { ko: string; en: string }) => (ko ? pair.ko : pair.en);
 
-/** The right particle after a Korean word: `with_(name, "을", "를")`. */
-export function with_(word: string, closed: string, open: string) {
-  const code = word.charCodeAt(word.length - 1);
-  const has = code >= 0xac00 && code <= 0xd7a3 ? (code - 0xac00) % 28 > 0 : /[013678lmnr]$/i.test(word);
-  return word + (has ? closed : open);
+/** The right particle for a Korean word: `particle(name, "을", "를")`. */
+export function particle(word: string, closed: string, open: string) {
+  const last = word.replace(/["'`”’)\]]+$/, "").slice(-1),
+    code = last.charCodeAt(0),
+    korean = code >= 0xac00 && code <= 0xd7a3;
+  const ends = korean ? (code - 0xac00) % 28 > 0 : /[013678lmnr]/i.test(last),
+    // After ㄹ it is "로": 서울로, v1로.
+    soft = closed.startsWith("으로") && (korean ? (code - 0xac00) % 28 === 8 : /[178lr]/i.test(last));
+  return ends && !soft ? closed : open;
 }
+export const with_ = (word: string, closed: string, open: string) => word + particle(word, closed, open);
 
 export function ago(iso: string | null | undefined): string {
   if (!iso) return "";

@@ -3,8 +3,10 @@ import { go, useCore } from "../lib/core";
 import { modelWord } from "../lib/crew";
 import { type Standing, asked, crewOf, stepStatus } from "../lib/standing";
 import type { AgentRun, Json, RunView, Step, StepRun } from "../lib/types";
+import { said } from "../lib/said";
 import { clock, count, money, span, t } from "../lib/words";
 import { Icon, type IconName } from "../ui/icons";
+import { Outcome } from "../ui/Outcome";
 import { Button, Loading, Logs, Tabs } from "../ui/parts";
 import { Document } from "./Review";
 import { Face, Talk } from "./Talk";
@@ -49,7 +51,18 @@ const waited = (v: RunView) =>
   (v.wait ? Date.now() - Date.parse(v.wait.created_at) : 0);
 
 /** Before a step is picked: what the run was for, where it is, and whom to ask. */
-export function RunPane({ v, pick }: { v: RunView; pick: (step: string, agent?: string) => void }) {
+export function RunPane({
+  v,
+  pick,
+  onCode,
+  link,
+}: {
+  v: RunView;
+  pick: (step: string, agent?: string) => void;
+  onCode: () => void;
+  /** Its pull request. */
+  link?: string;
+}) {
   const steps = v.pipeline.steps.map((s) => ({ s, state: stepStatus(v, s) })),
     now = steps.find((x) => x.state === "running")?.s,
     live = now && v.steps.filter((x) => x.step === now.id).pop(),
@@ -63,6 +76,7 @@ export function RunPane({ v, pick }: { v: RunView; pick: (step: string, agent?: 
       className="scroll"
       style={{ flex: 1, padding: "16px 18px 22px", display: "flex", flexDirection: "column", gap: 18 }}
     >
+      {v.run.status === "done" && <Outcome v={v} onCode={onCode} link={link} />}
       <section className="sect">
         <h3>{t("요청", "Request")}</h3>
         <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: 160, overflow: "auto" }}>{request}</p>
@@ -70,7 +84,7 @@ export function RunPane({ v, pick }: { v: RunView; pick: (step: string, agent?: 
       {v.run.error && (
         <div className={`note ${v.run.status === "rejected" ? "" : "bad"}`} style={{ whiteSpace: "pre-wrap" }}>
           {v.run.status === "rejected" && t("반려 이유: ", "Rejected: ")}
-          {v.run.error}
+          {said(v.run.error)}
         </div>
       )}
       {v.wait && (
@@ -207,7 +221,15 @@ export function StepPane({
     <>
       <div className="pane-top">
         <div className="row">
-          <h2>{step.name || step.id}</h2>
+          <h2>
+            {step.name || step.id}
+            {crew.length === 1 && (
+              <span className="with">
+                <Face who={v.agents[agent!]} size={18} />
+                {v.agents[agent!]?.name ?? agent}
+              </span>
+            )}
+          </h2>
           <div className="row">
             {cur && step.use !== "core/approval" && !["later", "running", "sleeping", "waiting"].includes(status) && (
               <Button small icon="undo" onClick={again}>
@@ -340,7 +362,7 @@ export function StepPane({
             ))}
             {cur?.error && (
               <div className="note bad" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-                {cur.error}
+                {said(cur.error)}
               </div>
             )}
             {cur?.status === "sleeping" && (

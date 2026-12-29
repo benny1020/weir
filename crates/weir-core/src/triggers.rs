@@ -16,6 +16,7 @@ use crate::expr::{self, text};
 use crate::ext::{Call, Emit, call, split};
 use crate::model::*;
 use crate::proc::Redact;
+use crate::secrets::refused;
 use crate::store::{after, now, stamp};
 use crate::ws::Snapshot;
 
@@ -61,17 +62,24 @@ pub fn queue(t: &Transaction, n: &NewRun) -> Result<i64> {
 }
 
 impl Core {
-    /// Settings of the type `secret` hold a name. The extension gets the value.
-    pub(crate) fn with_secrets(&self, cfg: Obj, fields: &std::collections::BTreeMap<String, Field>) -> Value {
+    /// Settings of the type `secret` hold a name. The extension gets the value, if it may have it.
+    pub(crate) fn with_secrets(
+        &self,
+        extension: &str,
+        cfg: Obj,
+        fields: &std::collections::BTreeMap<String, Field>,
+    ) -> Result<Value> {
         let mut config = Value::Object(cfg);
-        for (k, f) in fields {
-            if f.kind == "secret"
-                && let Some(v) = config[k].as_str().and_then(|n| self.secrets.get(n))
-            {
+        for k in fields.iter().filter(|(_, f)| f.kind == "secret").map(|(k, _)| k) {
+            let Some(name) = config[k].as_str() else { continue };
+            if let Some(why) = refused(name, Some(extension)) {
+                bail!("{why}")
+            }
+            if let Some(v) = self.secrets.get(name) {
                 config[k] = v.into()
             }
         }
-        config
+        Ok(config)
     }
 
     /// What is deployed now, with its numbers. This is asked twice a second and a deployment never changes, so each
@@ -190,7 +198,7 @@ impl Core {
         let none = CancellationToken::new();
         let cursor = row.map_or(Value::Null, |r| r["cursor"].clone());
         let params = json!({
-            "config": self.with_secrets(cfg, &e.config),
+            "config": self.with_secrets(name, cfg, &e.config)?,
             "cursor": cursor,
             "dry_run": false,
             "context": {"run_id": null, "step_id": null, "attempt": 1, "idempotency_key": k},
@@ -301,7 +309,7 @@ impl Core {
                 let (_, e) = x.entry(entry).context("entry")?;
                 let cfg = with_defaults(&w.with, &e.config);
                 let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
-                let config = self.with_secrets(cfg, &e.config);
+                let config = self.with_secrets(name, cfg, &e.config)?;
                 // An address with a token in it must not end up in the message about a failed delivery.
                 let hide =
                     Redact::new(e.config.iter().filter(|(_, f)| f.kind == "secret").map(|(k, _)| text(&config[k])));

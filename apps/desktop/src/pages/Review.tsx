@@ -2,10 +2,12 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { call, go, refresh, useAction, useCore, useKept, useTick } from "../lib/core";
 import { stepStatus, tellAboutCode, waitWord } from "../lib/standing";
 import type { Artifact, Json, RunView, Wait } from "../lib/types";
-import { ago, t } from "../lib/words";
+import { said } from "../lib/said";
+import { ago, particle, t } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { PipelineMap } from "../ui/Map";
-import { Button, Dialog, Diff, Empty, Labelled, Loading, Markdown, Tabs } from "../ui/parts";
+import { Button, Dialog, Diff, Empty, Labelled, Loading, Markdown, Menu, Path, Tabs } from "../ui/parts";
+import { Outcome } from "../ui/Outcome";
 import { useRunMap } from "../ui/runMap";
 import { Again, Need } from "./Dialogs";
 import { Talk } from "./Talk";
@@ -55,9 +57,7 @@ function After({ view, next }: { view: RunView; next?: Wait }) {
       : t("이어서 진행합니다", "Going on")
     : r.status === "rejected"
       ? t("반려했습니다", "Rejected")
-      : r.status === "done"
-        ? t("모두 끝났습니다", "All done")
-        : t("정리했습니다", "Settled");
+      : t("정리했습니다", "Settled");
   return (
     <div className="sheet">
       <Head view={view}>
@@ -69,21 +69,27 @@ function After({ view, next }: { view: RunView; next?: Wait }) {
           <Button onClick={() => go("inbox")}>{t("내 할 일로", "Back to your list")}</Button>
         )}
       </Head>
-      <div className="row" role="status" style={{ padding: "14px 20px", borderBottom: "1px solid var(--line)" }}>
-        {working && <span className="spin" style={{ color: "var(--blue-ink)" }} />}
-        <b style={{ fontWeight: 600 }}>{title}</b>
-        <span className="sub grow cut">
-          {working
-            ? t(
-                "다시 결정할 것이 생기면 이 화면이 바뀝니다. 다른 일을 보셔도 됩니다.",
-                "This page changes when there is something to decide again. You can leave it.",
-              )
-            : r.error}
-        </span>
-        <button type="button" className="link" onClick={() => go("runs", r.id)}>
-          {t("진행 보기", "See the run")}
-        </button>
-      </div>
+      {r.status === "done" ? (
+        <div className="ended">
+          <Outcome v={view} onCode={() => go("runs", r.id)} />
+        </div>
+      ) : (
+        <div className="row" role="status" style={{ padding: "14px 20px", borderBottom: "1px solid var(--line)" }}>
+          {working && <span className="spin" style={{ color: "var(--blue-ink)" }} />}
+          <b style={{ fontWeight: 600 }}>{title}</b>
+          <span className="sub grow cut">
+            {working
+              ? t(
+                  "다시 결정할 것이 생기면 이 화면이 바뀝니다. 다른 일을 보셔도 됩니다.",
+                  "This page changes when there is something to decide again. You can leave it.",
+                )
+              : said(r.error ?? "")}
+          </span>
+          <button type="button" className="link" onClick={() => go("runs", r.id)}>
+            {t("진행 보기", "See the run")}
+          </button>
+        </div>
+      )}
       <PipelineMap
         steps={steps}
         triggers={triggers}
@@ -163,8 +169,10 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
     [picked, setPicked] = useKept<Record<string, Json>>(`choices ${wait.id}`, {}),
     [viewed, setViewed] = useKept<string[]>(`seen ${wait.id}`, []),
     [dialog, setDialog] = useState<"" | "reject" | "again">(""),
-    [quote, setQuote] = useState("");
-  const [busy, run] = useAction();
+    [quote, setQuote] = useState(""),
+    [at, setAt] = useState("");
+  const [busy, run] = useAction(),
+    { data: changed } = useCore<Json[]>(code ? "runs.diff" : null, { id: r.id, sha: view.change?.lines });
   const chosen = (d: Json) => {
     const c = picked[d.key];
     return typeof c === "string" ? !!c : !!c?.text?.trim();
@@ -193,11 +201,24 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
         : p.next
           ? t("승인", "Approve")
           : t("승인하고 마치기", "Approve and finish");
+  /** Goes to the next thing that keeps this from being approved. */
+  const missing = () => {
+    if (!open) return setTab("code");
+    setTab(main?.step ?? tab);
+    const key = p.decisions.find((d: Json) => !chosen(d))?.key;
+    setTimeout(() => {
+      const box = document.querySelector<HTMLElement>(`[data-choice="${CSS.escape(key)}"]`);
+      box?.scrollIntoView({ block: "center", behavior: "smooth" });
+      const empty = box?.querySelector<HTMLElement>("input[type=text]") ?? box?.querySelector<HTMLElement>("input");
+      empty?.focus({ preventScroll: true });
+    });
+  };
+  const ready = !answering && !open && !unseen.length,
+    // With the documents that steps have saved, as the list beside the code shows them.
+    total = changed?.length ?? view.change?.files.length;
   const tabs: [string, string][] = [
     ...(main ? [[main.step, docs.length ? nameOf(main.step) : t("내용", "Contents")] as [string, string]] : []),
-    ...(code
-      ? [["code", t(`바뀐 코드 ${view.change.files.length}`, `Code ${view.change.files.length}`)] as [string, string]]
-      : []),
+    ...(code ? [["code", t(`바뀐 코드 ${total}`, `Code ${total}`)] as [string, string]] : []),
     ...docs.filter((a) => a !== main).map((a) => [a.step, nameOf(a.step)] as [string, string]),
     ...(reviews.length && !(reviews.length === 1 && reviews[0] === main)
       ? [
@@ -244,11 +265,12 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
                 {t("반려", "Reject")}
               </Button>
               <Button
-                kind="go"
-                icon="check"
+                kind={ready ? "go" : undefined}
+                icon={ready ? "check" : undefined}
                 busy={busy}
-                disabled={answering || open > 0 || unseen.length > 0}
-                onClick={approve}
+                disabled={answering}
+                aria-disabled={!ready}
+                onClick={ready ? approve : missing}
               >
                 {label}
               </Button>
@@ -270,6 +292,8 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
           </div>
           {tab === "code" ? (
             <CodeView
+              key={at}
+              start={at}
               run={r.id}
               must={p.must_view}
               viewed={viewed}
@@ -280,7 +304,21 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
             <div className="body scroll">
               <div style={{ maxWidth: 720, margin: "0 auto", display: "flex", flexDirection: "column", gap: 22 }}>
                 {tab === "reviews" ? (
-                  reviews.map((a) => <Reviews key={a.step} a={a.data} name={nameOf(a.step)} />)
+                  reviews.map((a) => (
+                    <Reviews
+                      key={a.step}
+                      a={a.data}
+                      name={nameOf(a.step)}
+                      onFile={
+                        code
+                          ? (f) => {
+                              setAt(f);
+                              setTab("code");
+                            }
+                          : undefined
+                      }
+                    />
+                  ))
                 ) : tab === "versions" ? (
                   <Versions view={view} step={main!.step} />
                 ) : shown ? (
@@ -306,7 +344,7 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
                               {t(`넘긴 리뷰: ${o.name}. 이유: `, `Overruled: ${o.name}. Why: `)}
                               {o.reason}
                             </summary>
-                            <Markdown text={o.said ?? ""} />
+                            <Markdown text={said(o.said ?? "")} />
                           </details>
                         ))}
                       {shown === main && p.decisions.length > 0 && (
@@ -496,6 +534,7 @@ function Decisions({
         return (
           <fieldset
             key={d.key}
+            data-choice={d.key}
             style={{ border: 0, margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 10 }}
           >
             <legend style={{ padding: 0, width: "100%", display: "flex", gap: 10, marginBottom: 10 }}>
@@ -549,8 +588,14 @@ function Decisions({
                       style={{ marginTop: 8 }}
                       value={value[d.key].text}
                       placeholder={t("어떻게 할지 적어 주세요", "Say what to do")}
+                      aria-invalid={!value[d.key].text.trim()}
                       onChange={(e) => onChange({ ...value, [d.key]: { text: e.target.value } })}
                     />
+                  )}
+                  {own && !value[d.key].text.trim() && (
+                    <small className="missing">
+                      {t("어떻게 할지 적어야 승인할 수 있습니다", "Say what to do, then you can approve")}
+                    </small>
                   )}
                 </span>
               </label>
@@ -568,11 +613,12 @@ function Decisions({
   );
 }
 
-function Reviews({ a, name }: { a: Artifact; name: string }) {
+function Reviews({ a, name, onFile }: { a: Artifact; name: string; onFile?: (path: string) => void }) {
   const list = a.reviews ?? [{ agent: name, verdict: a.verdict, conclusion: a.conclusion, findings: a.findings }];
   return (
     <section className="sect" style={{ gap: 12 }}>
-      <h3 style={{ fontSize: 15 }}>{name}</h3>
+      {/* One reviewer says it under its own name. */}
+      {(a.reviews || list[0].agent !== name) && <h3 style={{ fontSize: 15 }}>{name}</h3>}
       {list.map((r) => (
         <div key={r.agent} className="card" style={{ padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
           <div className="row">
@@ -596,11 +642,15 @@ function Reviews({ a, name }: { a: Artifact; name: string }) {
               <span className="grow">
                 {f.text}
                 {f.file && (
-                  <span className="sub mono">
-                    {" "}
-                    {f.file}
-                    {f.line > 0 ? `:${f.line}` : ""}
-                  </span>
+                  <button
+                    type="button"
+                    className="link at-file"
+                    disabled={!onFile}
+                    title={t("바뀐 코드에서 보기", "See it in the code")}
+                    onClick={() => onFile?.(f.file)}
+                  >
+                    <Path of={`${f.file}${f.line > 0 ? `:${f.line}` : ""}`} />
+                  </button>
                 )}
               </span>
             </div>
@@ -680,15 +730,18 @@ export function CodeView({
   viewed = [],
   onView,
   total,
+  start = "",
 }: {
   run: number;
+  /** The file to begin with. */
+  start?: string;
   must?: Json[];
   viewed?: string[];
   onView?: (f: string) => void;
   total?: Json;
 }) {
   const { data: files } = useCore<Json[]>("runs.diff", { id: run, sha: total?.lines });
-  const [file, setFile] = useState("");
+  const [file, setFile] = useState(start);
   const list = useMemo(
     () =>
       [...(files ?? [])].sort(
@@ -696,7 +749,7 @@ export function CodeView({
       ),
     [files, must],
   );
-  const now = file || list[0]?.path || "";
+  const now = list.some((f) => f.path === file) ? file : (list[0]?.path ?? "");
   const { data } = useCore<Json>(now ? "runs.diff" : null, { id: run, path: now, sha: total?.lines });
   useEffect(() => {
     if (data && now) onView?.(now);
@@ -727,9 +780,7 @@ export function CodeView({
               onClick={() => setFile(f.path)}
             >
               <span className="grow">
-                <span className="mono" style={{ overflowWrap: "anywhere" }}>
-                  {f.path}
-                </span>
+                <Path of={f.path} />
                 <span className="row" style={{ marginTop: 3, gap: 6 }}>
                   {m && (
                     <span className={`chip ${seen ? "ok" : "wait"}`}>
@@ -812,6 +863,7 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
     [note, setNote] = useState(""),
     [usd, setUsd] = useState("5"),
     [again, setAgain] = useState(false),
+    [file, setFile] = useState(""),
     [busy, run] = useAction();
   const decide = (decision: Json) =>
     run(async () => {
@@ -821,10 +873,18 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
   const name = step.name || step.id,
     // The step whose work was turned down.
     maker = p.broke ? undefined : view.pipeline.steps.find((s) => s.id === step.on_fail?.back_to);
+  // What the reviewers said, as long as it is their word and not a breakdown of their own.
+  const review = p.broke
+      ? undefined
+      : view.artifacts.findLast((a) => a.step === step.id && !a.stale && a.data.verdict === "fail")?.data,
+    sent = maker && p.tries > 1 ? p.tries - 1 : 0;
   const title = {
     question: t(`${name}: 답이 필요합니다`, `${name} needs an answer`),
     failed: t(`${name}에서 멈췄습니다`, `Stuck at ${name}`),
-    unclear: t(`${name}이(가) 끝났는지 알 수 없습니다`, `It is not clear whether ${name} finished`),
+    unclear: t(
+      `${name}${particle(name, "이", "가")} 끝났는지 알 수 없습니다`,
+      `It is not clear whether ${name} finished`,
+    ),
     limit: t("비용 상한에 닿아 멈췄습니다", "Stopped at the cost limit"),
     approval: "",
   }[wait.kind];
@@ -837,9 +897,17 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
             <span className="tile" style={{ background: color }}>
               <Icon name={icon} size={18} width={2} />
             </span>
-            <h2 className="grow" style={{ fontSize: 20, fontWeight: 650 }}>
-              {title}
-            </h2>
+            <div className="grow">
+              <h2 style={{ fontSize: 20, fontWeight: 650 }}>{title}</h2>
+              {wait.kind === "failed" && sent > 0 && (
+                <p className="sub">
+                  {t(
+                    `자동으로 ${sent}번 돌려보냈지만 다시 통과하지 못했습니다. 이제 정해 주세요.`,
+                    `It was sent back ${sent === 1 ? "once" : `${sent} times`} on its own and did not pass. Now it is up to you.`,
+                  )}
+                </p>
+              )}
+            </div>
           </div>
           {wait.kind === "question" && (
             <>
@@ -888,14 +956,22 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
           )}
           {wait.kind !== "question" && (
             <>
-              {!p.need && (
-                <div className="card" style={{ padding: 16 }}>
-                  <Markdown
-                    text={(p.message ?? "")
-                      .replaceAll("[must]", `**${t("꼭 고침", "Must")}**`)
-                      .replaceAll("[should]", `**${t("고치면 좋음", "Should")}**`)}
-                  />
-                </div>
+              {!p.need && review ? (
+                <Reviews
+                  a={review}
+                  name={view.agents[step.agents?.[0]?.use ?? ""]?.name ?? name}
+                  onFile={view.change?.actual ? setFile : undefined}
+                />
+              ) : (
+                !p.need && (
+                  <div className="card" style={{ padding: 16 }}>
+                    <Markdown
+                      text={said(p.message ?? "")
+                        .replaceAll("[must]", `**${t("꼭 고침", "Must")}**`)
+                        .replaceAll("[should]", `**${t("고치면 좋음", "Should")}**`)}
+                    />
+                  </div>
+                )
               )}
               {p.need ? (
                 <Need p={p} busy={busy} onRetry={() => decide({ action: "retry" })} />
@@ -935,7 +1011,11 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
               ) : (
                 <>
                   <Labelled
-                    label={t("정해 줄 것이나 전할 말", "What you decide, or want to say")}
+                    label={
+                      p.overrule
+                        ? t("덧붙일 말", "Anything to add")
+                        : t("덧붙일 말 (선택)", "Anything to add (optional)")
+                    }
                     help={
                       maker
                         ? t(
@@ -952,8 +1032,8 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
                       rows={3}
                       value={note}
                       placeholder={t(
-                        "예: 이 테스트는 외부 서버가 꺼져서 실패합니다",
-                        "For example: this test fails because a server is down",
+                        "예: 빈 목록은 호출하는 쪽에서 막습니다",
+                        "For example: an empty list is already refused by the caller",
                       )}
                       onChange={(e) => setNote(e.target.value)}
                     />
@@ -968,32 +1048,57 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
                         {t(`${maker.name || maker.id}부터 다시 하기`, `Go back to ${maker.name || maker.id}`)}
                       </Button>
                     )}
-                    <Button
-                      kind={maker ? undefined : "pri"}
-                      busy={busy}
-                      onClick={() => decide({ action: "retry", note })}
-                    >
-                      {t("이 스텝 다시 하기", "Try this step again")}
-                    </Button>
-                    <Button onClick={() => setAgain(true)}>{t("앞 스텝으로", "Go back to a step")}</Button>
-                    {(!step.lock || p.overrule) && (
-                      <Button
-                        kind="ghost"
-                        busy={busy}
-                        disabled={!!p.overrule && !note.trim()}
-                        onClick={() => decide({ action: "skip", note })}
-                      >
-                        {p.overrule
-                          ? t("리뷰를 넘기고 이어 가기", "Overrule the review and go on")
-                          : t("건너뛰고 이어 가기", "Go on without it")}
+                    {!maker && (
+                      <Button kind="pri" busy={busy} onClick={() => decide({ action: "retry", note })}>
+                        {t("이 스텝 다시 하기", "Try this step again")}
                       </Button>
                     )}
+                    <Menu
+                      name={t("다른 방법", "Other ways")}
+                      disabled={busy}
+                      items={[
+                        ...(maker
+                          ? [
+                              {
+                                name: t("이 스텝만 다시 하기", "Only this step again"),
+                                help: t(
+                                  `한 일은 그대로 두고 ${name}만 다시 합니다`,
+                                  `The work stays as it is, and only ${name} is done again`,
+                                ),
+                                run: () => void decide({ action: "retry", note }),
+                              },
+                            ]
+                          : []),
+                        {
+                          name: t("다른 스텝으로 돌아가기", "Go back to another step"),
+                          help: t("어디서부터 어떻게 다시 할지 고릅니다", "Choose from where, and what is kept"),
+                          run: () => setAgain(true),
+                        },
+                        ...(!step.lock || p.overrule
+                          ? [
+                              {
+                                name: p.overrule
+                                  ? t("리뷰를 넘기고 이어 가기", "Overrule the review and go on")
+                                  : t("건너뛰고 이어 가기", "Go on without it"),
+                                help: note.trim()
+                                  ? t(
+                                      "적은 이유가 기록과 PR에 남습니다",
+                                      "Your reason goes on the record and into the pull request",
+                                    )
+                                  : t("위에 이유를 먼저 적어야 합니다", "Say why in the box above first"),
+                                off: !note.trim(),
+                                run: () => void decide({ action: "skip", note }),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
                   </div>
-                  {!!p.overrule && (
+                  {(!step.lock || p.overrule) && (
                     <p className="sub">
                       {t(
-                        "리뷰를 넘기려면 이유를 적어야 합니다. 이유는 기록과 PR에 남고, 최종 승인 때 지적과 함께 다시 보여 드립니다.",
-                        "To overrule the review, say why. The reason goes on the record and into the pull request, and comes up again at the last approval.",
+                        "통과하지 못한 채로 넘기려면 이유를 적어야 합니다. 이유는 기록과 PR에 남고, 최종 승인 때 다시 보여 드립니다.",
+                        "To go on although it did not pass, say why. The reason goes on the record and into the pull request, and comes up again at the last approval.",
                       )}
                     </p>
                   )}
@@ -1019,6 +1124,13 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
           </div>
         </div>
       </div>
+      {file && (
+        <Dialog huge title={t("바뀐 코드", "The code")} onClose={() => setFile("")}>
+          <div style={{ height: "68vh", display: "flex", margin: "0 -18px -18px" }}>
+            <CodeView run={view.run.id} start={file} total={view.change} />
+          </div>
+        </Dialog>
+      )}
       {again && (
         <Again
           view={view}

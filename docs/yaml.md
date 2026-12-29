@@ -112,7 +112,9 @@ Keys that every step has:
       X-API-Key: api_key
 ```
 
-In `with.secrets`, use the header name (`X-API-Key`) as the key and the name of a saved secret (`api_key`) as the value. If `core/http` sends any secrets in headers, it does not follow redirects.
+In `with.secrets`, use the header name (`X-API-Key`) as the key and the name of a saved secret (`api_key`) as the value. If `core/http` sends any secrets in headers, it does not follow redirects. The address then has to start with `https://`, with its host written out and not made from a value.
+
+A name such as `github/token` belongs to the extension `github`, and nothing else can use it. The keys of model connections cannot be used here at all. The first time a pipeline sends a secret somewhere, a person has to agree when it is deployed.
 
 ## Values
 
@@ -123,7 +125,7 @@ In `with.secrets`, use the header name (`X-API-Key`) as the key and the name of 
 | `steps.<id>.output` | A result: `title`, `conclusion`, `body`, `files`, `risks`, … or what an extension gave |
 | `event.*` | What the trigger sent. Marked as material when it reaches an agent |
 | `run.id`, `run.title`, `run.branch`, `run.triggered` | This run |
-| `change.small` | Three files or fewer (`small_files` in `weir.yml`), 200 lines or fewer, no protected path, started by hand |
+| `change.small` | Three files or fewer (`small_files` in `weir.yml`), 200 lines or fewer, no protected path, no file whose lines cannot be counted, started by hand |
 | `change.risk` | `low`, `medium` or `high`. With `seats: risk`, work that a trigger started always gets a person |
 | `change.files`, `change.lines`, `change.protected` | From the investigator's list at first, and from the real diff once code is written |
 | `repository.commands.*`, `repository.github` | From the repository settings |
@@ -148,7 +150,7 @@ context:
   - { name: API, url: https://example.com/openapi.json }
 tools: [WebSearch]                 # more Claude Code tools
 mcp:
-  jira: { command: npx, args: [-y, "@company/jira-mcp"], allow: [get_issue], secrets: { JIRA_TOKEN: JIRA_TOKEN } }
+  jira: { command: node, args: [/path/to/your/jira-mcp.mjs], allow: [get_issue], secrets: { JIRA_TOKEN: JIRA_TOKEN } }
 limits: { minutes: 30, cost_usd: 5 }
 harness:
   before: [npm ci]                 # run first. The agent gets the output

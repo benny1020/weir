@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { call, go, useAction, useCore, useKept } from "../lib/core";
+import { inOrder } from "../lib/pipelines";
 import type { Json, Pipeline } from "../lib/types";
 import { t } from "../lib/words";
 import { useCrew } from "../lib/crew";
-import { PipelineMap } from "../ui/Map";
 import { Button, Empty, Labelled, Loading } from "../ui/parts";
+import { StepList } from "../ui/StepList";
 
 /** Commands that a pipeline calls and a repository does not have. */
 const lacking = (repositories: Json[] | undefined, id: string, needs: string[]) => {
@@ -78,10 +79,33 @@ const calls = (p?: Pipeline) => [
   ),
 ];
 
-/** Whether a change of low risk goes all the way without a person. */
-const passesAlone = (p?: Pipeline) =>
-  !!p?.steps.some((s) => s.use.startsWith("github/merge")) &&
-  !p.steps.some((s) => s.use === "core/approval" && s.seats !== "risk" && !s.when);
+/** One way of working, with what helps to choose: what it is for, how long it is and how often it asks. */
+function Way({ p, on, onPick }: { p: Json; on: boolean; onPick: () => void }) {
+  const asks = p.approvals
+    ? t(
+        `사람 승인 ${p.approvals}번`,
+        `asks for approval ${["once", "twice"][p.approvals - 1] ?? `${p.approvals} times`}`,
+      )
+    : t("사람 승인 없음", "never asks for approval");
+  return (
+    <label className="pick">
+      <input type="radio" name="pipeline" checked={on} onChange={onPick} />
+      <span className="grow">
+        <b>{p.name}</b>
+        {p.description && <span className="about">{p.description}</span>}
+        <span className="sub">
+          {t(`스텝 ${p.steps}개, ${asks}`, `${p.steps} steps, ${asks}`)}
+          {p.repository && p.repository !== "any" && t(`, ${p.repository} 전용`, `, for ${p.repository} only`)}
+        </span>
+        {p.alone && (
+          <span className="chip wait">{t("작은 변경은 승인 없이 병합", "Merges small changes on its own")}</span>
+        )}
+      </span>
+    </label>
+  );
+}
+/** So many are shown at first. */
+const FEW = 4;
 /** The one that was used last. For the first time it is the team standard. */
 const LAST = "weir-pipeline";
 const FIRST = "development";
@@ -90,8 +114,9 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
   const { data } = useCore<Json[]>("pipelines.list"),
     crew = useCrew(),
     [busy, run] = useAction();
-  const ready = useMemo(() => data?.filter((p) => p.number) ?? [], [data]);
+  const ready = useMemo(() => inOrder(data?.filter((p) => p.number) ?? []), [data]);
   const [id, setId] = useState(pipeline ?? ""),
+    [every, setEvery] = useState(false),
     [request, setRequest] = useKept("start request", ""),
     [done, setDone] = useState(""),
     [link, setLink] = useState(""),
@@ -103,6 +128,12 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
     setId((own.find((p) => p.id === last) ?? own.find((p) => p.id === FIRST) ?? own[0] ?? ready[0]).id);
   }, [ready]);
   const { data: full } = useCore<{ pipeline: Pipeline }>(id ? "pipelines.get" : null, { id });
+  // The one that is chosen is always there, wherever it stands in the list.
+  const box = useRef<HTMLTextAreaElement>(null);
+  // Ready to be written in, without scrolling past the choice above it.
+  useEffect(() => box.current?.focus({ preventScroll: true }), [ready.length > 0]);
+  const now = ready.find((p) => p.id === id),
+    shown = every || ready.length <= FEW + 1 ? ready : ready.filter((p, i) => i < FEW || p === now);
   const any = full?.pipeline?.repository === "any",
     needs = useMemo(() => calls(full?.pipeline), [full]);
   const { data: repositories } = useCore<Json[]>("repositories.list"),
@@ -152,19 +183,21 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
       </div>
       <div className="split">
         <div className="scroll" style={{ flex: "1 1 460px", padding: "24px 26px 40px" }}>
-          <div style={{ maxWidth: 560, margin: "0 auto", display: "flex", flexDirection: "column", gap: 20 }}>
-            <Labelled label={t("어떤 방식으로 할까요?", "Which pipeline?")}>
-              <select value={id} onChange={(e) => setId(e.target.value)}>
-                {ready.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.repository && p.repository !== "any" ? `${p.repository}: ` : ""}
-                    {p.name}
-                  </option>
+          <div style={{ maxWidth: 640, margin: "0 auto", display: "flex", flexDirection: "column", gap: 20 }}>
+            <div className="field" role="radiogroup" aria-label={t("어떤 방식으로 할까요?", "Which pipeline?")}>
+              {t("어떤 방식으로 할까요?", "Which pipeline?")}
+              <div className="picks">
+                {shown.map((p) => (
+                  <Way key={p.id} p={p} on={p.id === id} onPick={() => setId(p.id)} />
                 ))}
-              </select>
-            </Labelled>
-            {any && <PickRepository value={repository} onChange={setRepository} needs={needs} />}
-            {passesAlone(full?.pipeline) && (
+              </div>
+              {shown.length < ready.length && (
+                <button type="button" className="link" onClick={() => setEvery(true)}>
+                  {t(`${ready.length - shown.length}개 더 보기`, `Show ${ready.length - shown.length} more`)}
+                </button>
+              )}
+            </div>
+            {now?.alone && (
               <p className="note">
                 {t(
                   "GitHub 레포지토리에서는 위험이 낮은 변경이 사람 승인 없이 병합까지 갑니다. 파일이 적고 보호 경로를 건드리지 않는 변경입니다. 늘 직접 승인하려면 팀 표준 개발을 고르세요.",
@@ -172,10 +205,11 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
                 )}
               </p>
             )}
+            {any && <PickRepository value={repository} onChange={setRepository} needs={needs} />}
             <Labelled label={t("무엇이 바뀌면 좋겠나요?", "What should change?")}>
               <textarea
                 rows={request.length > 300 ? 12 : 6}
-                autoFocus
+                ref={box}
                 value={request}
                 placeholder={t(
                   "예: 주문을 취소할 때 이유를 고르게 하고 싶어요",
@@ -215,11 +249,15 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
             </div>
           </div>
         </div>
-        <div style={{ flex: "1.3 1 480px", minWidth: 0, borderLeft: "1px solid var(--line)", display: "flex" }}>
-          {full?.pipeline && (
-            <PipelineMap steps={full.pipeline.steps} triggers={[{ use: "core/manual" }]} crew={crew} />
+        <aside className="scroll ahead" aria-label={t("이렇게 진행됩니다", "What will happen")}>
+          <h2>{t("이렇게 진행됩니다", "What will happen")}</h2>
+          {full?.pipeline && <StepList steps={full.pipeline.steps} crew={crew} />}
+          {id && (
+            <button type="button" className="link" onClick={() => go("pipelines", id)}>
+              {t("지도로 보고 고치기", "See and change it on the map")}
+            </button>
           )}
-        </div>
+        </aside>
       </div>
     </div>
   );

@@ -179,3 +179,17 @@ exit 3
     let w = l.asked(id, "failed").await;
     assert!(w["payload"]["message"].as_str().unwrap().contains("not permitted"), "{w:#}");
 }
+
+/// The way to the internet is said for both tools, each with what it opens there.
+#[tokio::test]
+async fn the_internet_for_an_agent_comes_with_a_warning() {
+    let l = Lab::new("version: 1\nname: P\nsteps: []\n", json!({})).await;
+    for (runner, model, what) in
+        [("claude-code", "claude-opus-5-6", "sign-ins"), ("codex", "gpt-6.3-astra", "every file")]
+    {
+        let text = format!("name: A\nrunner: {runner}\nmodel: {model}\nharness: {{ network: true }}\n");
+        let r = l.core.call("agents.check", json!({"text": text})).await.unwrap();
+        assert_eq!(r["issues"][0]["error"], false, "{r}");
+        assert!(r["issues"][0]["message"].as_str().unwrap().contains(what), "{r}");
+    }
+}

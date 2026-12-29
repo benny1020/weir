@@ -14,8 +14,16 @@ use crate::check::parse;
 use crate::engine::{Core, audit};
 use crate::model::*;
 use crate::people::me;
+use crate::reach::{self, Way};
 use crate::store::now;
 use crate::triggers::key;
+use crate::ws::Snapshot;
+
+/// Whether a change of low risk can be merged without a person.
+fn merges_alone(steps: &[Step]) -> bool {
+    let asks = |s: &Step| s.uses == "core/approval" && s.seats != Some(Seats::Risk) && s.when.is_none();
+    steps.iter().any(|s| s.uses.starts_with("github/merge")) && !steps.iter().any(asks)
+}
 
 impl Core {
     pub(super) fn list_templates(&self) -> Result<Value> {
@@ -74,6 +82,8 @@ impl Core {
             "newer": newer,
             "triggers": triggers,
             "steps": p.as_ref().map(|p| p.steps.len()),
+            "approvals": p.as_ref().map(|p| p.steps.iter().filter(|s| s.uses == "core/approval").count()),
+            "alone": p.as_ref().is_some_and(|p| merges_alone(&p.steps)),
             "errors": issues.iter().filter(|i| i.error).count(),
             "number": d.as_ref().map(|d| d["number"].clone()),
             "active": d.as_ref().is_some_and(|d| d["active"] == 1),
@@ -88,6 +98,7 @@ impl Core {
         let (p, issues) = self.ws.resolve(&t);
         let d = self.latest(id)?;
         let states: Vec<Value> = p.iter().flat_map(|p| &p.triggers).map(|t| self.trigger_state(id, t)).collect();
+        let reach = self.reach_since(Some(id), p.as_ref())?;
         let versions = self.db.rows(
             "SELECT number, created_at FROM deployments WHERE pipeline = ?1 ORDER BY number DESC LIMIT 50",
             [id],
@@ -97,6 +108,7 @@ impl Core {
             "text": t,
             "pipeline": p,
             "issues": issues,
+            "reach": reach,
             "number": d.as_ref().map(|d| d["number"].clone()),
             "active": d.as_ref().is_some_and(|d| d["active"] == 1),
             "deployed": d.map(|d| d["snapshot"]["yaml"].clone()),
@@ -121,9 +133,28 @@ impl Core {
         s
     }
 
-    pub(super) fn check_pipeline(&self, yaml: &str) -> Result<Value> {
-        let (pl, issues) = self.ws.resolve(yaml);
-        Ok(json!({"pipeline": pl, "issues": issues}))
+    pub(super) fn check_pipeline(&self, p: &P) -> Result<Value> {
+        let (pl, issues) = self.ws.resolve(p.s("text")?);
+        let reach = self.reach_since(p.o("id"), pl.as_ref())?;
+        Ok(json!({"pipeline": pl, "issues": issues, "reach": reach}))
+    }
+
+    /// What a pipeline gets hold of, with a mark on every secret that the deployed version does not send there.
+    fn reach_since(&self, id: Option<&str>, p: Option<&Pipeline>) -> Result<Vec<Way>> {
+        let mut now = p.map_or(vec![], |p| self.ws.reach(p));
+        let before = match id.map(|id| self.latest(id)).transpose()?.flatten() {
+            Some(d) => {
+                let s: Snapshot = serde_json::from_value(d["snapshot"].clone())?;
+                self.ws.reach_with(&s.pipeline, &|uses| s.agents.get(uses).cloned())
+            }
+            None => vec![],
+        };
+        reach::compare(&mut now, &before);
+        Ok(now)
+    }
+    /// Whether a person has to look first, because a secret would go somewhere new.
+    pub(super) fn sends_anew(&self, snap: &Snapshot) -> Result<bool> {
+        Ok(self.reach_since(Some(&snap.id), Some(&snap.pipeline))?.iter().any(|w| w.new))
     }
 
     pub(super) fn create(&self, p: &P) -> Result<Value> {
@@ -162,8 +193,12 @@ impl Core {
         self.pipeline(p.s("id")?)
     }
 
-    pub(super) fn deploy(&self, id: &str) -> Result<Value> {
+    /// `agreed` when a person has seen where its secrets go, or when it is one of ours.
+    pub(super) fn deploy(&self, id: &str, agreed: bool) -> Result<Value> {
         let snap = self.ws.snapshot(id, &self.ws.pipeline_text(id)?, false)?;
+        if !agreed && self.sends_anew(&snap)? {
+            bail!("this pipeline sends a secret somewhere new. Look at it before you deploy")
+        }
         let body = serde_json::to_string(&snap)?;
         let n = self.db.tx(|t| {
             let last = crate::store::row(

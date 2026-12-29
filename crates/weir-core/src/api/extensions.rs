@@ -102,6 +102,7 @@ impl Core {
             "major": x.major(),
             "dev": x.dev,
             "dir": tilde(&x.dir),
+            "run": x.manifest.run,
             "permissions": x.manifest.permissions,
             "secrets": secrets,
             "entries": entries,
@@ -139,7 +140,7 @@ impl Core {
         let (kind, e) = x.entry(id).context("no such part")?;
         let cfg = with_defaults(p.0["config"].as_object().unwrap_or(&Obj::new()), &e.config);
         let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
-        let config = self.with_secrets(cfg, &e.config);
+        let config = self.with_secrets(name, cfg, &e.config)?;
         let hide = crate::proc::Redact::new(secrets.values().cloned());
         let none = CancellationToken::new();
         let mut said = vec![];

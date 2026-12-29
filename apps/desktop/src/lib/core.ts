@@ -1,14 +1,19 @@
 // The window talks to the core through one function and one stream. In the app
 // that is Tauri; in a browser (weir serve) it is HTTP on this computer.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { explain } from "./said";
 import type { Json } from "./types";
 
 export const inApp = "__TAURI_INTERNALS__" in window;
 const TOKEN = "weir-token";
-if (!inApp && /^#[0-9a-zA-Z-]{16,}$/.test(location.hash)) {
+/** The address that `weir serve` prints has the token in it. It is taken out at once, also in a tab that is open. */
+const takeToken = () => {
+  if (inApp || !/^#[0-9a-zA-Z-]{16,}$/.test(location.hash)) return false;
   sessionStorage.setItem(TOKEN, location.hash.slice(1));
   history.replaceState(null, "", "/");
-}
+  return true;
+};
+takeToken();
 const headers = () => ({ "content-type": "application/json", "x-weir-token": sessionStorage.getItem(TOKEN) ?? "" });
 
 export async function call<T = Json>(method: string, params: Json = {}): Promise<T> {
@@ -99,7 +104,7 @@ function load(key: string): Promise<void> {
       },
       (error) => {
         // A page that could not be filled must not just keep turning.
-        if (!s.snap.data && s.snap.error !== error.message) toast(error.message, "bad");
+        if (!s.snap.data && s.snap.error !== error.message) wrong(error);
         s.snap = { ...s.snap, error: error.message };
       },
     )
@@ -181,15 +186,18 @@ export function useKept<T>(key: string, start: T): [T, (value: T | ((before: T) 
   return [value, change];
 }
 
-/** Runs an action, holds the button while it works and shows what went wrong. */
-export function useAction() {
-  const [busy, setBusy] = useState(false);
+/** Runs an action, holds the button while it works and shows what went wrong. A form can show that itself. */
+export function useAction(onWrong?: (error: Error) => void) {
+  const [busy, setBusy] = useState(false),
+    tell = useLatest(onWrong);
   const run = useCallback(async <T>(fn: () => Promise<T>): Promise<T | undefined> => {
     setBusy(true);
+    // What went wrong the last time is over when somebody tries again.
+    closeBad();
     try {
       return await fn();
     } catch (error) {
-      toast((error as Error).message, "bad");
+      (tell.current ?? wrong)(error as Error);
       return undefined;
     } finally {
       setBusy(false);
@@ -202,13 +210,15 @@ export interface Toast {
   id: number;
   text: string;
   kind: "ok" | "bad";
+  /** The cause, for somebody who looks closer. */
+  more?: string;
   action?: { name: string; run: () => void };
 }
 let toasts: Toast[] = [];
 const toastSubs = new Set<() => void>();
-export function toast(text: string, kind: Toast["kind"] = "ok", action?: Toast["action"]) {
+export function toast(text: string, kind: Toast["kind"] = "ok", action?: Toast["action"], more?: string) {
   const id = Date.now() + Math.random();
-  toasts = [...toasts.slice(-3), { id, text, kind, action }];
+  toasts = [...toasts.slice(-3).filter((x) => x.text !== text), { id, text, kind, action, more }];
   toastSubs.forEach((f) => f());
   setTimeout(() => closeToast(id), kind === "bad" || action ? 9000 : 3500);
 }
@@ -216,6 +226,12 @@ export const closeToast = (id: number) => {
   toasts = toasts.filter((t) => t.id !== id);
   toastSubs.forEach((f) => f());
 };
+/** Shows an error of the core in the person's language. */
+export const wrong = (error: Error) => {
+  const { text, more } = explain(error.message);
+  toast(text, "bad", undefined, more);
+};
+const closeBad = () => toasts.filter((x) => x.kind === "bad").forEach((x) => closeToast(x.id));
 export const useToasts = () =>
   useSyncExternalStore(
     (f) => {
@@ -231,15 +247,18 @@ export const useToasts = () =>
 const LAST = "weir-place";
 if (location.hash.length < 3) {
   const last = localStorage.getItem(LAST);
-  if (last) history.replaceState(null, "", last);
+  if (last?.startsWith("#/")) history.replaceState(null, "", last);
 }
 /** Where the person is: `#/runs/12`. The back button works. */
 const readRoute = () => location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
 let route = readRoute();
 const routeSubs = new Set<() => void>();
 window.addEventListener("hashchange", () => {
+  if (takeToken()) return location.reload();
   route = readRoute();
-  localStorage.setItem(LAST, location.hash);
+  // Except for what was said about the way here.
+  toasts.filter((x) => (x.kind === "bad" || x.action) && Date.now() - x.id > 600).forEach((x) => closeToast(x.id));
+  if (location.hash.startsWith("#/")) localStorage.setItem(LAST, location.hash);
   routeSubs.forEach((f) => f());
 });
 export const go = (...path: (string | number)[]) => {
@@ -293,7 +312,7 @@ export async function pickTarget(name: string): Promise<string | null> {
 export async function saveText(name: string, text: string, type = "text/plain") {
   if (!inApp) return download(name, text, type);
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("save_text", { name, text }).catch((e) => toast(String(e), "bad"));
+  await invoke("save_text", { name, text }).catch((e) => wrong(new Error(String(e))));
 }
 export function download(name: string, body: BlobPart, type = "text/plain") {
   const a = Object.assign(document.createElement("a"), {

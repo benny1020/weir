@@ -3,21 +3,15 @@ import { call, download, go, inApp, pickFile, pickTarget, refresh, toast, useAct
 import { useCrew } from "../lib/crew";
 import { freeId, slug, setTop } from "../lib/edit";
 import type { Json, Step } from "../lib/types";
-import { pickWord, t } from "../lib/words";
+import { inOrder } from "../lib/pipelines";
+import { said } from "../lib/said";
+import { pickWord, t, with_ } from "../lib/words";
 import { openUrl } from "../lib/core";
 import { Icon } from "../ui/icons";
 import { PipelineMap, triggerWord } from "../ui/Map";
 import { ByWords } from "../ui/ByWords";
 import { Button, Dialog, Empty, Labelled, Loading, Switch } from "../ui/parts";
-
-/** What was used last comes first, then the team standard. The demos are at the end. */
-const inOrder = (list: Json[]) => {
-  const rank = (p: Json) => [p.id.startsWith("demo") ? 1 : 0, -(p.recent[0]?.id ?? 0), p.id === "development" ? 0 : 1];
-  return [...list].sort((a, b) => {
-    const [x, y] = [rank(a), rank(b)];
-    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || String(a.name).localeCompare(String(b.name));
-  });
-};
+import { Leaving, Reaches } from "./Deploy";
 
 export function PipelinesPage() {
   const { data } = useCore<Json[]>("pipelines.list"),
@@ -63,7 +57,7 @@ export function PipelinesPage() {
                 <th>{t("이름", "Name")}</th>
                 <th>{t("레포지토리", "Repository")}</th>
                 <th>{t("시작 조건", "Starts when")}</th>
-                <th>{t("최근 실행", "Recent runs")}</th>
+                <th>{t("이력", "History")}</th>
                 <th>{t("버전", "Version")}</th>
                 <th>{t("켜짐", "On")}</th>
                 <th />
@@ -91,7 +85,7 @@ export function PipelinesPage() {
                         {t("시작할 때 고름", "Picked at the start")}
                       </span>
                     ) : (
-                      p.repository
+                      <span style={{ whiteSpace: "nowrap" }}>{p.repository}</span>
                     )}
                   </td>
                   <td>
@@ -142,7 +136,7 @@ export function PipelinesPage() {
                           }}
                         />
                       ))}
-                      <span className="link">{t("이력", "History")}</span>
+                      <span className="link">{p.recent.length ? t("보기", "See") : t("아직 없음", "None yet")}</span>
                     </button>
                   </td>
                   <td>
@@ -183,8 +177,8 @@ export function PipelinesPage() {
                     <Button
                       small
                       kind="ghost"
-                      icon="up"
-                      name={t("내보내기", "Export")}
+                      icon="share"
+                      name={t("파일로 내보내기", "Export as a file")}
                       onClick={(e) => {
                         e.stopPropagation();
                         setOut(p);
@@ -483,7 +477,7 @@ function Import({ onClose }: { onClose: () => void }) {
           {look && !look.ok && (
             <div className="note bad">
               {look.error.line ? t(`${look.error.line}번째 줄: `, `Line ${look.error.line}: `) : ""}
-              {look.error.message}
+              {said(look.error.message)}
             </div>
           )}
           <div className="row">
@@ -569,6 +563,18 @@ function Import({ onClose }: { onClose: () => void }) {
               );
             })}
           </div>
+          {!!look.reach?.length && (
+            <section className="sect">
+              <h3>{t("이 컴퓨터와 밖에서 하는 일", "What it does on this computer and outside")}</h3>
+              <p className="sub" style={{ marginTop: -6 }}>
+                {t(
+                  "다른 사람이 만든 것이라면 하나씩 확인하세요. 비밀값은 적힌 곳으로만 갑니다.",
+                  "If somebody else made it, go through these. A secret goes only where it says here.",
+                )}
+              </p>
+              <Reaches list={look.reach} />
+            </section>
+          )}
           {look.extensions.some((e: Json) => e.state === "missing") && (
             <div className="note wait">
               {t(
@@ -615,7 +621,7 @@ function Upgrade({ p, onClose }: { p: Json; onClose: () => void }) {
     [busy, run] = useAction();
   const { data: now } = useCore<Json>("pipelines.get", { id: p.id }),
     next = useMemo(() => (now ? setTop(now.text, "extends", target) : null), [now, target]);
-  const { data: check } = useCore<Json>(next ? "pipelines.check" : null, { text: next });
+  const { data: check } = useCore<Json>(next ? "pipelines.check" : null, { id: p.id, text: next });
   const a: Step[] = now?.pipeline?.steps ?? [],
     b: Step[] = check?.pipeline?.steps ?? [],
     word = (s: Step) => s.name || s.id;
@@ -640,7 +646,10 @@ function Upgrade({ p, onClose }: { p: Json; onClose: () => void }) {
   ];
   return (
     <Dialog
-      title={t(`${p.name}을 표준 v${p.newer}로 올리면`, `Moving ${p.name} to standard v${p.newer}`)}
+      title={t(
+        `${with_(p.name, "을", "를")} 표준 ${with_(`v${p.newer}`, "으로", "로")} 올리면`,
+        `Moving ${p.name} to standard v${p.newer}`,
+      )}
       onClose={onClose}
     >
       {!check ? (
@@ -664,9 +673,10 @@ function Upgrade({ p, onClose }: { p: Json; onClose: () => void }) {
             .filter((i: Json) => i.error)
             .map((i: Json, k: number) => (
               <div key={k} className="note bad">
-                {i.message}
+                {said(i.message)}
               </div>
             ))}
+          <Leaving list={(check.reach ?? []).filter((r: Json) => r.new)} />
           <div className="row">
             <Button
               kind="pri"
@@ -675,7 +685,7 @@ function Upgrade({ p, onClose }: { p: Json; onClose: () => void }) {
               onClick={() =>
                 run(async () => {
                   await call("pipelines.save", { id: p.id, text: next });
-                  await call("pipelines.deploy", { id: p.id });
+                  await call("pipelines.deploy", { id: p.id, agreed: true });
                   refresh("pipelines.");
                   toast(t("올리고 배포했습니다", "Moved and deployed"));
                   onClose();

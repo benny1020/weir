@@ -11,6 +11,7 @@ pub mod model;
 pub mod people;
 pub mod proc;
 pub mod prompt;
+pub mod reach;
 pub mod runner;
 pub mod sandbox;
 pub mod scaffold;

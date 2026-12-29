@@ -87,7 +87,7 @@ A folder, a small `extension.yml` and a program in any language. Weir draws the 
 
 ### Pipelines that work from the first day
 
-Four are there and deployed: the team standard, Anthropic's development process, the Claude Code team and OpenAI's harness engineering. Pick a repository under **New work** and they run. There is nothing to build or to deploy first.
+Four are there and deployed: the team standard, Anthropic's development process, the Claude Code team and OpenAI's harness engineering. **New work** says how many steps each has and how often it asks you. Pick a repository, and they run. There is nothing to build or to deploy first.
 
 The ways of the two companies are our own renderings of what they have published, each with its sources. Symphony and staged documents are there as templates too. Steps that a standard locks cannot be weakened by any repository.
 
@@ -106,7 +106,7 @@ The ways of the two companies are our own renderings of what they have published
 - **Claude and OpenAI models.** Let one company's model review what the other's wrote.
 - **Runs that survive.** Quit in the middle, or lose power: the next start picks up at the right step. Whatever changes something outside is never repeated without asking.
 - **A record** of who decided what, on which commit. It cannot be edited.
-- **Pipelines that travel.** Export one with its agents and rules as a file. Keys never leave the keychain.
+- **Pipelines that travel.** Export one with its agents and rules as a file. Keys never leave the keychain. When you bring in one that somebody else made, you first see which commands it runs and where it sends a secret, and it is deployed only after you have agreed.
 
 ## Get started
 
@@ -156,7 +156,7 @@ It lives in `~/Weir` with your agents and rules. Put that folder into Git to sha
 
 Approvals hold back agents and pipelines. They do not hold back other programs on your computer. Agents write only to their own checkout and never commit, push or merge themselves, but they are not in a virtual machine. To be sure about merges, protect your base branch on GitHub. [What is enforced, and how it was tested →](docs/security.md)
 
-This is a first version for one person on one Mac. Real Codex models have taken work through a whole pipeline, and were asked about it afterwards and changed a step. For Claude Code the program was real and the model a stand-in. The four pipelines that come with the app, conversations, going back, failing CI, merges and conflicts have all been run with both tools, and you can [run the same checks](scripts/tools) yourself. No real Claude model has gone through it yet, so expect rough edges there. It has no webhooks, team server or signed builds yet, and Windows and Linux are untested.
+This is a first version for one person on one Mac. Real Codex models have taken work through a whole pipeline, and were asked about it afterwards and changed a step. For Claude Code the program was real and the model a stand-in. The four pipelines that come with the app, conversations, going back and sending work back after a review have been run with each of the two tools. Failing CI, merging and conflicts have been run once, with Claude Code building and Codex reviewing. GitHub was a stand-in as well. You can [run the same checks](scripts/tools) yourself. No real Claude model has gone through it yet, so expect rough edges there. It has no webhooks, team server or signed builds yet, and Windows and Linux are untested.
 
 ## Under the hood
 

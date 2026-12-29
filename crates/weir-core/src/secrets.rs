@@ -13,6 +13,21 @@ pub trait Secrets: Send + Sync {
     fn names(&self) -> Vec<String>;
 }
 
+/// Why whoever asks may not have a secret of this name. The name says whose it is: `connection/…` goes to the model
+/// and nowhere else, `<extension>/…` to that extension, and one without a slash to whom a person gives it.
+pub fn refused(name: &str, extension: Option<&str>) -> Option<String> {
+    if name.contains("${{") {
+        return Some("the name of a secret has to be written out, not made from a value".into());
+    }
+    match name.split_once('/') {
+        Some((of, _)) if format!("{of}/") == crate::access::KEYS => {
+            Some(format!("`{name}` is the key of a model connection. It goes to the model and nowhere else"))
+        }
+        Some((of, _)) if extension != Some(of) => Some(format!("`{name}` belongs to the extension `{of}`")),
+        _ => None,
+    }
+}
+
 const SERVICE: &str = "weir";
 
 /// The keychain cannot be listed safely, so the names are kept beside it.

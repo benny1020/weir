@@ -6,4 +6,7 @@ dist/
 .env
 .env.*
 apps/desktop/src-tauri/gen/
-.claude/settings.local.json
+.claude/
+*.pem
+*.p12
+*.key

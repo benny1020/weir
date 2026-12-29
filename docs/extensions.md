@@ -62,7 +62,7 @@ permissions:
 ```
 
 - The kinds are `triggers`, `steps`, `notifiers` and `runners`. One extension may hold several.
-- Setting types: `string`, `text` (several lines), `number`, `boolean`, `list`, `object`, `secret`. `enum` makes a menu. For `secret` the person picks the **name** of a saved secret, and the extension gets its value.
+- Setting types: `string`, `text` (several lines), `number`, `boolean`, `list`, `object`, `secret`. `enum` makes a menu. For `secret` the person picks the **name** of a saved secret, and the extension gets its value. An extension can name its own secrets and those without an owner, never those of another extension or the key of a model connection.
 - `title`, `description` and `help` can be `{ en: …, ko: … }`.
 - Pipelines write **name/id@major**, such as `deploy-event/failed@1`. Raise the major version when a change breaks them.
 
