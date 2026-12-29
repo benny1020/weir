@@ -441,7 +441,7 @@ async fn a_value_stays_in_the_path_that_was_agreed_to() {
     );
     let l = Lab::new(&text, json!({})).await;
     l.core.secrets.set("mine", "s3cret").unwrap();
-    for bad in ["../other", "..", "a/b", "a?b"] {
+    for bad in ["../other", "..", "a/../../b"] {
         let id = l.start(bad);
         l.asked(id, "failed").await;
     }
@@ -449,4 +449,9 @@ async fn a_value_stays_in_the_path_that_was_agreed_to() {
     let id = l.start("42");
     l.until(id, "done").await;
     assert!(heard.lock().unwrap().starts_with("GET /team/42?q=42 "), "{}", heard.lock().unwrap());
+    // The name of a branch has slashes in it, and is one name all the same.
+    heard.lock().unwrap().clear();
+    let id = l.start("weir/1-go");
+    l.until(id, "done").await;
+    assert!(heard.lock().unwrap().starts_with("GET /team/weir%2F1-go?"), "{}", heard.lock().unwrap());
 }

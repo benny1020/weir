@@ -178,6 +178,11 @@ const films = {
       await wait(w, 500);
       await w.press(p.locator("tbody tr").first());
       await wait(w, 1100);
+      const further = p.locator(".beyond .down");
+      if (await further.count()) {
+        await w.press(further);
+        await wait(w, 800);
+      }
       await w.press(p.getByRole("button", { name: say("개발자와 대화", "Talk with Developer") }));
       await wait(w, 700);
       await w.press(p.locator(".idea").first());

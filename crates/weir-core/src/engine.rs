@@ -1036,7 +1036,16 @@ impl Core {
             return Ok(Outcome::Failed(why));
         }
         let w = expr::fill_all(&Value::Object(step.with.clone()), ctx)?;
-        let url = text(&w["url"]);
+        let carries = carried(&step.with).unwrap_or_default();
+        let mut url = text(&w["url"]);
+        // Where a secret goes was agreed to, up to the gaps in the path.
+        if let (false, Some(written)) = (carries.is_empty(), step.with.get("url").and_then(Value::as_str)) {
+            let path = address::path_of(written);
+            match address::fill_path(path, |v| Ok(text(&expr::fill(v, ctx)?))) {
+                Ok(p) => url = p + &text(&expr::fill(&written[path.len()..], ctx)?),
+                Err(why) => return Ok(Outcome::Failed(why.to_string())),
+            }
+        }
         if !(url.starts_with("https://") || url.starts_with("http://")) {
             return Ok(Outcome::Failed("the address has to start with http:// or https://".into()));
         }
@@ -1048,14 +1057,6 @@ impl Core {
             w["headers"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), text(v))).collect();
         let mut hide = vec![];
         // As they are written in the step, whatever the values that were filled in say.
-        let carries = carried(&step.with).unwrap_or_default();
-        if !carries.is_empty() {
-            let path = address::path_of(step.with.get("url").and_then(Value::as_str).unwrap_or(""));
-            if !address::stays(path, &text(&expr::fill(path, ctx)?)) {
-                let why = "a value in this address leads out of the path that was agreed to";
-                return Ok(Outcome::Failed(why.into()));
-            }
-        }
         for (k, name) in carries {
             let v = self.secrets.get(name).with_context(|| format!("secret `{name}` is not saved"))?;
             hide.push(v.clone());

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { call, go, useAction, useCore, useKept } from "../lib/core";
+import { call, forget, go, keep, recall, useAction, useCore, useKept } from "../lib/core";
 import { inOrder } from "../lib/pipelines";
 import type { Json, Pipeline } from "../lib/types";
 import { t } from "../lib/words";
@@ -115,7 +115,8 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
     crew = useCrew(),
     [busy, run] = useAction();
   const ready = useMemo(() => inOrder(data?.filter((p) => p.number) ?? []), [data]);
-  const [id, setId] = useState(pipeline ?? ""),
+  // What was picked is still picked after a visit to the settings.
+  const [id, setId] = useState<string>(pipeline ?? recall("start pipeline") ?? ""),
     [every, setEvery] = useState(false),
     [request, setRequest] = useKept("start request", ""),
     [done, setDone] = useState(""),
@@ -127,7 +128,11 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
       last = localStorage.getItem(LAST);
     setId((own.find((p) => p.id === last) ?? own.find((p) => p.id === FIRST) ?? own[0] ?? ready[0]).id);
   }, [ready]);
-  const { data: full } = useCore<{ pipeline: Pipeline }>(id ? "pipelines.get" : null, { id });
+  const { data: read } = useCore<{ pipeline: Pipeline }>(id ? "pipelines.get" : null, { id }),
+    // Until the next one is read the page stays as it is, or everything below would jump twice.
+    before = useRef(read);
+  if (read) before.current = read;
+  const full = read ?? before.current;
   // The one that is chosen is always there, wherever it stands in the list.
   const { data: repositories } = useCore<Json[]>("repositories.list"),
     box = useRef<HTMLTextAreaElement>(null);
@@ -156,7 +161,7 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
               go: () => go("repositories", repository),
             }
           : undefined;
-  const able = !missing && (!any || !!repository);
+  const able = !!read && !missing && (!any || !!repository);
   const begin = () =>
     run(async () => {
       const r = await call("runs.start", {
@@ -167,6 +172,7 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
         inputs: link.trim() ? { link: link.trim() } : {},
       });
       setRequest("");
+      forget("start pipeline");
       localStorage.setItem(LAST, id);
       go("runs", r.run);
     });
@@ -240,7 +246,15 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
               {t("어떤 방식으로 할까요?", "Which pipeline?")}
               <div className="picks">
                 {shown.map((p) => (
-                  <Way key={p.id} p={p} on={p.id === id} onPick={() => setId(p.id)} />
+                  <Way
+                    key={p.id}
+                    p={p}
+                    on={p.id === id}
+                    onPick={() => {
+                      setId(p.id);
+                      keep("start pipeline", p.id);
+                    }}
+                  />
                 ))}
               </div>
               {shown.length < ready.length && (

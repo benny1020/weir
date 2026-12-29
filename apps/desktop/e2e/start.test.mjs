@@ -47,6 +47,12 @@ test("work starts in any repository with a pipeline that is already there", asyn
     assert.equal(await w.button("시작").isEnabled(), false);
     // Who approves is said before it starts, and the team standard asks for every change.
     await p.getByText("위험이 낮은 변경이 사람 승인 없이 병합까지 갑니다", { exact: false }).waitFor();
+    // The way there leads to the settings, and what was picked and written is still there afterwards.
+    await w.button("레포지토리에 test 명령을 더해야 합니다").click();
+    await p.waitForURL(/#\/repositories\/shop/);
+    await w.go("/start");
+    assert.ok(await ways.getByRole("radio", { name: /^Anthropic/ }).isChecked());
+    assert.equal(await p.getByLabel("무엇이 바뀌면 좋겠나요?").inputValue(), "부분 환불을 추가해 주세요");
     await repository.selectOption("bank");
     await p.getByText("이 레포지토리에 test 명령이 없습니다.").waitFor({ state: "detached" });
 

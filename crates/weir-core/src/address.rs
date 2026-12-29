@@ -4,6 +4,8 @@
 //! `evil.example` to curl. What a person is shown has to be where it goes, so anything that could be read in two ways
 //! is no address here.
 
+use anyhow::{Result, bail};
+
 /// Where an address leads, and whether what is sent there can be read on the way.
 #[derive(Debug, PartialEq)]
 pub struct Place<'a> {
@@ -21,7 +23,7 @@ const ODD: &str = "this is not a usable address";
 const FROM_VALUE: &str = "a secret only goes to a place that is written out, not to one that comes from a value";
 const OPEN: &str = "the address has to start with https://";
 
-pub fn read(url: &str) -> Result<Place<'_>, &'static str> {
+pub fn read(url: &str) -> std::result::Result<Place<'_>, &'static str> {
     let (encrypted, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
         (Some(rest), _) => (true, rest),
         (_, Some(rest)) => (false, rest),
@@ -68,19 +70,28 @@ pub fn path_of(written: &str) -> &str {
     }
     &written[..at]
 }
-/// Whether what was filled into a path stays where it was put. `../other` would lead to somebody else's place.
-pub fn stays(written: &str, filled: &str) -> bool {
-    let mut plain = String::new();
+/// Fills the gaps of a path. A value goes in as one name, with its slashes and question marks written so that they mean
+/// nothing: `weir/1-go` is a branch and not two folders. `../other` would lead to somebody else's place.
+pub fn fill_path(written: &str, value: impl Fn(&str) -> Result<String>) -> Result<String> {
+    let mut out = String::new();
     let mut rest = written;
-    while let Some((before, after)) = rest.split_once("${{") {
-        plain += before;
-        rest = after.split_once("}}").map_or("", |x| x.1);
+    while let Some(at) = rest.find("${{") {
+        out += &rest[..at];
+        let end = rest[at..].find("}}").map_or(rest.len(), |e| at + e + 2);
+        let v = value(&rest[at..end])?;
+        let up = |part: &str| [".", ".."].contains(&part.to_lowercase().replace("%2e", ".").as_str());
+        if v.split(['/', '\\']).any(up) {
+            bail!("a value in this address leads out of the path that was agreed to")
+        }
+        for b in v.bytes() {
+            match b {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(b as char),
+                _ => out += &format!("%{b:02X}"),
+            }
+        }
+        rest = &rest[end..]
     }
-    plain += rest;
-    let up = |s: &str| [".", ".."].contains(&s.to_lowercase().replace("%2e", ".").as_str());
-    !filled.contains(['?', '#', '\\'])
-        && filled.matches('/').count() == plain.matches('/').count()
-        && !filled.split('/').any(up)
+    Ok(out + rest)
 }
 
 /// How a place is shown to people. What is no address is shown as it is written, so that it looks as odd as it is.
@@ -150,18 +161,17 @@ mod tests {
         let written = "https://a.example/repos/${{ x == '?' }}/hook${{ y }}?q=${{ z }}#top";
         let path = path_of(written);
         assert_eq!(path, "https://a.example/repos/${{ x == '?' }}/hook${{ y }}");
-        for (x, y, ok) in [
-            ("one", "s", true),
-            ("한 글", "", true),
-            ("..", "", false),
-            ("%2E.", "", false),
-            ("../two", "", false),
-            ("one/two", "", false),
-            ("one", "?to=me", false),
-            ("one", "#", false),
-            ("..\\two", "", false),
+        let fill = |x: &str, y: &str| fill_path(path, |e| Ok(if e.contains("x ==") { x.into() } else { y.into() }));
+        for (x, y, filled) in [
+            ("one", "s", "one/hooks"),
+            ("weir/1-go", "", "weir%2F1-go/hook"),
+            ("한 글", "?to=me#", "%ED%95%9C%20%EA%B8%80/hook%3Fto%3Dme%23"),
+            ("v1.2..3", "", "v1.2..3/hook"),
         ] {
-            assert_eq!(stays(path, &format!("https://a.example/repos/{x}/hook{y}")), ok, "{x} {y}");
+            assert_eq!(fill(x, y).unwrap(), format!("https://a.example/repos/{filled}"));
+        }
+        for out in ["..", "%2E.", "../two", "one/../../two", "..\\two", "."] {
+            assert!(fill(out, "").is_err(), "{out}");
         }
     }
 
