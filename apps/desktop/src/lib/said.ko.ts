@@ -370,6 +370,8 @@ export const KO: Record<string, string> = {
     "`{}` 값을 준다고 밝힌 곳이 없습니다. 값이 없으면 이 스텝을 건너뜁니다",
   "repository `{}` has no `{}` command, so this step is left out there":
     "`{}` 레포지토리에 `{}` 명령이 없어 이 스텝을 건너뜁니다",
+  "only {} MB are free where the checkouts are made. Make room, then try this again":
+    "작업 폴더가 있는 디스크에 {}MB만 남았습니다. 공간을 비운 뒤 다시 하세요",
   "`every: {}` has to be `10s` or more": "`every: {}`는 `10s` 이상이어야 합니다",
 
   // Expressions.
@@ -406,6 +408,10 @@ export const KO: Record<string, string> = {
     "GitLab이 GITLAB_TOKEN을 받지 않습니다. 만료됐을 수 있습니다",
   "GitLab does not merge it yet": "GitLab이 아직 병합하지 않습니다",
   "GitLab is checking whether it can be merged": "GitLab이 병합할 수 있는지 확인하고 있습니다",
+  "GitHub did not run {}. Run it again there: {}": "GitHub가 {} 검사를 돌리지 못했습니다. 거기서 다시 실행하세요: {}",
+  "Somebody stopped the pipeline. Run it again on GitLab: {}":
+    "누군가 파이프라인을 멈췄습니다. GitLab에서 다시 실행하세요: {}",
+  "GitLab could not run {}. Run it again there: {}": "GitLab이 {} 작업을 돌리지 못했습니다. 거기서 다시 실행하세요: {}",
   "GitLab is holding the merge: {}": "GitLab이 병합을 막고 있습니다: {}",
   "GitLab is merging it": "GitLab이 병합하고 있습니다",
   "GitLab is still taking in the new commit": "GitLab이 새 커밋을 받아들이고 있습니다",

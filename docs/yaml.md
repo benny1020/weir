@@ -225,7 +225,7 @@ Agents read the `CLAUDE.md` and `AGENTS.md` of a repository from its base branch
 # weir.yml
 extensions:
   gitlab: { url: https://gitlab.example.com }   # filled in on the page of the extension. The token is in the keychain
-trees: ~/weir-work                              # where the checkouts of runs are made. Left out: the data of the app
+trees: ~/weir-work                              # where the checkouts of runs are made. Left out: ~/.weir/trees. A path without a space is best
 max_runs: 4                                     # runs at the same time
 max_agents: 4                                   # agents at the same time
 ```

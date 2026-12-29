@@ -19,8 +19,9 @@ import test from "node:test";
 import { github } from "./github.mjs";
 import { gitlab, TOKEN } from "./gitlab.mjs";
 import { models, PRIVATE } from "./models.mjs";
+import { fileURLToPath } from "node:url";
 
-const WEIR = process.env.WEIR_BIN ?? new URL("../../target/debug/weir", import.meta.url).pathname;
+const WEIR = process.env.WEIR_BIN ?? fileURLToPath(new URL("../../target/debug/weir", import.meta.url));
 const PATH = [process.env.PATH, join(homedir(), ".local/bin"), "/opt/homebrew/bin"].join(delimiter);
 const installed = (name) => PATH.split(delimiter).some((d) => existsSync(join(d, name)));
 const skip = !(installed("claude") && installed("codex")) && "Claude Code and Codex are not both installed";

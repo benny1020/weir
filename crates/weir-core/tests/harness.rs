@@ -164,6 +164,9 @@ async fn a_planted_git_hook_never_runs() {
 
 #[tokio::test]
 async fn a_check_runs_behind_the_walls() {
+    if weir_core::sandbox::within_another() {
+        return eprintln!("left out: there is no sandbox in a sandbox");
+    }
     // The change itself is a check script that tries to approve its own work.
     let l = lab(
         "  checks: [sh src/check.sh]\n  max_rounds: 0\n",

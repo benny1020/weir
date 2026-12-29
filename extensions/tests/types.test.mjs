@@ -5,8 +5,9 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../..", import.meta.url).pathname,
+const root = fileURLToPath(new URL("../..", import.meta.url)),
   tsc = join(root, "apps/desktop/node_modules/.bin/tsc");
 /** The mistakes that it finds in some files, beside the kit. */
 function mistakes(files) {

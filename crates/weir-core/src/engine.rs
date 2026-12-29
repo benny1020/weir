@@ -164,6 +164,24 @@ fn claim(path: &std::path::Path) -> Option<std::fs::File> {
     (unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&f), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(f)
 }
 
+/// Where the app keeps its runs and records.
+pub const DATA: &str = "~/Library/Application Support/Weir";
+
+/// How many bytes can still be written in a folder.
+fn room_on_disk(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut out = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: the path ends in a zero, and `out` has the size that the call fills.
+    let said = unsafe { libc::statvfs(path.as_ptr(), out.as_mut_ptr()) };
+    if said != 0 {
+        return None;
+    }
+    // SAFETY: the call has filled it.
+    let s = unsafe { out.assume_init() };
+    Some(u64::from(s.f_bavail) * s.f_frsize as u64)
+}
+
 impl Core {
     pub fn open(o: Options) -> Result<Arc<Core>> {
         // What is in them is nobody else's business. A folder that is there already keeps the rights it has.
@@ -631,6 +649,12 @@ impl Core {
             git::remove_worktree(&path, w)
         }
         let (dir, branch) = (self.trees().join(id.to_string()), branch_of(run));
+        let up = self.trees();
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&up)?;
+        // A disk that fills up in the middle of a run breaks more than this run.
+        if let Some(free) = room_on_disk(&up).filter(|free| *free < 1 << 30) {
+            bail!("only {} MB are free where the checkouts are made. Make room, then try this again", free >> 20)
+        }
         let base = match run["base_sha"].as_str() {
             Some(s) => s.to_string(),
             None => git::base(&path, &repo.base)?,
@@ -724,21 +748,26 @@ impl Core {
     pub(crate) fn trees(&self) -> PathBuf {
         // The file can be written by hand, or come from somebody else through Git.
         let chosen = self.ws.settings().map(|s| expand(&s.trees)).unwrap_or_default();
-        if self.apart(&chosen) { chosen } else { self.data.join("trees") }
+        if self.apart(&chosen) { chosen } else { self.own_trees() }
+    }
+    /// Where they are when nobody has chosen. `Application Support` has a space in it, and many scripts and build tools
+    /// stumble over that, so the app keeps them beside it.
+    pub(crate) fn own_trees(&self) -> PathBuf {
+        if self.data == expand(DATA) { expand("~/.weir/trees") } else { self.data.join("trees") }
     }
     /// Whether a folder can be for checkouts alone: not around, and not in, what is Weir's own or holds programs. All of
     /// it is closed to every run.
     pub(crate) fn apart(&self, dir: &Path) -> bool {
         let mut own = crate::sandbox::programs();
         own.extend([self.ws.home.clone(), self.data.clone()]);
-        dir == self.data.join("trees")
+        dir == self.own_trees()
             || dir.is_absolute()
                 && !expand("~/").starts_with(dir)
                 && !own.iter().any(|p| p.starts_with(dir) || dir.starts_with(p))
     }
     /// The same, with every other place that still has one: somebody can choose another folder at any time.
     pub(crate) fn tree_roots(&self) -> Vec<PathBuf> {
-        let mut out = vec![self.trees(), self.data.join("trees")];
+        let mut out = vec![self.trees(), self.own_trees(), self.data.join("trees")];
         let there = self.db.rows("SELECT DISTINCT worktree FROM runs WHERE worktree IS NOT NULL", []);
         for w in there.unwrap_or_default() {
             out.extend(w["worktree"].as_str().and_then(|w| Path::new(w).parent()).map(PathBuf::from))

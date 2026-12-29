@@ -49,6 +49,10 @@ const pr = async ({ config, settings, secrets, run, report, dry_run, log }) => {
   return { output: { number: mr.iid, url: mr.web_url } };
 };
 
+/** Reasons for a job to fail that lie with GitLab and its runners. A script that failed or took too long is not here. */
+const NOT_THE_CODE =
+  /^(runner_|stuck_|scheduler_|api_failure|data_integrity_failure|no_matching_runner|ci_quota_exceeded|builds_disabled|job_router_failure)/;
+
 /** @type {import("./weir.mjs").Host["checks"]} */
 const checks = async ({ config, settings, secrets, run, context, dry_run }) => {
   if (dry_run) return { output: { passed: 0 } };
@@ -72,12 +76,19 @@ const checks = async ({ config, settings, secrets, run, context, dry_run }) => {
   if (now.status === "skipped") return { output: { passed: 0 } };
   if (now.status === "manual")
     return new Wait(300, `Somebody has to start a job on GitLab: ${now.web_url}`, { person: true });
-  if (now.status === "canceled") throw new Error(`the pipeline was cancelled on GitLab: ${now.web_url}`);
+  if (now.status === "canceled")
+    return new Wait(120, `Somebody stopped the pipeline. Run it again on GitLab: ${now.web_url}`, { person: true });
   if (!["success", "failed"].includes(now.status))
     return new Wait(30, `The pipeline is ${now.status.replaceAll("_", " ")}`);
   const jobs = await every(ask, `/projects/${at.id}/pipelines/${now.id}/jobs`);
   if (now.status === "success") return { output: { passed: jobs.filter((j) => j.status === "success").length } };
-  const bad = jobs.filter((j) => j.status === "failed" && !j.allow_failure);
+  const red = jobs.filter((j) => j.status === "failed" && !j.allow_failure),
+    bad = red.filter((j) => !NOT_THE_CODE.test(j.failure_reason ?? ""));
+  // An agent would look for a mistake in code that nothing has looked at. Somebody has to start these again.
+  if (red.length && !bad.length)
+    return new Wait(120, `GitLab could not run ${red[0].name}. Run it again there: ${red[0].web_url}`, {
+      person: true,
+    });
   const said = await Promise.all(
     bad.slice(0, 5).map(async (j) => `- ${j.name} ${j.web_url}\n\n\`\`\`\n${await printed(ask, at, j)}\n\`\`\``),
   );

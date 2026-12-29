@@ -296,8 +296,8 @@ function Trees({ value, own, onSave }: { value: string; own: string; onSave: (v:
     <Labelled
       label={t("작업 폴더", "Checkouts")}
       help={t(
-        "실행마다 여기에 번호로 된 폴더가 생깁니다. 비우면 앱의 데이터 폴더를 씁니다. 다음 실행부터 적용됩니다.",
-        "Every run gets a folder with its number in here. Left empty, it is in the data of the app. It holds from the next run on.",
+        "실행마다 여기에 번호로 된 폴더가 생깁니다. 비우면 아래 흐리게 보이는 폴더를 씁니다. 경로에 공백이 없어야 빌드 도구가 잘 돕니다. 다음 실행부터 적용됩니다.",
+        "Every run gets a folder with its number in here. Left empty, it is the one shown in grey. Build tools work best without a space in the path. It holds from the next run on.",
       )}
     >
       <div className="row">

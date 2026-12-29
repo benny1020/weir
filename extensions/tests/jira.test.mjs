@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 /** Asks the extension the way Weir does: one line in, lines out. */
 const ask = (site) =>
   new Promise((resolve) => {
-    const main = new URL("../jira-ticket/main.mjs", import.meta.url).pathname;
+    const main = fileURLToPath(new URL("../jira-ticket/main.mjs", import.meta.url));
     const p = spawn(process.execPath, [main], { stdio: ["pipe", "pipe", "ignore"] });
     let out = "";
     p.stdout.on("data", (d) => (out += d));

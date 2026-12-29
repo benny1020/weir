@@ -7,8 +7,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { gitlab, TOKEN } from "../../scripts/tools/gitlab.mjs";
+import { fileURLToPath } from "node:url";
 
-const main = new URL("../gitlab/main.mjs", import.meta.url).pathname;
+const main = fileURLToPath(new URL("../gitlab/main.mjs", import.meta.url));
 
 /** A checkout with a branch of a run, and a GitLab it came from. */
 async function desk(change) {
@@ -96,6 +97,20 @@ using("a job that fails is told with what it printed", async ({ hub, ask }) => {
   await ask("run:pr");
   const { error } = await ask("run:checks");
   assert.match(error.message, /These jobs failed:\n- build .*\n\n```\nexpected 3, got 4\n```/);
+});
+using("a job that no runner has run is not the fault of the code", async ({ hub, ask }) => {
+  hub.fail(1);
+  await ask("run:pr");
+  for (const reason of ["runner_system_failure", "stuck_pending_no_matching_runners", "ci_quota_exceeded"]) {
+    hub.state.reason = reason;
+    const { wait } = await ask("run:checks");
+    assert.match(wait.reason, /could not run build\. Run it again there/);
+    assert.equal(wait.person, true);
+  }
+  for (const reason of ["script_failure", "job_execution_timeout", undefined]) {
+    hub.state.reason = reason;
+    assert.match((await ask("run:checks")).error.message, /These jobs failed/, reason);
+  }
 });
 using(
   "only the pipeline of the newest commit counts",

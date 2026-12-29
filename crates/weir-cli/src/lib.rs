@@ -73,8 +73,7 @@ fn settings_folder(a: &Args) -> Result<PathBuf> {
 }
 
 fn open(a: &Args) -> Result<Arc<Core>> {
-    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
-    let data = a.flags.get("data").map_or_else(|| home.join("Library/Application Support/Weir"), PathBuf::from);
+    let data = a.flags.get("data").map_or_else(|| weir_core::sandbox::expand(weir_core::engine::DATA), PathBuf::from);
     Core::open(Options {
         home: settings_folder(a)?,
         secrets: secrets(&data),

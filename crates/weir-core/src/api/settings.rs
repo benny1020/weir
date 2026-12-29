@@ -160,7 +160,7 @@ impl Core {
     }
 
     pub(super) fn get_settings(&self) -> Result<Value> {
-        let own = self.data.join("trees");
+        let own = self.own_trees();
         Ok(json!({"settings": self.ws.settings()?, "home": self.ws.home, "data": self.data, "trees": own}))
     }
 

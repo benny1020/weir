@@ -6,8 +6,9 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-const kit = new URL("../../templates/scaffold/", import.meta.url).pathname;
+const kit = fileURLToPath(new URL("../../templates/scaffold/", import.meta.url));
 const MAIN = {
   js: [
     "weir.mjs",

@@ -98,7 +98,7 @@ export async function gitlab(dir, repo, { change = (mr) => mr } = {}) {
         : [200, { parent_ids: git("rev-list", "--parents", "-1", more).split(" ").slice(1) }];
     if (what === "pipelines") {
       const status = Number(which) <= state.red ? "failed" : "success";
-      return [200, [{ id: 1, name: "build", status, web_url: `${address}/jobs/1` }]];
+      return [200, [{ id: 1, name: "build", status, failure_reason: state.reason, web_url: `${address}/jobs/1` }]];
     }
     if (what === "jobs") return [200, state.log ?? "\x1b[31mexpected 3, got 4\x1b[0m"];
     if (what !== "merge_requests") return [404, { message: "404 Not Found" }];

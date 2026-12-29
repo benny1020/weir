@@ -224,7 +224,7 @@ host: gitlab                             # 생략하면 origin 주소로 찾습�
 # weir.yml
 extensions:
   gitlab: { url: https://gitlab.example.com }   # 앱의 확장 화면에서 채웁니다. 토큰은 키체인에 있습니다
-trees: ~/weir-work                              # 실행마다 작업 폴더가 생길 곳. 생략하면 앱의 데이터 폴더
+trees: ~/weir-work                              # 실행마다 작업 폴더가 생길 곳. 생략하면 ~/.weir/trees. 공백이 없는 경로가 좋습니다
 max_runs: 4                                     # 동시에 도는 실행
 max_agents: 4                                   # 동시에 일하는 에이전트
 ```

@@ -65,7 +65,7 @@ fn stay<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
 fn open() -> anyhow::Result<Arc<Core>> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("HOME is not set"))?);
     let at = |var: &str, usual: &str| std::env::var_os(var).map_or_else(|| home.join(usual), Into::into);
-    let data = at("WEIR_DATA", "Library/Application Support/Weir");
+    let data = at("WEIR_DATA", weir_core::engine::DATA.trim_start_matches("~/"));
     Core::open(Options {
         home: at("WEIR_HOME", "Weir"),
         secrets: Arc::new(Keychain { index: data.join("secrets.json") }),

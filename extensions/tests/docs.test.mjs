@@ -5,8 +5,9 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../..", import.meta.url).pathname,
+const root = fileURLToPath(new URL("../..", import.meta.url)),
   weir = process.env.WEIR_BIN ?? join(root, "target/debug/weir");
 
 for (const page of ["extensions.md", "extensions.ko.md"])

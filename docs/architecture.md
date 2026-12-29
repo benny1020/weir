@@ -42,7 +42,7 @@ Why not an existing workflow engine? They bring a server to run next to the app,
 
 | What a run has to itself | Where |
 | --- | --- |
-| Checkout | `<run>` in the folder for checkouts (`trees` in `weir.yml`, or else in the data folder), a Git worktree. The folder of the person is only read |
+| Checkout | `<run>` in the folder for checkouts (`trees` in `weir.yml`, or else `~/.weir/trees`, because many build tools stumble over the space in `Application Support`), a Git worktree. The folder of the person is only read |
 | Branch | `weir/<run>-<title>-<mark>`. Runs are counted on every computer, so the mark tells run 12 of two people apart on the same server |
 | Temporary folder | `TMPDIR`, one for each run. The sandbox closes those of the others |
 | Results, conversations, logs, cost | Rows with the number of the run |

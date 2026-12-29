@@ -312,6 +312,12 @@ pub fn closed(line: &str) -> Option<String> {
     Some(tilde(Path::new(path)))
 }
 
+/// Whether this is a build for tests, started by a run of Weir: Weir works on Weir. macOS puts no sandbox into another
+/// one, and the one around the run holds for everything in it. The app that people use never takes this way out.
+pub fn within_another() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("WEIR_RUN").is_some()
+}
+
 fn home() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
 }
@@ -452,6 +458,9 @@ impl Walls {
         if !cfg!(target_os = "macos") {
             return Ok(argv);
         }
+        if within_another() {
+            return self.profile().map(|_| argv);
+        }
         let mut out = vec!["/usr/bin/sandbox-exec".into(), "-p".into(), self.profile()?];
         out.extend(argv);
         Ok(out)
@@ -556,6 +565,14 @@ mod tests {
     use crate::proc::{End, Job, run};
     use tokio_util::sync::CancellationToken;
 
+    /// In a run of Weir the walls themselves cannot be tried out. The checks of the pull request do that.
+    fn untested() -> bool {
+        if within_another() {
+            eprintln!("left out: there is no sandbox in a sandbox")
+        }
+        within_another()
+    }
+
     async fn sh(w: &Walls, script: &str) -> (End, String) {
         let mut out = String::new();
         let job = Job {
@@ -577,6 +594,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn code_from_an_agent_stays_in_its_tree() {
+        if untested() {
+            return;
+        }
         let base = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let (tree, data) = (base.path().join("tree"), base.path().join("data"));
         std::fs::create_dir_all(tree.join(".git/hooks")).unwrap();
@@ -619,6 +639,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn each_run_has_its_own_folder_for_passing_things() {
+        if untested() {
+            return;
+        }
         let d = tempfile::tempdir().unwrap();
         let walls = |run: i64| {
             let tree = d.path().join(run.to_string());
@@ -651,6 +674,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn what_people_keep_is_not_read() {
+        if untested() {
+            return;
+        }
         let apps = home().join("Library/Application Support");
         std::fs::create_dir_all(&apps).unwrap();
         let base = tempfile::Builder::new().prefix("weir-test-").tempdir_in(&apps).unwrap();
@@ -721,6 +747,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn runs_are_closed_to_each_other_wherever_they_are() {
+        if untested() {
+            return;
+        }
         let trees = tempfile::tempdir().unwrap();
         let walls = |run: &str| {
             let tree = trees.path().join(run);

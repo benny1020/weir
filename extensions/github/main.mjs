@@ -29,6 +29,18 @@ const printed = async (check, dir) => {
   return ending(log.replace(/^[^\t\n]*\t[^\t\n]*\t\S+Z ?/gm, ""));
 };
 
+/** Whether a check ended without having looked at the code: somebody stopped it, or no machine was free for it. */
+const neverRan = async (check, dir) => {
+  if (["CANCELLED", "STARTUP_FAILURE", "STALE"].includes(result(check))) return true;
+  const [, job] = /\/job\/(\d+)/.exec(check.detailsUrl ?? "") ?? [];
+  if (!job) return false;
+  const said = await gh(["api", `repos/{owner}/{repo}/actions/jobs/${job}`], dir)
+    .then(JSON.parse)
+    .catch(() => null);
+  return said?.steps?.length === 0;
+};
+const result = (check) => (check.conclusion || check.state || check.status || "").toUpperCase();
+
 /** @type {import("./weir.mjs").Trigger} */
 const issue = {
   async poll({ config, emit }) {
@@ -103,8 +115,19 @@ const checks = async ({ config, run, dry_run }) => {
     if (config.none_ok) return { output: { passed: 0 } };
     return new Wait(60, "No checks have started yet");
   }
-  const state = (c) => (c.conclusion || c.state || c.status || "").toUpperCase();
-  const bad = all.filter((c) => ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED"].includes(state(c)));
+  const FAILED = ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"];
+  const red = all.filter((c) => FAILED.includes(result(c))),
+    idle = await Promise.all(red.map((c) => neverRan(c, run.dir))),
+    bad = red.filter((_, i) => !idle[i]);
+  // An agent would look for a mistake in code that nothing has looked at. Somebody has to start these again.
+  if (red.length && !bad.length) {
+    const [first] = red;
+    return new Wait(
+      120,
+      `GitHub did not run ${first.name || first.context}. Run it again there: ${first.detailsUrl || first.targetUrl || pr.url}`,
+      { person: true },
+    );
+  }
   if (bad.length) {
     const said = await Promise.all(
       bad.slice(0, 5).map(async (c) => {
@@ -114,7 +137,7 @@ const checks = async ({ config, run, dry_run }) => {
     );
     throw new Error(`These checks failed:\n${said.join("\n\n")}`);
   }
-  const open = all.filter((c) => !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(state(c)));
+  const open = all.filter((c) => !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(result(c)));
   if (open.length) return new Wait(30, `${open.length} of ${all.length} checks are still running`);
   // A job that waits for another one is not listed before its turn, but its workflow is still running.
   const runs = await gh(["run", "list", "--commit", pr.headRefOid, "--limit", "50", "--json", "status"], run.dir)
