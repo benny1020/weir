@@ -1,6 +1,9 @@
 # How it is built
 
-![A request goes from step to step, and agents run in a checkout on this Mac.](images/en/overview.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/en/overview-dark.svg" />
+  <img src="images/en/overview-light.svg" alt="A request goes from step to step, and agents run on your Mac in a checkout made for the run." width="960" />
+</picture>
 
 ```
 crates/weir-core/     files, checks, engine, records, extensions, agent runners, approvals

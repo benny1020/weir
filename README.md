@@ -24,12 +24,15 @@ You describe a pipeline: who analyses, who designs, who reviews, what has to pas
 ## How it works
 
 <p align="center">
-  <img src="docs/images/en/overview.svg" alt="Above: a request goes through design, approval, build, tests, review, pull request and final approval to the merge. Below: agents run in a checkout on this Mac." width="960" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/en/overview-dark.svg" />
+    <img src="docs/images/en/overview-light.svg" alt="Above: a request goes through design, approval of the plan, build, tests, review, pull request and CI, and final approval to the merge. Below: agents run on your Mac, in a checkout made for the run." width="960" />
+  </picture>
 </p>
 
 - **Agents run on your Mac and not on a server.** When a step begins, Weir starts the Claude Code or Codex that is installed here, as a process. One step can start several at the same time. An agent hands in its result and ends. You can talk to it afterwards, or send it back to change its work, and it goes on in the same conversation.
 - **Every run has a checkout of its own**, a copy of the code made as a Git worktree. Agents work in there and nowhere else, and those that review only read. When a run is done, the folder is deleted and the branch stays.
-- **What is hard to take back is not left to an agent.** Weir runs the tests, commits, opens the pull request and merges. Only a person approves, with a button.
+- **What is hard to take back is not left to an agent.** Weir runs the tests, commits, opens the pull request and merges. Approval is a person pressing a button, nothing else.
 
 | Part | What it does | Where |
 | --- | --- | --- |
