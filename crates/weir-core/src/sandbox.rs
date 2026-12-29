@@ -312,10 +312,19 @@ pub fn closed(line: &str) -> Option<String> {
     Some(tilde(Path::new(path)))
 }
 
-/// Whether this is a build for tests, started by a run of Weir: Weir works on Weir. macOS puts no sandbox into another
-/// one, and the one around the run holds for everything in it. The app that people use never takes this way out.
+/// Whether this is a build for tests that is in a sandbox already: a run of Weir that works on Weir. macOS puts no sandbox
+/// into another one, and the one around it holds for everything in it. The system is asked and no variable is believed.
 pub fn within_another() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("WEIR_RUN").is_some()
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" {
+            fn sandbox_check(pid: libc::pid_t, operation: *const libc::c_char, kind: libc::c_int, ...) -> libc::c_int;
+        }
+        // SAFETY: without an operation it only says whether there is a sandbox around this process.
+        cfg!(debug_assertions) && unsafe { sandbox_check(libc::getpid(), std::ptr::null(), 0) } != 0
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 fn home() -> PathBuf {

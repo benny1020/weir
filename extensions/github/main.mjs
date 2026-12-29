@@ -29,11 +29,14 @@ const printed = async (check, dir) => {
   return ending(log.replace(/^[^\t\n]*\t[^\t\n]*\t\S+Z ?/gm, ""));
 };
 
-/** Whether a check ended without having looked at the code: somebody stopped it, or no machine was free for it. */
+/**
+ * Whether a check ended without having looked at the code: no machine was free for it, or it was stopped before it
+ * began. One that was stopped in the middle can be a test that hangs, and that is for the agent.
+ */
 const neverRan = async (check, dir) => {
-  if (["CANCELLED", "STARTUP_FAILURE", "STALE"].includes(result(check))) return true;
+  if (["STARTUP_FAILURE", "STALE"].includes(result(check))) return true;
   const [, job] = /\/job\/(\d+)/.exec(check.detailsUrl ?? "") ?? [];
-  if (!job) return false;
+  if (!job) return result(check) === "CANCELLED";
   const said = await gh(["api", `repos/{owner}/{repo}/actions/jobs/${job}`], dir)
     .then(JSON.parse)
     .catch(() => null);

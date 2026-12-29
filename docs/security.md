@@ -51,7 +51,7 @@ Talking never approves anything, and talking alone changes nothing. An agent you
 
 - **This is not a virtual machine.** The limits keep an agent's code from approving its own work or leaving its folder. They are not made to stop hostile software that already runs on your computer.
 - **Protect the branch.** What really guards `main` is GitHub or GitLab: require pull requests and a review from somebody else.
-- Inside Claude Code's own sandbox, a command can still ask the keychain for the GitHub sign-in. It is offline unless you allow the internet, and the change is searched for tokens, but `network: true` gives up that protection.
+- Inside Claude Code's own sandbox, a command can still ask the keychain for the GitHub sign-in. It is offline unless you allow the internet, and the change is searched for tokens, but with `network: true`, or a proxy that runs on this computer, that protection is gone.
 - What is closed is your home folder and the other runs. Files of the system, such as those in `/etc` and `/opt/homebrew`, can be read, so keep no passwords there. `~/.gitconfig` is open as well. An old Codex that cannot close folders can read the whole disk, so update it.
 - Package caches are shared with the rest of your computer, so a test can change what is in them.
 - **Extensions are programs you install.** They get only the secrets they list, but their internet access and commands are shown, not blocked.

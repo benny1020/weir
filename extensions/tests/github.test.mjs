@@ -66,7 +66,7 @@ test("a check that never ran is not the fault of the code", () => {
     lint = { name: "lint", conclusion: "FAILURE", detailsUrl: link };
   const job = (steps) => ({ "api repos/{owner}/{repo}/actions/jobs/5": { steps }, "run view": "" });
   for (const said of [
-    checks([ok, { ...lint, conclusion: "CANCELLED" }]),
+    { ...checks([ok, { ...lint, conclusion: "CANCELLED" }]), ...job([]) },
     { ...checks([ok, lint]), ...job([]) },
     checks([{ name: "lint", conclusion: "STARTUP_FAILURE", detailsUrl: link }]),
   ]) {
@@ -74,6 +74,9 @@ test("a check that never ran is not the fault of the code", () => {
     assert.equal(wait?.reason, `GitHub did not run lint. Run it again there: ${link}`);
     assert.equal(wait.person, true);
   }
+  // A test that hangs until its time is up is stopped by GitHub too, after some steps.
+  const hung = { ...checks([{ ...lint, conclusion: "CANCELLED" }]), ...job([{ name: "test" }]) };
+  assert.match(ask("run:checks", hung).error.message, /These checks failed:\n- lint/);
   // One that did run is told to the agent, and those that were stopped because of it are not.
   const both = { ...checks([lint, { name: "e2e", conclusion: "CANCELLED" }]), ...job([{ name: "test" }]) };
   const { error } = ask("run:checks", both);
