@@ -412,17 +412,30 @@ pub fn restore(dir: &Path, from: &str, path: &str) -> Result<()> {
     Ok(())
 }
 
-/// `owner/name` when the remote is on GitHub.
-pub fn github(repo: &Path) -> Option<String> {
-    let url = git(repo, &["remote", "get-url", "origin"]).ok()?;
-    let rest = url
-        .split_once("github.com")
-        .or_else(|| url.split_once("github."))?
-        .1
-        .trim_start_matches(|c: char| c != '/' && c != ':')
-        .trim_start_matches(['/', ':']);
-    let mut p = rest.trim_end_matches('/').trim_end_matches(".git").split('/');
-    Some(format!("{}/{}", p.next()?, p.next()?))
+/// Where a repository was cloned from.
+#[derive(Debug, PartialEq)]
+pub struct Origin {
+    /// The name of the server, without a port.
+    pub server: String,
+    /// `owner/name`, or more folders than that on GitLab.
+    pub project: String,
+}
+/// A folder on this computer is no origin that has a server.
+pub fn origin(repo: &Path) -> Option<Origin> {
+    read_origin(&git(repo, &["remote", "get-url", "origin"]).ok()?)
+}
+/// `https://server/a/b.git`, `ssh://git@server:22/a/b` or `git@server:a/b.git`.
+fn read_origin(url: &str) -> Option<Origin> {
+    let (server, project) = match url.split_once("://") {
+        Some(("file", _)) => return None,
+        Some((_, rest)) => rest.split_once('/')?,
+        None => url.split_once(':').filter(|(server, _)| !server.contains('/'))?,
+    };
+    let server = server.rsplit('@').next()?;
+    let server = if server.starts_with('[') { server } else { server.split(':').next()? };
+    let project = project.trim_matches('/').trim_end_matches(".git");
+    (!server.is_empty() && !project.is_empty())
+        .then(|| Origin { server: server.to_lowercase(), project: project.to_string() })
 }
 
 pub fn show(repo: &Path, sha: &str, path: &str) -> Option<String> {
@@ -482,6 +495,23 @@ mod tests {
         assert_eq!(branch(7, "Fix: login & session expiry"), "weir/7-fix-login-session-expiry");
         assert_eq!(branch(7, "주문 취소 사유"), "weir/7");
         assert_eq!(branch(7, "--upload-pack=x ../../etc"), "weir/7-upload-pack-x-etc");
+    }
+
+    #[test]
+    fn an_origin_is_read_however_it_is_written() {
+        let at = |server: &str, project: &str| Some(Origin { server: server.into(), project: project.into() });
+        for (url, want) in [
+            ("https://github.com/acme/shop.git", at("github.com", "acme/shop")),
+            ("https://me:pass@Code.Example.com:8443/a/b/shop/", at("code.example.com", "a/b/shop")),
+            ("git@gitlab.example.com:a/b/shop.git", at("gitlab.example.com", "a/b/shop")),
+            ("ssh://git@gitlab.example.com:2222/a/shop", at("gitlab.example.com", "a/shop")),
+            ("/srv/git/github.com/shop.git", None),
+            ("file:///srv/git/shop.git", None),
+            ("../shop", None),
+            ("https://github.com/", None),
+        ] {
+            assert_eq!(read_origin(url), want, "{url}");
+        }
     }
 
     #[test]

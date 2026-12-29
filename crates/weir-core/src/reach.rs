@@ -3,15 +3,12 @@
 //! A pipeline can come from somebody else. This is what a person looks at before it runs, and what a new version is
 //! compared with, so that a secret never starts to go somewhere without anybody having seen it.
 
-use std::collections::BTreeMap;
-
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::address::{is_host, read, shown};
 use crate::check::carried;
 use crate::expr;
-use crate::ext::split;
 use crate::model::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -42,7 +39,14 @@ pub struct Way {
 /// What has to be looked up to know it.
 pub struct Known<'a> {
     pub agent: &'a dyn Fn(&str) -> Option<Agent>,
-    pub entry: &'a dyn Fn(&str) -> Option<(Manifest, Entry)>,
+    /// More than one when it is not known yet which will do the work.
+    pub entry: &'a dyn Fn(&str) -> Vec<Part>,
+}
+/// One entry of an extension, with what is filled in for the whole of it.
+pub struct Part {
+    pub manifest: Manifest,
+    pub entry: Entry,
+    pub values: Obj,
 }
 
 /// Marks what goes somewhere that it did not go before. What an extension asks for in its manifest was agreed to with
@@ -164,7 +168,11 @@ impl List {
 
     /// An extension gets the secrets of its manifest. A setting can name one more, and can say where all of them go.
     fn extension(&mut self, uses: &str, with: &Obj, known: &Known) {
-        let Some((m, e)) = (known.entry)(uses) else { return };
+        for part in (known.entry)(uses) {
+            self.part(&part, with)
+        }
+    }
+    fn part(&mut self, Part { manifest: m, entry: e, values }: &Part, with: &Obj) {
         let secret = |k: &str| e.config.get(k).is_some_and(|f| f.kind == "secret");
         let mut places: Vec<String> = vec![];
         for (k, v) in with.iter().filter(|(k, _)| !secret(k)) {
@@ -173,9 +181,12 @@ impl List {
             }
             addresses(k, v, &mut places)
         }
+        // Those that a person has filled in for the extension are no choice of this pipeline.
+        let settled = places.is_empty();
+        values.iter().for_each(|(k, v)| addresses(k, v, &mut places));
         let to = [std::slice::from_ref(&m.name), &places].concat().join(", ");
         for name in &m.permissions.secrets {
-            self.put(What::Secret, &format!("{}/{name}", m.name), Some(to.clone()), places.is_empty())
+            self.put(What::Secret, &format!("{}/{name}", m.name), Some(to.clone()), settled)
         }
         for (_, v) in with.iter().filter(|(k, _)| secret(k)) {
             self.add(What::Secret, &expr::text(v), Some(to.clone()))
@@ -218,19 +229,6 @@ fn only_of_repository(run: &str) -> bool {
         (rest, some) = (after.trim_start(), true)
     }
     some && rest.is_empty()
-}
-
-/// Finds an entry of an extension by its `use`.
-pub fn entries(all: Vec<crate::ext::Extension>) -> BTreeMap<String, (Manifest, Entry)> {
-    let of = |x: crate::ext::Extension| {
-        let found: Vec<_> = x.entries().map(|(_, e)| (format!("{}/{}", x.manifest.name, e.id), e.clone())).collect();
-        found.into_iter().map(move |(id, e)| (id, (x.manifest.clone(), e)))
-    };
-    all.into_iter().flat_map(of).collect()
-}
-pub fn find(all: &BTreeMap<String, (Manifest, Entry)>, uses: &str) -> Option<(Manifest, Entry)> {
-    let (name, id) = split(uses)?;
-    all.get(&format!("{name}/{id}")).cloned()
 }
 
 #[cfg(test)]

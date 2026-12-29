@@ -42,7 +42,7 @@ test("the token only goes where nobody can read along", async () => {
       `http://jira.example.com@127.0.0.1:${port}`,
       "ftp://jira.example.com",
     ])
-      assert.match(JSON.stringify(await ask(bad)), /has to start with https/, bad);
+      assert.match(JSON.stringify(await ask(bad)), /has to start with https|no name and no password/, bad);
     assert.equal(heard.length, 1, "the token went somewhere else");
   } finally {
     server.close();

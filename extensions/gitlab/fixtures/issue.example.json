@@ -1,0 +1,14 @@
+{
+  "params": { "settings": { "url": "https://gitlab.example.com" }, "config": { "project": "team/shop" } },
+  "http": {
+    "GET /api/v4/projects/team%2Fshop/issues?labels=weir&state=opened&page=1": [
+      {
+        "iid": 3,
+        "title": "Refund twice",
+        "description": null,
+        "web_url": "https://gitlab.example.com/team/shop/-/issues/3"
+      }
+    ]
+  },
+  "emits": [{ "id": "team/shop#3", "data": { "number": 3, "title": "Refund twice", "body": "" } }]
+}

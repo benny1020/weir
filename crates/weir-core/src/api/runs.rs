@@ -209,6 +209,7 @@ impl Core {
         if snap.pipeline.repository.as_deref() == Some(crate::ws::ANY) {
             self.ws.bind(&mut snap, p.o("repository").context("say which repository this work is for")?)?
         }
+        let snap = self.ws.at_host(snap)?;
         let request = p.s("request")?.trim();
         if request.is_empty() {
             bail!("say what should change")

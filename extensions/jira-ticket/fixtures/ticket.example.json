@@ -1,1 +1,16 @@
-{ "params": { "config": { "site": "example" } }, "emits": 1 }
+{
+  "params": { "config": { "site": "https://jira.example.com", "project": "ORDER", "status": "Ready" } },
+  "http": {
+    "GET /rest/api/2/search": {
+      "issues": [
+        { "key": "ORDER-1", "fields": { "summary": "Refund twice", "description": "", "status": { "name": "Ready" } } }
+      ]
+    }
+  },
+  "emits": [
+    {
+      "id": "ORDER-1:Ready",
+      "data": { "key": "ORDER-1", "description": "Refund twice", "url": "https://jira.example.com/browse/ORDER-1" }
+    }
+  ]
+}

@@ -147,7 +147,7 @@ steps:
     on_fail: { back_to: design, max: 2 }
   - { id: approve, use: core/approval, show: [design, review], chat_with: design }
   - { id: build, use: core/agent, writes: code, agents: [developer@1] }
-  - { id: pr, use: github/pr@1 }
+  - { id: pr, use: host/pr@1 }
 ```
 
 It lives in `~/Weir` with your agents and rules. Put that folder into Git to share it with your team. [All keys →](docs/yaml.md)

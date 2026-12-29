@@ -23,6 +23,31 @@ const SAYS = [
 /** What a value has to look like, as the YAML reader puts it into its own sentence, and an example of a file. */
 const INSIDE = [/^0, 1 or `risk`$/, / or `\{\}`$/, /^text or a list/, /^name: /];
 
+/** The extensions that come with the app, and the kit that is in each of them. */
+const EXTENSIONS = new URL("../../../../extensions/", import.meta.url);
+const SPOKEN = [
+  String.raw`(?:new Error|retry|conflict)\(\s*(["\x60])((?:[^\\]|\\[^])*?)\1`,
+  String.raw`new Wait\([^,]+,\s*(["\x60])((?:[^\\]|\\[^])*?)\1`,
+  String.raw`error\.message =\s*(["\x60])((?:[^\\]|\\[^])*?)\1`,
+  String.raw`^  [a-z_]+: (")(.*)",$`,
+  String.raw`\?\? (\x60)(.*?)\x60\)`,
+];
+function spoken() {
+  const out = new Set();
+  for (const file of ["github/main.mjs", "github/weir.mjs", "gitlab/main.mjs", "gitlab/gitlab.mjs"]) {
+    const code = readFileSync(new URL(file, EXTENSIONS), "utf8");
+    for (const says of SPOKEN)
+      for (const [, , raw] of code.matchAll(new RegExp(says, "gm"))) {
+        const text = raw
+          .replace(/\$\{(?:[^{}]|\{[^{}]*\})*\}/g, "{}")
+          .replace(/\\n/g, "\n")
+          .replace(/\\(.)/g, "$1");
+        if (/[a-z]{2,} [a-z`{$]/i.test(text)) out.add(text);
+      }
+  }
+  return [...out];
+}
+
 function sentences() {
   const out = new Set();
   for (const file of readdirSync(CORE, { recursive: true }).filter((f) => f.endsWith(".rs"))) {
@@ -43,6 +68,11 @@ function sentences() {
 it("has a Korean sentence for everything that the core says", () => {
   const all = sentences();
   expect(all.length).toBeGreaterThan(180);
+  expect(all.filter((s) => !(s in KO))).toEqual([]);
+});
+it("has one for everything that the extensions for GitHub and GitLab say", () => {
+  const all = spoken();
+  expect(all.length).toBeGreaterThan(40);
   expect(all.filter((s) => !(s in KO))).toEqual([]);
 });
 it("keeps the values", () => {

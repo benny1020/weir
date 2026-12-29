@@ -1,10 +1,10 @@
-from weir import extension
+from weir import Notifier, start
 
 
-def send(config, event, log, **_):
-    """`event["kind"]` is waiting, failed or done."""
-    log(f"{event['kind']} for {config['to']}: {event['title']}")
-    return {}
+class Send(Notifier):
+    def notify(self, call):
+        """`call.event["kind"]` is waiting, failed or done."""
+        call.log(f"{call.event['kind']} for {call.config['to']}: {call.event['title']}")
 
 
-extension({"notify:send": send})
+start(notifiers={"send": Send()})

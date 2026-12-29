@@ -18,7 +18,7 @@ import { addStep, freeId, hasStep, moveStep, removeStep, setStep, setTop } from 
 import { kindOf } from "../lib/map";
 import { DeployDialog, Leaving } from "./Deploy";
 import { PickRepository } from "./Start";
-import type { AgentInfo, Entry, Extension, Issue, Json, Pipeline, Outside, Step } from "../lib/types";
+import type { AgentInfo, Entry, Extension, ExtensionList, Issue, Json, Pipeline, Outside, Step } from "../lib/types";
 import { said } from "../lib/said";
 import { t, with_ } from "../lib/words";
 import { Icon } from "../ui/icons";
@@ -62,7 +62,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
     [asking, setAsking] = useState(false),
     [busy, run] = useAction();
   const crew = useCrew(),
-    { data: ext } = useCore<{ extensions: Extension[] }>("extensions.list"),
+    { data: ext } = useCore<ExtensionList>("extensions.list"),
     { data: agents } = useCore<AgentInfo[]>("agents.list"),
     { data: repos } = useCore<Json[]>("repositories.list"),
     { data: secrets } = useCore<string[]>("secrets.list");
@@ -370,7 +370,7 @@ function Editor({ id, data }: { id: string; data: Json }) {
                 adding && (
                   <AddMenu
                     style={place(adding.at.x, adding.at.y)}
-                    ext={ext?.extensions ?? []}
+                    ext={ext}
                     agents={agents ?? []}
                     onAdd={add}
                     talk={
@@ -395,9 +395,9 @@ function Editor({ id, data }: { id: string; data: Json }) {
               own={hasStep(text, step.id)}
               extended={extended}
               agents={agents ?? []}
-              entry={ext?.extensions
-                .flatMap((x) => x.entries)
-                .find((e) => e.use.split("@")[0] === step.use.split("@")[0])}
+              entry={[...(ext?.host.entries ?? []), ...(ext?.extensions ?? []).flatMap((x) => x.entries)].find(
+                (e) => e.use.split("@")[0] === step.use.split("@")[0],
+              )}
               secrets={secrets ?? []}
               set={(k, v) => change((x) => setStep(x, step.id, k, v))}
               onRemove={() => {
@@ -473,7 +473,7 @@ function AddMenu({
   talk,
 }: {
   style: { left: number; top: number };
-  ext: Extension[];
+  ext?: ExtensionList;
   agents: AgentInfo[];
   onAdd: (s: Partial<Step> & { use: string }, id: string) => void;
   talk?: string;
@@ -536,7 +536,13 @@ function AddMenu({
       () => onAdd({ name: t("기다리기", "Wait"), use: "core/wait", with: { for: "30m" } }, "wait"),
     ],
   ];
-  const more = ext.flatMap((x) => x.entries.filter((e) => e.kind === "step").map((e) => ({ x, e })));
+  // What every host has is offered once. The steps of one of them would only work there.
+  const host = ext?.host.entries.map((e) => ({ e, from: ext.host.title })) ?? [],
+    shared = new Set(host.map(({ e }) => e.id)),
+    offered = (x: Extension) =>
+      x.entries.filter((e) => e.kind === "step" && !(x.provides.includes("host") && shared.has(e.id))),
+    from = (x: Extension) => `${x.title}${x.dev ? t(", 개발 중", ", in development") : ""}`,
+    more = [...host, ...(ext?.extensions ?? []).flatMap((x) => offered(x).map((e) => ({ e, from: from(x) })))];
   return (
     <div className="pop scroll" style={style} role="menu">
       <h4>{t("기본", "Built in")}</h4>
@@ -552,7 +558,7 @@ function AddMenu({
         </button>
       ))}
       <h4>{t("설치한 확장", "Extensions")}</h4>
-      {more.map(({ x, e }) => (
+      {more.map(({ e, from }) => (
         <button
           type="button"
           role="menuitem"
@@ -564,10 +570,7 @@ function AddMenu({
           </i>
           <span>
             <b style={{ fontWeight: 600 }}>{e.title || e.id}</b>
-            <small>
-              {x.title}
-              {x.dev ? t(", 개발 중", ", in development") : ""}
-            </small>
+            <small>{from}</small>
           </span>
         </button>
       ))}
@@ -947,8 +950,8 @@ function Inspector({
           </Labelled>
           <p className="sub">
             {t(
-              "앱을 쓰는 사람이 승인합니다. 다른 사람의 확인이 필요하면 GitHub에서 리뷰를 필수로 하세요. 병합 스텝이 그 리뷰를 기다립니다.",
-              "The person at this app approves. If someone else has to agree, require a review on GitHub: the merge step waits for it.",
+              "앱을 쓰는 사람이 승인합니다. 다른 사람의 확인이 필요하면 GitHub나 GitLab에서 리뷰를 필수로 하세요. 병합 스텝이 그 리뷰를 기다립니다.",
+              "The person at this app approves. If someone else has to agree, require a review on GitHub or GitLab: the merge step waits for it.",
             )}
           </p>
         </>

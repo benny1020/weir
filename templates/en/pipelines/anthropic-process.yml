@@ -70,13 +70,13 @@ steps:
   - id: pr
     name: Pull request
     group: Check
-    use: github/pr@1
-    when: ${{ repository.github }}
+    use: host/pr@1
+    when: ${{ repository.host }}
   - id: ci
     name: CI
     group: Check
-    use: github/checks@1
-    when: ${{ repository.github }}
+    use: host/checks@1
+    when: ${{ repository.host }}
     on_fail: { back_to: implement, max: 3 }
   - id: review
     name: Focused reviews
@@ -114,5 +114,5 @@ steps:
   - id: merge
     name: Merge
     group: Release
-    use: github/merge@1
-    when: ${{ repository.github }}
+    use: host/merge@1
+    when: ${{ repository.host }}

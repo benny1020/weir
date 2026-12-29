@@ -17,6 +17,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import { github } from "./github.mjs";
+import { gitlab, TOKEN } from "./gitlab.mjs";
 import { models } from "./models.mjs";
 
 const WEIR = process.env.WEIR_BIN ?? new URL("../../target/debug/weir", import.meta.url).pathname;
@@ -39,7 +40,7 @@ async function until(what, ask, seconds = 120) {
 }
 
 /** Weir on a throwaway folder with one repository, and a connection to the stand-ins for each provider. */
-async function desk(provider, { hosted = false } = {}) {
+async function desk(provider, { hosted } = {}) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "weir-tools-"))),
     repo = join(dir, "shop"),
     ai = await models();
@@ -60,9 +61,9 @@ async function desk(provider, { hosted = false } = {}) {
   git("add", "-A");
   git("commit", "-q", "-m", "first");
 
-  const hub = hosted ? github(dir, repo) : undefined;
+  const hub = await { github, gitlab }[hosted]?.(dir, repo);
   const env = {
-    PATH: hub ? hub.bin + delimiter + PATH : PATH,
+    PATH: hub?.bin ? hub.bin + delimiter + PATH : PATH,
     HOME: join(dir, "user"),
     USER: "sora",
     // One of its own: commands may write there, and nothing of Weir is in it.
@@ -95,7 +96,14 @@ async function desk(provider, { hosted = false } = {}) {
   await call("setup", { name: "T", language: "en", provider });
   for (const t of TOOLS) await call("connections.use", { provider: t.provider, id: await connect(t, "good") });
   const repository = { name: "shop", path: repo, base: "main", commands: { test: "node test.mjs" } };
+  // The stand-in for GitHub is a folder with a program beside it, so no address says where it is.
+  if (hosted === "github") repository.host = "github";
   await call("repositories.save", { id: "shop", repository });
+  if (hosted === "gitlab") {
+    await call("extensions.settings", { name: "gitlab", values: hub.settings });
+    await call("secrets.set", { name: "gitlab/GITLAB_TOKEN", value: TOKEN });
+    assert.equal((await call("repositories.get", { id: "shop" })).hosts.found, "gitlab");
+  }
 
   const get = (run) => call("runs.get", { id: run });
   const start = async (pipeline) =>
@@ -150,6 +158,7 @@ async function desk(provider, { hosted = false } = {}) {
     await Promise.race([gone, new Promise((r) => setTimeout(r, 5000).unref())]);
     core.kill("SIGKILL");
     ai.close();
+    await hub?.close?.();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   };
   /** What the agent of a step was told in each of its tries. */
@@ -297,46 +306,52 @@ for (const { provider, runner } of TOOLS)
     }
   });
 
-test("a pull request is corrected, merged, and followed by another one", { skip }, async () => {
-  const d = await desk("both", { hosted: true });
-  try {
-    d.hub.fail(1);
-    const run = await d.start("development");
-    let v = await d.through(run);
-    assert.equal(v.run.status, "done", JSON.stringify(v.wait?.payload ?? v.run.error));
-    // The checks failed once. The developer was told, and the same pull request got the new commit.
-    assert.match(d.told("Development")[1], /These checks failed/);
-    assert.deepEqual(
-      d.hub.prs().map((p) => [p.state, p.edits]),
-      [["MERGED", 1]],
-    );
-    assert.match(d.hub.show("main:src/refund.js"), /export const refund/);
+for (const hosted of ["github", "gitlab"])
+  test(`a pull request on ${hosted} is corrected, merged, and followed by another one`, { skip }, async () => {
+    const d = await desk("both", { hosted });
+    try {
+      d.hub.fail(1);
+      const run = await d.start("development");
+      let v = await d.through(run);
+      assert.equal(v.run.status, "done", JSON.stringify(v.wait?.payload ?? v.run.error));
+      // The checks failed once. The developer was told, and the same pull request got the new commit.
+      assert.match(
+        d.told("Development")[1],
+        hosted === "github" ? /These checks failed/ : /These jobs failed[^]*expected 3, got 4/,
+      );
+      assert.deepEqual(
+        d.hub.prs().map((p) => [p.state, p.edits]),
+        [["MERGED", 1]],
+      );
+      assert.match(d.hub.show("main:src/refund.js"), /export const refund/);
 
-    // The branch is gone on GitHub, as it is after most merges, and the commits were squashed into one. Going back still ends in a second pull request.
-    await d.call("runs.restart", { id: run, step: "build", note: "Round down", how: "top" });
-    v = await d.through(run);
-    assert.equal(v.run.status, "done", JSON.stringify(v.wait?.payload ?? v.run.error));
-    assert.deepEqual(
-      d.hub.prs().map((p) => p.state),
-      ["MERGED", "MERGED"],
-    );
+      // The branch is gone on the server, as it is after most merges, and the commits were squashed into one. Going back still ends in a second pull request.
+      await d.call("runs.restart", { id: run, step: "build", note: "Round down", how: "top" });
+      v = await d.through(run);
+      assert.equal(v.run.status, "done", JSON.stringify(v.wait?.payload ?? v.run.error));
+      assert.deepEqual(
+        d.hub.prs().map((p) => p.state),
+        ["MERGED", "MERGED"],
+      );
 
-    // Somebody else gets in first with the same file. GitHub runs no checks then, and only an agent can sort it out.
-    const third = await d.call("runs.start", {
-      pipeline: "development",
-      repository: "shop",
-      title: "third",
-      request: "Again",
-    });
-    await until("its first commit", async () =>
-      (await d.call("runs.get", { id: third.run })).steps.some((s) => s.step === "code-review" && s.status === "done"),
-    );
-    d.hub.others("src/refund.js", "export const refund = () => 0;\n");
-    v = await d.through(third.run);
-    assert.equal(v.run.status, "done", JSON.stringify(v.wait?.payload ?? v.run.error));
-    assert.ok(d.told("Development").at(-1).includes("it conflicts with this change"));
-    assert.equal(d.hub.prs().at(-1).state, "MERGED");
-  } finally {
-    await d.close();
-  }
-});
+      // Somebody else gets in first with the same file. No checks are run then, and only an agent can sort it out.
+      const third = await d.call("runs.start", {
+        pipeline: "development",
+        repository: "shop",
+        title: "third",
+        request: "Again",
+      });
+      await until("its first commit", async () =>
+        (await d.call("runs.get", { id: third.run })).steps.some(
+          (s) => s.step === "code-review" && s.status === "done",
+        ),
+      );
+      d.hub.others("src/refund.js", "export const refund = () => 0;\n");
+      v = await d.through(third.run);
+      assert.equal(v.run.status, "done", JSON.stringify(v.wait?.payload ?? v.run.error));
+      assert.ok(d.told("Development").at(-1).includes("it conflicts with this change"));
+      assert.equal(d.hub.prs().at(-1).state, "MERGED");
+    } finally {
+      await d.close();
+    }
+  });

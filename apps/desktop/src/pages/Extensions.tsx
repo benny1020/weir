@@ -1,22 +1,54 @@
 import { useEffect, useState } from "react";
 import { call, go, pickFolder, refresh, toast, useAction, useCore } from "../lib/core";
-import type { Entry, Extension, Json } from "../lib/types";
+import type { Entry, Extension, ExtensionList, Json } from "../lib/types";
 import { said } from "../lib/said";
 import { t, with_ } from "../lib/words";
+import { Fill } from "../ui/Fill";
 import { Icon, type IconName } from "../ui/icons";
 import { Button, Dialog, Form, Labelled, Loading, Seg } from "../ui/parts";
 
-type Kind = Entry["kind"];
-const ICON: Record<Kind, IconName> = { trigger: "play", step: "code", runner: "bot", notifier: "bell" },
-  COLOR: Record<Kind, string> = { trigger: "#155eef", step: "#107569", runner: "#5b4be0", notifier: "#c4320a" };
+/** What an extension can be. A host is several steps together that belong to one interface. */
+type Kind = Entry["kind"] | "host";
+const KINDS: Kind[] = ["trigger", "step", "host", "notifier", "runner"];
+const ICON: Record<Kind, IconName> = {
+    trigger: "play",
+    step: "code",
+    host: "branch",
+    runner: "bot",
+    notifier: "bell",
+  },
+  COLOR: Record<Kind, string> = {
+    trigger: "#155eef",
+    step: "#107569",
+    host: "#a15c07",
+    runner: "#5b4be0",
+    notifier: "#c4320a",
+  };
 const word = (k: Kind) =>
   ({
     trigger: t("트리거", "Trigger"),
     step: t("스텝", "Step"),
+    host: t("코드 저장소", "Code host"),
     runner: t("실행기", "Runner"),
     notifier: t("알림", "Notifier"),
   })[k];
-const BUILT_IN = (): (Entry & { core: true })[] =>
+/** One thing on this page: an entry of an extension, or a whole one that is a host. */
+type Card = Omit<Entry, "kind"> & { kind: Kind };
+const isHost = (x: Extension) => x.provides.includes("host");
+const cardsOf = ({ extensions, host }: ExtensionList): { e: Card; x: Extension | null }[] => {
+  // The steps of a host are used through the interface, so they are listed once and not for every host.
+  const shared = new Set(host.entries.map((e) => e.id));
+  return [
+    ...[...BUILT_IN(), ...host.entries].map((e) => ({ e, x: null })),
+    ...extensions.flatMap((x) => x.entries.filter((e) => !isHost(x) || !shared.has(e.id)).map((e) => ({ e, x }))),
+    ...extensions.filter(isHost).map((x) => {
+      const { name, title, description } = x;
+      return { e: { ...NOTHING, id: name, kind: "host" as Kind, use: name, title, description }, x };
+    }),
+  ];
+};
+const NOTHING = { config: {}, output: {}, changes_outside: false };
+const BUILT_IN = (): (Card & { core: true })[] =>
   [
     [
       "trigger",
@@ -65,19 +97,18 @@ const BUILT_IN = (): (Entry & { core: true })[] =>
   }));
 
 export function ExtensionsPage({ name }: { name?: string }) {
-  const { data } = useCore<{ extensions: Extension[]; broken: Json[] }>("extensions.list"),
+  const { data } = useCore<ExtensionList>("extensions.list"),
     [kind, setKind] = useState<Kind>("trigger"),
     [dialog, setDialog] = useState<"" | "new" | "install">(""),
     [pick, setPick] = useState("");
-  const cards = [
-    ...BUILT_IN().map((e) => ({ e, x: null as Extension | null })),
-    ...(data?.extensions.flatMap((x) => x.entries.map((e) => ({ e, x: x as Extension | null }))) ?? []),
-  ].filter((c) => c.e.kind === kind);
+  const all = data ? cardsOf(data) : [],
+    cards = all.filter((c) => c.e.kind === kind);
   useEffect(() => {
-    const x = data?.extensions.find((y) => y.name === name);
-    if (x) {
-      setKind(x.entries[0].kind);
-      setPick(x.entries[0].use);
+    const of = all.filter((c) => c.x?.name === name),
+      first = of.find((c) => c.e.kind === "host") ?? of[0];
+    if (first) {
+      setKind(first.e.kind);
+      setPick(first.e.use);
     }
   }, [name, !data]);
   const cur = cards.find((c) => c.e.use === pick) ?? cards.find((c) => c.x) ?? cards[0];
@@ -92,7 +123,7 @@ export function ExtensionsPage({ name }: { name?: string }) {
             setKind(k);
             setPick("");
           }}
-          options={(["trigger", "step", "notifier", "runner"] as Kind[]).map((k) => [k, word(k)])}
+          options={KINDS.map((k) => [k, word(k)])}
         />
         <span className="grow" />
         <Button icon="folder" onClick={() => setDialog("install")}>
@@ -162,7 +193,7 @@ export function ExtensionsPage({ name }: { name?: string }) {
   );
 }
 
-function Detail({ e, x }: { e: Entry; x: Extension | null }) {
+function Detail({ e, x }: { e: Card; x: Extension | null }) {
   const [value, setValue] = useState<Record<string, Json>>({}),
     [out, setOut] = useState<Json>(null),
     [busy, run] = useAction(),
@@ -188,66 +219,80 @@ function Detail({ e, x }: { e: Entry; x: Extension | null }) {
       <div className="row wrap" style={{ gap: 6 }}>
         <span className="chip mono">{e.use}</span>
         {e.changes_outside && <span className="chip wait">{t("밖을 바꿈", "Changes something outside")}</span>}
-        {x && <span className="chip">{x.title}</span>}
+        {x && e.kind !== "host" && <span className="chip">{x.title}</span>}
       </div>
       {!x ? (
         <p>
-          {t(
-            "Weir에 들어 있는 기능입니다. 파이프라인 편집기에서 설정합니다.",
-            "Part of Weir. Set it up in the pipeline editor.",
-          )}
+          {e.use.startsWith("host/")
+            ? t(
+                "레포지토리가 있는 곳의 확장이 이 일을 합니다. GitHub든 GitLab이든 파이프라인은 그대로입니다.",
+                "The extension for the host of the repository does this. A pipeline stays the same on GitHub and GitLab.",
+              )
+            : t(
+                "Weir에 들어 있는 기능입니다. 파이프라인 편집기에서 설정합니다.",
+                "Part of Weir. Set it up in the pipeline editor.",
+              )}
         </p>
       ) : (
         <>
           {x.dev && <Checks x={x} />}
-          {x.secrets.length > 0 && <Secrets x={x} />}
-          <section className="sect">
-            <h3>
-              {e.kind === "trigger"
-                ? t("설정하고 지금 있는 것 보기", "Fill it in and see what is there")
-                : t("설정하고 시험하기", "Fill it in and try it")}
-            </h3>
-            <Form fields={e.config} value={value} onChange={setValue} secrets={secrets ?? []} />
-            {e.kind !== "runner" && (
-              <div className="row">
-                <Button icon="play" busy={busy} onClick={trying}>
-                  {t("시험", "Try it")}
-                </Button>
-                <span className="sub">{t("아무것도 보내거나 시작하지 않습니다", "Nothing is sent or started")}</span>
-              </div>
-            )}
-            {out &&
-              (out.ok ? (
-                <div className="note ok col" style={{ gap: 6 }}>
-                  <b>
-                    {e.kind === "trigger"
-                      ? t(`${out.count}건을 찾았습니다`, `Found ${out.count}`)
-                      : t("잘 돌았습니다", "It worked")}
-                  </b>
-                  <pre
-                    className="mono"
-                    style={{
-                      margin: 0,
-                      whiteSpace: "pre-wrap",
-                      overflowWrap: "anywhere",
-                      fontSize: 12,
-                      maxHeight: 220,
-                      overflow: "auto",
-                    }}
-                  >
-                    {JSON.stringify(
-                      e.kind === "trigger" ? out.events.map((v: Json) => v.data) : (out.result.output ?? out.result),
-                      null,
-                      2,
-                    )}
-                  </pre>
+          <Fill key={JSON.stringify(x.values)} x={x} />
+          {e.kind === "host" ? (
+            <p className="sub">
+              {t(
+                "레포지토리의 원격 주소를 보고 고릅니다. 레포지토리 화면에서 직접 고를 수도 있습니다.",
+                "Chosen by the remote address of a repository. You can also choose it on the page of the repository.",
+              )}
+            </p>
+          ) : (
+            <section className="sect">
+              <h3>
+                {e.kind === "trigger"
+                  ? t("설정하고 지금 있는 것 보기", "Fill it in and see what is there")
+                  : t("설정하고 시험하기", "Fill it in and try it")}
+              </h3>
+              <Form fields={e.config} value={value} onChange={setValue} secrets={secrets ?? []} />
+              {e.kind !== "runner" && (
+                <div className="row">
+                  <Button icon="play" busy={busy} onClick={trying}>
+                    {t("시험", "Try it")}
+                  </Button>
+                  <span className="sub">{t("아무것도 보내거나 시작하지 않습니다", "Nothing is sent or started")}</span>
                 </div>
-              ) : (
-                <div className="note bad" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-                  {said(out.error)}
-                </div>
-              ))}
-          </section>
+              )}
+              {out &&
+                (out.ok ? (
+                  <div className="note ok col" style={{ gap: 6 }}>
+                    <b>
+                      {e.kind === "trigger"
+                        ? t(`${out.count}건을 찾았습니다`, `Found ${out.count}`)
+                        : t("잘 돌았습니다", "It worked")}
+                    </b>
+                    <pre
+                      className="mono"
+                      style={{
+                        margin: 0,
+                        whiteSpace: "pre-wrap",
+                        overflowWrap: "anywhere",
+                        fontSize: 12,
+                        maxHeight: 220,
+                        overflow: "auto",
+                      }}
+                    >
+                      {JSON.stringify(
+                        e.kind === "trigger" ? out.events.map((v: Json) => v.data) : (out.result.output ?? out.result),
+                        null,
+                        2,
+                      )}
+                    </pre>
+                  </div>
+                ) : (
+                  <div className="note bad" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                    {said(out.error)}
+                  </div>
+                ))}
+            </section>
+          )}
           {Object.keys(e.output).length > 0 && (
             <section className="sect">
               <h3>{t("내보내는 값", "What it gives")}</h3>
@@ -326,45 +371,6 @@ const Declared = ({ x }: { x: Extension }) => (
     </p>
   </section>
 );
-
-function Secrets({ x }: { x: Extension }) {
-  const [draft, setDraft] = useState<Record<string, string>>({}),
-    [busy, run] = useAction();
-  return (
-    <section className="sect">
-      <h3>{t("비밀값", "Secrets")}</h3>
-      {x.secrets.map((s) => (
-        <div key={s.name} className="row" style={{ alignItems: "flex-end" }}>
-          <div className="grow">
-            <Labelled label={s.name}>
-              <input
-                type="password"
-                autoComplete="off"
-                value={draft[s.name] ?? ""}
-                placeholder={s.saved ? t("저장되어 있음", "Saved") : t("값을 넣으세요", "Enter the value")}
-                onChange={(e) => setDraft({ ...draft, [s.name]: e.target.value })}
-              />
-            </Labelled>
-          </div>
-          <Button
-            busy={busy}
-            disabled={!draft[s.name]}
-            onClick={() =>
-              run(async () => {
-                await call("secrets.set", { name: `${x.name}/${s.name}`, value: draft[s.name] });
-                setDraft({});
-                refresh("extensions.", "secrets.");
-                toast(t("키체인에 저장했습니다", "Saved in the keychain"));
-              })
-            }
-          >
-            {t("저장", "Save")}
-          </Button>
-        </div>
-      ))}
-    </section>
-  );
-}
 
 /** Runs the example inputs again after every save. */
 function Checks({ x }: { x: Extension }) {
@@ -472,6 +478,7 @@ function Make({ onClose, start }: { onClose: () => void; start: Kind }) {
     what = {
       trigger: t("시작할 일을 찾아 이벤트로 보내는 코드", "Finds things to start on"),
       step: t("입력을 받아 결과를 돌려주는 코드", "Takes input and gives a result"),
+      host: t("PR 만들기, 검사 기다리기, 병합 코드", "Opens, checks and merges pull requests"),
       notifier: t("소식을 받아 내보내는 코드", "Passes news on"),
       runner: t("에이전트를 돌리는 코드", "Runs an agent"),
     }[kind];
@@ -516,8 +523,11 @@ function Make({ onClose, start }: { onClose: () => void; start: Kind }) {
           <Seg
             label={t("종류", "Kind")}
             value={kind}
-            onChange={setKind}
-            options={(["trigger", "step", "notifier", "runner"] as Kind[]).map((k) => [k, word(k)])}
+            onChange={(k) => {
+              setKind(k);
+              if (k === "host" && lang === "shell") setLang("js");
+            }}
+            options={KINDS.map((k) => [k, word(k)])}
           />
         </div>
         <div className="field">
@@ -529,7 +539,7 @@ function Make({ onClose, start }: { onClose: () => void; start: Kind }) {
             options={[
               ["js", "JavaScript"],
               ["python", "Python"],
-              ["shell", t("다른 언어", "Other")],
+              ...(kind === "host" ? [] : [["shell", t("다른 언어", "Other")] as ["shell", string]]),
             ]}
           />
         </div>

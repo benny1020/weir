@@ -57,13 +57,13 @@ steps:
   - id: pr
     name: Open the PR
     group: Finish
-    use: github/pr@1
-    when: ${{ repository.github }}
+    use: host/pr@1
+    when: ${{ repository.host }}
   - id: checks
     name: PR checks
     group: Finish
-    use: github/checks@1
-    when: ${{ repository.github }}
+    use: host/checks@1
+    when: ${{ repository.host }}
     on_fail: { back_to: build, max: 2 }
   - id: judgement
     name: A person, if judgement is needed
@@ -75,5 +75,5 @@ steps:
   - id: merge
     name: Merge
     group: Finish
-    use: github/merge@1
-    when: ${{ repository.github }}
+    use: host/merge@1
+    when: ${{ repository.host }}

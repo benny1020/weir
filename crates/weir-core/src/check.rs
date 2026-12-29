@@ -605,7 +605,10 @@ pub fn with_defaults(with: &Obj, config: &BTreeMap<String, Field>) -> Obj {
 }
 
 /// Names that mean something else before a slash: `core/http`, or `connection/main` for the key of a model.
-const OURS: [&str; 6] = ["connection", "core", "demo", "login", "any", "weir"];
+const OURS: [&str; 7] = ["connection", "core", "demo", "login", "any", "weir", crate::host::HOST];
+
+/// What a setting or an output can be.
+const TYPES: [&str; 7] = ["string", "text", "number", "boolean", "list", "secret", "object"];
 
 pub fn check_manifest(m: &Manifest) -> Vec<String> {
     let mut out = vec![];
@@ -624,6 +627,20 @@ pub fn check_manifest(m: &Manifest) -> Vec<String> {
     }
     if m.run.is_empty() {
         out.push("`run` is the command that starts the extension".into())
+    }
+    for (k, f) in &m.settings {
+        match f.kind.as_str() {
+            "secret" if m.permissions.secrets.contains(k) => {}
+            "secret" => out.push(format!("`settings.{k}` is a secret, so `permissions.secrets` has to list it too")),
+            kind if TYPES.contains(&kind) => {}
+            kind => out.push(format!("`settings.{k}` has the unknown type `{kind}`")),
+        }
+    }
+    for p in m.provides.iter().filter(|p| *p != crate::host::HOST) {
+        out.push(format!("`provides: {p}` is no interface of this version of Weir. It has `host`"))
+    }
+    if crate::host::is_one(m) {
+        out.extend(crate::host::lacks(m))
     }
     for s in m.permissions.secrets.iter().filter(|s| s.contains('/')) {
         out.push(format!(
@@ -652,7 +669,7 @@ pub fn check_manifest(m: &Manifest) -> Vec<String> {
                 out.push(format!("`every: {}` looks like `5m`", e.every))
             }
             for (k, f) in e.config.iter().chain(&e.output) {
-                if !["string", "text", "number", "boolean", "list", "secret", "object"].contains(&f.kind.as_str()) {
+                if !TYPES.contains(&f.kind.as_str()) {
                     out.push(format!("`{}.{k}` has the unknown type `{}`", e.id, f.kind))
                 }
             }

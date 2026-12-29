@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::check::{self, Issue, Known, parse, valid_id};
 use crate::ext::{Extension, split};
+use crate::host;
 use crate::model::*;
 use crate::reach::{self, Way};
 
@@ -34,6 +35,9 @@ pub struct Snapshot {
     /// Extension name to installed version, or `dev`.
     pub ext: BTreeMap<String, String>,
     pub yaml: String,
+    /// The extension for the host of the repository, found when the run began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 fn id(s: &str) -> Result<&str> {
@@ -270,7 +274,25 @@ impl Workspace {
                 k.entries.insert(format!("{}/{}", x.manifest.name, e.id), (kind, x.major(), e.clone(), x.dev));
             }
         }
+        for (kind, e) in host::contract().entries() {
+            k.entries.insert(format!("{}/{}", host::HOST, e.id), (kind, 1, e.clone(), false));
+        }
         k
+    }
+
+    /// The extension for the host that a repository is at.
+    pub fn host_of(&self, repo: &Repository) -> Option<Extension> {
+        host::of(repo, &self.extensions().0, &self.settings().unwrap_or_default()).cloned()
+    }
+
+    /// What an extension is called with besides its own part of a pipeline: filled in once, and read as it is now.
+    pub fn values(&self, m: &Manifest) -> Result<Obj> {
+        let values = host::values(m, &self.settings()?);
+        let empty = |k: &str| values.get(k).is_none_or(|v| v.is_null() || v == "");
+        if let Some((k, _)) = m.settings.iter().find(|(k, f)| f.required && f.kind != "secret" && empty(k)) {
+            bail!("fill in `{k}` in the settings of the extension `{}` first", m.name)
+        }
+        Ok(values)
     }
 
     /// What a pipeline gets hold of outside its checkout, with the agents it has here.
@@ -281,16 +303,45 @@ impl Workspace {
         })
     }
     pub fn reach_with(&self, p: &Pipeline, agent: &dyn Fn(&str) -> Option<Agent>) -> Vec<Way> {
-        let all = reach::entries(self.extensions().0);
-        reach::of(p, &reach::Known { agent, entry: &|uses| reach::find(&all, uses) })
+        let repo = p.repository.as_deref().and_then(|r| self.repository(r).ok());
+        self.reach_among(p, repo.as_ref(), self.extensions().0, agent)
     }
     /// The same for what was deployed, with its agents and the versions of extensions it was deployed with. A newer
     /// one may ask for more, and that is new.
     pub fn reach_of(&self, s: &Snapshot) -> Vec<Way> {
         let then = s.ext.iter().filter_map(|(name, v)| self.extension(name, v).ok()).collect();
-        let all = reach::entries(then);
-        let agent = |uses: &str| s.agents.get(uses).cloned();
-        reach::of(&s.pipeline, &reach::Known { agent: &agent, entry: &|uses| reach::find(&all, uses) })
+        self.reach_among(&s.pipeline, s.repository.as_ref(), then, &|uses| s.agents.get(uses).cloned())
+    }
+    fn reach_among(
+        &self,
+        p: &Pipeline,
+        repo: Option<&Repository>,
+        all: Vec<Extension>,
+        agent: &dyn Fn(&str) -> Option<Agent>,
+    ) -> Vec<Way> {
+        let settings = self.settings().unwrap_or_default();
+        // Without a repository it can be any of them, so all of them are shown.
+        let hosts: Vec<&Extension> = match repo {
+            Some(r) => host::of(r, &all, &settings).into_iter().collect(),
+            None => all.iter().filter(|x| host::is_one(&x.manifest)).collect(),
+        };
+        let entry = |uses: &str| {
+            let Some((name, id)) = split(uses) else { return vec![] };
+            let from: Vec<&Extension> = match host::step(uses) {
+                Some(_) => hosts.clone(),
+                None => all.iter().filter(|x| x.manifest.name == name).collect(),
+            };
+            let found = from.into_iter().filter_map(|x| {
+                let (_, e) = x.entry(id)?;
+                Some(reach::Part {
+                    manifest: x.manifest.clone(),
+                    entry: e.clone(),
+                    values: host::values(&x.manifest, &settings),
+                })
+            });
+            found.collect()
+        };
+        reach::of(p, &reach::Known { agent, entry: &entry })
     }
 
     /// Read a pipeline file, join it with its standard and check all of it.
@@ -331,7 +382,10 @@ impl Workspace {
         } else if let Some(r) = &p.repository {
             match self.repository(r) {
                 Err(e) => issues.push(Issue { line: None, ..plain(e.to_string()) }),
-                Ok(repo) => issues.extend(lacks(&p, &repo, r)),
+                Ok(repo) => {
+                    issues.extend(lacks(&p, &repo, r));
+                    issues.extend(self.without_host(&p, &repo, r))
+                }
             }
         } else if p.steps.iter().any(|s| s.writes_code()) {
             issues.push(Issue {
@@ -378,6 +432,11 @@ impl Workspace {
             }
         }
         let installed = self.extensions().0;
+        // The repository can be at another host by the time a run begins. Each can only be used as it is now.
+        if names.iter().any(|n| host::step(n).is_some()) {
+            let hosts = installed.iter().filter(|x| host::is_one(&x.manifest) && (allow_dev || !x.dev));
+            names.extend(hosts.map(|x| format!("{}/", x.manifest.name)))
+        }
         for n in names.iter().filter(|n| !n.starts_with("core/")).filter_map(|n| split(n)).map(|(x, _)| x) {
             let Some(x) = installed.iter().find(|x| x.manifest.name == n) else { continue };
             if x.dev && !allow_dev {
@@ -385,6 +444,8 @@ impl Workspace {
             }
             ext.insert(n.to_string(), if x.dev { "dev".into() } else { x.manifest.version.clone() });
         }
+        // What is filled in for an extension is read as it is when it is called.
+        let settings = Settings { extensions: BTreeMap::new(), ..settings };
         Ok(Snapshot {
             id: name.into(),
             repository_id: p.repository.clone().unwrap_or_default(),
@@ -395,7 +456,36 @@ impl Workspace {
             docs,
             ext,
             yaml: text.into(),
+            host: None,
         })
+    }
+
+    /// Ties the steps for a host to the extension of the one that the repository is at, for the run that begins.
+    pub fn at_host(&self, mut snap: Snapshot) -> Result<Snapshot> {
+        let Some(x) = snap.repository.as_ref().and_then(|r| self.host_of(r)) else { return Ok(snap) };
+        let name = &x.manifest.name;
+        for s in snap.pipeline.steps.iter_mut().filter(|s| host::step(&s.uses).is_some()) {
+            let Some(version) = snap.ext.get(name) else {
+                bail!("this pipeline was deployed without the extension `{name}`. Deploy it again")
+            };
+            let major = self.extension(name, version)?.major();
+            let id = split(&s.uses).map_or("", |x| x.1);
+            s.uses = format!("{name}/{id}@{major}")
+        }
+        snap.host = Some(name.clone());
+        Ok(snap)
+    }
+    /// Steps that need a host although the repository is at none that is known. With a `when` they are left out.
+    fn without_host(&self, p: &Pipeline, repo: &Repository, id: &str) -> Vec<Issue> {
+        let steps: Vec<_> = p.steps.iter().filter(|s| host::step(&s.uses).is_some() && s.when.is_none()).collect();
+        if steps.is_empty() || self.host_of(repo).is_some() {
+            return vec![];
+        }
+        let message = format!("repository `{id}` is at no code host that is known. Choose one in its settings");
+        steps
+            .iter()
+            .map(|s| Issue { error: true, line: None, step: Some(s.id.clone()), message: message.clone() })
+            .collect()
     }
 
     /// What is wrong with the file of an agent.

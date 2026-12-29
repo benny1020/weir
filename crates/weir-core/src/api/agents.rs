@@ -150,6 +150,7 @@ impl Core {
             docs,
             ext: BTreeMap::new(),
             yaml: "".into(),
+            host: None,
             repository: repository.clone(),
         };
         let base = repository

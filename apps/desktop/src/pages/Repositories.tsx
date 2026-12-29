@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { keep, call, forget, go, pickFolder, refresh, toast, useAction, useCore, useKept } from "../lib/core";
 import { explain } from "../lib/said";
-import type { Json, RunRow } from "../lib/types";
+import type { Hosts, Json, RunRow } from "../lib/types";
 import { ago, statusKind, statusWord, t } from "../lib/words";
+import { HostChoice } from "../ui/HostChoice";
 import { Icon } from "../ui/icons";
 import { Button, Labelled, Lines, Loading, Problem } from "../ui/parts";
 
@@ -24,14 +25,14 @@ export function RepositoryPage({ id }: { id?: string }) {
         <Problem text={error} />
       </div>
     ) : data ? (
-      <Edit key={data.text} id={id} start={data.repository} />
+      <Edit key={data.text} id={id} start={data.repository} hosts={data.hosts} />
     ) : (
       <div className="sheet">
         <Loading />
       </div>
     );
   if (found)
-    return <Edit id={found.id} start={found.repository} fresh github={found.github} onBack={() => setFound(null)} />;
+    return <Edit id={found.id} start={found.repository} hosts={found.hosts} fresh onBack={() => setFound(null)} />;
   const wrong = bad && explain(bad);
   return (
     <div className="sheet">
@@ -92,14 +93,14 @@ export function RepositoryPage({ id }: { id?: string }) {
 function Edit({
   id,
   start,
+  hosts,
   fresh,
-  github,
   onBack,
 }: {
   id: string;
   start: Json;
+  hosts: Hosts;
   fresh?: boolean;
-  github?: string | null;
   onBack?: () => void;
 }) {
   const draft = `repository ${id}`;
@@ -114,6 +115,11 @@ function Edit({
     mine = pipes?.filter((p) => p.repository === id) ?? [],
     // Those of the repository itself come first, then the ones that work in any.
     ready = [...mine, ...(pipes ?? []).filter((p) => p.repository === "any")].find((p) => p.number);
+  const others = [
+    ["lint", t("린트", "Lint"), t("있으면 하네스가 함께 돌립니다", "Harnesses run it too when there is one")],
+    ["build", t("빌드", "Build"), t("빌드가 깨지는지 볼 때", "To see whether it still builds")],
+    ["install", t("설치", "Install"), t("파이프라인에서 따로 부를 때", "For a pipeline that calls it on its own")],
+  ] as const;
   const cmd = r.commands ?? {},
     setc = (k: string, v: string) => {
       const c = { ...cmd };
@@ -216,51 +222,52 @@ function Edit({
                   </Labelled>
                 </div>
               </div>
-              {fresh && (
-                <p className="sub">
-                  {github
-                    ? t(`GitHub ${github}에 PR을 만듭니다.`, `Pull requests go to ${github} on GitHub.`)
-                    : t(
-                        "GitHub 원격 저장소가 없어 PR 스텝은 건너뜁니다.",
-                        "There is no GitHub remote, so the pull request steps are skipped.",
-                      )}
-                </p>
-              )}
+              <HostChoice hosts={hosts} value={r.host ?? ""} onChange={(v) => set("host", v)} />
             </section>
             <section className="sect">
-              <h3>{t("명령", "Commands")}</h3>
-              {(
-                [
-                  ["test", t("테스트", "Tests")],
-                  ["lint", t("린트", "Lint")],
-                  ["build", t("빌드", "Build")],
-                  ["install", t("설치", "Install")],
-                ] as const
-              ).map(([k, n]) => (
-                <div key={k} className="row">
-                  <span className="sub" style={{ width: 62 }}>
-                    {n}
-                  </span>
-                  <input
-                    type="text"
-                    className="mono"
-                    aria-label={n}
-                    value={cmd[k] ?? ""}
-                    placeholder={
-                      k === "test"
-                        ? t("비워 두면 배포할 수 없습니다", "Needed to deploy")
-                        : t("없으면 건너뜁니다", "Skipped when empty")
-                    }
-                    onChange={(e) => setc(k, e.target.value)}
-                  />
-                </div>
-              ))}
+              <h3>{t("테스트 명령", "The command that tests it")}</h3>
+              <input
+                type="text"
+                className="mono"
+                aria-label={t("테스트", "Tests")}
+                value={cmd.test ?? ""}
+                placeholder="npm ci && npm test"
+                onChange={(e) => setc("test", e.target.value)}
+              />
               <p className="sub">
                 {t(
-                  "에이전트의 하네스와 테스트 스텝이 이 명령을 샌드박스 안에서 돌립니다. 새 복사본에서 돌기 때문에 의존성 설치가 필요하면 테스트 명령에 함께 적으세요. 예: npm ci && npm test",
-                  "Harnesses and test steps run these in a sandbox. They start from a fresh checkout, so include installing dependencies if needed: npm ci && npm test",
+                  "이것 하나만 있으면 됩니다. 에이전트가 만든 코드를 이 명령으로 확인합니다. 실행마다 새 복사본에서 돌기 때문에, 의존성 설치가 필요하면 앞에 함께 적으세요.",
+                  "This is the only one you need. It checks what the agents have made. Every run starts from a fresh checkout, so put installing dependencies in front of it if needed.",
                 )}
               </p>
+              <details className="more">
+                <summary>
+                  <b>{t("다른 명령", "Other commands")}</b>
+                  <span className="sub">
+                    {others
+                      .filter(([k]) => cmd[k])
+                      .map(([, n]) => n)
+                      .join(", ") || t("없어도 됩니다", "Optional")}
+                  </span>
+                </summary>
+                <div className="col" style={{ gap: 10, paddingTop: 10 }}>
+                  {others.map(([k, n, why]) => (
+                    <div key={k} className="row">
+                      <span className="sub" style={{ width: 62 }}>
+                        {n}
+                      </span>
+                      <input
+                        type="text"
+                        className="mono"
+                        aria-label={n}
+                        value={cmd[k] ?? ""}
+                        placeholder={why}
+                        onChange={(e) => setc(k, e.target.value)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </details>
             </section>
             <section className="sect">
               <h3>{t("보호 경로", "Protected paths")}</h3>
@@ -294,8 +301,8 @@ function Edit({
               <Labelled
                 label={t("늘 읽을 문서", "Documents to always read")}
                 help={t(
-                  "레포지토리 안의 경로. 기준 브랜치에서 읽으므로 작업 중에 바꿔도 영향이 없습니다.",
-                  "Paths in the repository, read from the base branch, so a change in progress cannot rewrite them.",
+                  "CLAUDE.md와 AGENTS.md는 하위 폴더의 것까지 자동으로 읽습니다. 그 밖에 늘 읽을 문서가 있으면 경로를 적으세요. 기준 브랜치에서 읽으므로 작업 중에 바꿔도 영향이 없습니다.",
+                  "CLAUDE.md and AGENTS.md are read on their own, also those of folders. Add the paths of others here. They are read from the base branch, so a change in progress cannot rewrite them.",
                 )}
               >
                 <Lines

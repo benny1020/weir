@@ -1,0 +1,55 @@
+# The interface of a place that keeps code and takes changes to it, such as GitHub or GitLab.
+#
+# A pipeline says `host/pr@1` and does not say which place that is. The repository is at one of them, and the extension
+# for it does the work. An extension takes the part with `provides: [host]`: it needs these steps, with at least these
+# settings and outputs. `weir ext check` compares them.
+api: 1
+name: host
+version: 1.0.0
+title: { en: "Code host", ko: "코드 저장소" }
+description:
+  { en: "GitHub or GitLab, whichever the repository is at", ko: "GitHub나 GitLab. 레포지토리가 있는 곳에 맞춥니다" }
+run: [none]
+
+steps:
+  - id: pr
+    title: { en: "Open a pull request", ko: "PR 만들기" }
+    description:
+      {
+        en: "Pushes the branch and opens a draft on GitHub or GitLab, or updates the one that is there",
+        ko: "브랜치를 올리고 GitHub나 GitLab에 초안 PR(MR)을 엽니다. 이미 있으면 고칩니다",
+      }
+    changes_outside: true
+    config:
+      title:
+        {
+          type: string,
+          title: { en: "Title", ko: "제목" },
+          help: { en: "The title of the run when empty", ko: "비우면 업무 제목" },
+        }
+      draft: { type: boolean, title: { en: "Open as a draft", ko: "초안으로 열기" }, default: true }
+    output:
+      number: { type: number }
+      url: { type: string }
+  - id: checks
+    title: { en: "Wait for the checks", ko: "PR 검사 기다리기" }
+    description:
+      { en: "Goes on when every check of the pull request has passed", ko: "PR의 모든 검사가 통과하면 이어 갑니다" }
+    config:
+      none_ok:
+        {
+          type: boolean,
+          title: { en: "Go on when the repository has no checks", ko: "검사가 없는 레포지토리면 그냥 이어 감" },
+          default: true,
+        }
+    output:
+      passed: { type: number }
+  - id: merge
+    title: { en: "Merge the pull request", ko: "PR 병합" }
+    description: { en: "Merges exactly the commit that was approved", ko: "승인한 그 커밋만 병합합니다" }
+    changes_outside: true
+    config:
+      method: { type: string, title: { en: "How", ko: "방식" }, enum: [squash, merge], default: squash }
+    output:
+      merged: { type: boolean }
+      url: { type: string }

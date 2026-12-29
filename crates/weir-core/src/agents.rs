@@ -15,6 +15,7 @@ use crate::check::mcp_secrets;
 use crate::engine::{Core, Outcome, State};
 use crate::expr::{self, text};
 use crate::git;
+use crate::guides;
 use crate::model::*;
 use crate::proc::{End, Redact};
 use crate::prompt::{self, Part};
@@ -282,7 +283,18 @@ impl Core {
             }
         };
         add("team", "Team rules", &snap.settings.instructions);
+        let mut heard = vec![];
         if let Some(r) = repo {
+            if let Some(b) = base {
+                let guides = guides::of(&crate::sandbox::expand(&r.path), b);
+                for (file, text) in &guides.read {
+                    add("repository", file, &prompt::cut(text, 60_000))
+                }
+                if !guides.below.is_empty() {
+                    add("repository", "Rules of folders", &guides::of_folders(&guides.below))
+                }
+                heard.extend(guides.read.into_iter().map(|(f, _)| f));
+            }
             add("repository", &r.name, &r.instructions)
         }
         add("pipeline", &snap.pipeline.name, &snap.pipeline.instructions);
@@ -298,7 +310,9 @@ impl Core {
             ("step", &agent.context[own..]),
         ];
         for (layer, list) in lists {
-            for c in list {
+            for c in
+                list.iter().filter(|c| layer != "repository" || !c.file.as_ref().is_some_and(|f| heard.contains(f)))
+            {
                 let body =
                     match (&c.text, &c.file, &c.url) {
                         (Some(t), ..) => t.clone(),
@@ -594,8 +608,13 @@ impl Core {
             Some((x, _)) => Some(self.ws.extension(x, s.snap.ext.get(x).map_or("dev", |v| v))?),
             None => None,
         };
+        let mut settings = Obj::new();
         if let Some(x) = &ext {
-            secrets.extend(self.ext_secrets(&x.manifest, &Obj::new(), &BTreeMap::new()))
+            secrets.extend(self.ext_secrets(&x.manifest, &Obj::new(), &BTreeMap::new()));
+            settings = match self.ws.values(&x.manifest) {
+                Ok(s) => s,
+                Err(why) => return Ok(Err(Trouble::Other(why.to_string()))),
+            }
         }
         let hide = Redact::new(secrets.values().cloned().chain(access.endpoint().map(|e| e.key.into())));
         let walls = self.walls(s.run, s.snap);
@@ -619,6 +638,7 @@ impl Core {
                 walls: &walls,
                 access: access.as_ref(),
                 secrets,
+                settings,
                 limit: Duration::from_secs_f64((minutes * 60.0).clamp(5.0, 86_400.0)),
                 budget: q.limits.and_then(|l| l.cost_usd),
                 cancel: s.token,

@@ -1,9 +1,12 @@
-import { extension } from "./weir.mjs";
+// @ts-check
+import { start } from "./weir.mjs";
 
-extension({
+/** @type {import("./weir.mjs").Notifier} */
+const send = {
   // `event.kind` is waiting, failed or done.
-  async "notify:send"({ config, event, log }) {
+  async notify({ config, settings, secrets, event, log }) {
     log(`${event.kind} for ${config.to}: ${event.title}`);
-    return {};
   },
-});
+};
+
+start({ notifiers: { send } });

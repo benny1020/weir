@@ -1,6 +1,6 @@
 api: 1
 name: http-notify
-version: 1.0.0
+version: 1.0.1
 title: { en: "Messenger", ko: "메신저" }
 description:
   {

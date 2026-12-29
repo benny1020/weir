@@ -127,8 +127,26 @@ export interface Extension {
   dir: string;
   permissions: { network: string[]; secrets: string[]; commands: string[] };
   secrets: { name: string; saved: boolean }[];
+  /** Interfaces that it takes the part of: `host` for a place that keeps code. */
+  provides: string[];
+  /** What is filled in once for the whole extension, and what is in it now. */
+  settings: Record<string, Field>;
+  values: Record<string, Json>;
   entries: Entry[];
   used: string[];
+}
+export interface ExtensionList {
+  extensions: Extension[];
+  broken: Json[];
+  /** The steps that every code host has. A pipeline uses these, and not those of one host. */
+  host: { name: string; title: string; description: string; entries: Entry[] };
+}
+/** Where a repository can send its changes, and where its address says that it does. */
+export interface Hosts {
+  all: { name: string; title: string }[];
+  found: string | null;
+  server: string | null;
+  project: string | null;
 }
 export interface Artifact {
   title: string;

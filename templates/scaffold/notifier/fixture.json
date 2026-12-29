@@ -1,1 +1,3 @@
-{ "params": { "event": { "kind": "waiting", "title": "Example" } }, "expect": {} }
+{
+  "send.example": { "params": { "event": { "kind": "waiting", "title": "Example" } }, "expect": {} }
+}

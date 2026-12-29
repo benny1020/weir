@@ -69,13 +69,13 @@ steps:
   - id: pr
     name: PR 만들기
     group: 검사
-    use: github/pr@1
-    when: ${{ repository.github }}
+    use: host/pr@1
+    when: ${{ repository.host }}
   - id: ci
     name: CI
     group: 검사
-    use: github/checks@1
-    when: ${{ repository.github }}
+    use: host/checks@1
+    when: ${{ repository.host }}
     on_fail: { back_to: implement, max: 3 }
   - id: review
     name: 나눠서 리뷰
@@ -113,5 +113,5 @@ steps:
   - id: merge
     name: 병합
     group: 공개
-    use: github/merge@1
-    when: ${{ repository.github }}
+    use: host/merge@1
+    when: ${{ repository.host }}

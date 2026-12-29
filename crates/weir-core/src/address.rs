@@ -13,9 +13,15 @@ pub struct Place<'a> {
     pub encrypted: bool,
 }
 impl Place<'_> {
+    /// Without the port.
+    pub fn host(&self) -> &str {
+        match self.at.rsplit_once(':') {
+            Some((host, port)) if !port.contains(']') => host,
+            _ => self.at,
+        }
+    }
     pub fn here(&self) -> bool {
-        let host = self.at.rsplit_once(':').map_or(self.at, |x| x.0);
-        ["127.0.0.1", "localhost"].contains(&host)
+        ["127.0.0.1", "localhost"].contains(&self.host())
     }
 }
 

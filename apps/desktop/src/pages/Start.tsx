@@ -266,8 +266,8 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
             {now?.alone && (
               <p className="note">
                 {t(
-                  "GitHub 레포지토리에서는 위험이 낮은 변경이 사람 승인 없이 병합까지 갑니다. 파일이 적고 보호 경로를 건드리지 않는 변경입니다. 늘 직접 승인하려면 팀 표준 개발을 고르세요.",
-                  "In a GitHub repository, a change of low risk is merged without a person: one with few files and none in a protected path. Pick the team standard to approve every change yourself.",
+                  "GitHub나 GitLab의 레포지토리에서는 위험이 낮은 변경이 사람 승인 없이 병합까지 갑니다. 파일이 적고 보호 경로를 건드리지 않는 변경입니다. 늘 직접 승인하려면 팀 표준 개발을 고르세요.",
+                  "In a repository on GitHub or GitLab, a change of low risk is merged without a person: one with few files and none in a protected path. Pick the team standard to approve every change yourself.",
                 )}
               </p>
             )}

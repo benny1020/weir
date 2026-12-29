@@ -128,7 +128,7 @@ A name such as `github/token` belongs to the extension `github`, and nothing els
 | `change.small` | Three files or fewer (`small_files` in `weir.yml`), 200 lines or fewer, no protected path, no file whose lines cannot be counted, started by hand |
 | `change.risk` | `low`, `medium` or `high`. With `seats: risk`, work that a trigger started always gets a person |
 | `change.files`, `change.lines`, `change.protected` | From the investigator's list at first, and from the real diff once code is written |
-| `repository.commands.*`, `repository.github` | From the repository settings |
+| `repository.commands.*`, `repository.host` | From the repository settings |
 
 If steps were left out because a change looked small and the real change turns out bigger, Weir runs those steps before it goes on. When a check fails after that and the work goes back on its own, an approval of the plan that was given is not asked for again. When a person sends it back, it is.
 

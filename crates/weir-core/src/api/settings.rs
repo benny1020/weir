@@ -122,6 +122,7 @@ impl Core {
                 walls: &walls,
                 access: access.as_ref(),
                 secrets: BTreeMap::new(),
+                settings: Obj::new(),
                 limit: std::time::Duration::from_secs(90),
                 budget: Some(0.5),
                 cancel: &none,

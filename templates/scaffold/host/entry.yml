@@ -1,0 +1,5 @@
+provides: [host]           # a pipeline that says `host/pr@1` works with this extension
+
+settings:                  # filled in once, on the page of the extension
+  url: { type: string, title: Address, help: "https://git.example.com", required: true }
+  API_TOKEN: { type: secret, title: Access token, help: Where to get one }

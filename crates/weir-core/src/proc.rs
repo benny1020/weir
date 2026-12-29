@@ -38,8 +38,6 @@ pub struct Job {
     pub dir: PathBuf,
     /// Added on top of the base environment.
     pub env: BTreeMap<String, String>,
-    /// Keep the whole environment of the app instead of the small base one.
-    pub inherit: bool,
     pub stdin: Vec<u8>,
     /// Written to stdin on cancel, before the process group is ended.
     pub cancel_line: Option<String>,
@@ -64,9 +62,7 @@ pub fn path_var() -> &'static str {
             }
         };
         add(&std::env::var("PATH").unwrap_or_default());
-        if std::env::var_os("WEIR_NO_LOGIN_PATH").is_none() {
-            add(&login_path().unwrap_or_default())
-        }
+        add(login().get("PATH").map_or("", String::as_str));
         let home = std::env::var("HOME").unwrap_or_default();
         add(&format!(
             "/opt/homebrew/bin:/usr/local/bin:{home}/.local/bin:{home}/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -75,10 +71,37 @@ pub fn path_var() -> &'static str {
     })
 }
 
-fn login_path() -> Option<String> {
+/// How programs get out of the network of a company: its proxy, and the certificates it signs with.
+const NETWORK: [&str; 11] = [
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "no_proxy",
+    "all_proxy",
+    "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE",
+    "CURL_CA_BUNDLE",
+];
+
+/// `PATH` and the way out of the network, as the user's own shell has them. Asked once.
+fn login() -> &'static BTreeMap<String, String> {
+    static LOGIN: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+    LOGIN.get_or_init(|| {
+        if std::env::var_os("WEIR_NO_LOGIN_PATH").is_some() {
+            return BTreeMap::new();
+        }
+        ask_login().unwrap_or_default()
+    })
+}
+fn ask_login() -> Option<BTreeMap<String, String>> {
     let shell = std::env::var("SHELL").ok()?;
+    let say = |name: &str| format!("printf '\\n__weir__{name}=%s\\n' \"${name}\"");
+    let script = std::iter::once("PATH").chain(NETWORK).map(say).collect::<Vec<_>>().join("; ");
     let mut child = std::process::Command::new(shell)
-        .args(["-lic", "printf '\\n__weir__%s\\n' \"$PATH\""])
+        .args(["-lic", &script])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -87,9 +110,9 @@ fn login_path() -> Option<String> {
     for _ in 0..60 {
         if child.try_wait().ok()?.is_some() {
             let out = child.wait_with_output().ok()?;
-            return String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .find_map(|l| l.strip_prefix("__weir__").map(str::to_string));
+            let said = String::from_utf8_lossy(&out.stdout);
+            let found = said.lines().filter_map(|l| l.strip_prefix("__weir__")?.split_once('='));
+            return Some(found.filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.into(), v.into())).collect());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -115,18 +138,21 @@ pub fn which(name: &str) -> Option<PathBuf> {
     path_var().split(':').map(|d| PathBuf::from(d).join(name)).find(|p| p.is_file())
 }
 
-fn base_env(cmd: &mut Command, inherit: bool) {
-    if !inherit {
-        cmd.env_clear();
-        for k in ["HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "SHELL"] {
-            if let Some(v) = std::env::var_os(k) {
-                cmd.env(k, v);
-            }
+/// Little enough that nothing private gets along. The token of `weir serve` never reaches a child: whoever holds it can
+/// approve.
+fn base_env(cmd: &mut Command) {
+    cmd.env_clear();
+    for k in ["HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "SHELL"] {
+        if let Some(v) = std::env::var_os(k) {
+            cmd.env(k, v);
+        }
+    }
+    for k in NETWORK {
+        if let Some(v) = std::env::var(k).ok().or_else(|| login().get(k).cloned()) {
+            cmd.env(k, v);
         }
     }
     cmd.env("PATH", path_var());
-    // The token of `weir serve` never reaches a child: whoever holds it can approve.
-    cmd.env_remove("WEIR_TOKEN");
 }
 
 async fn pump(mut from: impl AsyncRead + Unpin, which: Stream, to: mpsc::Sender<(Stream, String)>) {
@@ -192,7 +218,7 @@ pub async fn run(job: Job, cancel: &CancellationToken, mut on_line: impl FnMut(S
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
-    base_env(&mut cmd, job.inherit);
+    base_env(&mut cmd);
     cmd.envs(&job.env);
     let mut child = cmd.spawn().with_context(|| format!("could not start `{name}`"))?;
     let group = Group(child.id().map_or(0, |i| i as i32), job.track);
@@ -374,16 +400,16 @@ mod tests {
     #[tokio::test]
     async fn children_do_not_see_the_app_environment() {
         unsafe { std::env::set_var("WEIR_TOKEN", "approve-everything") };
-        for inherit in [false, true] {
-            let mut job = sh("env", 5.0);
-            job.inherit = inherit;
-            run(job, &CancellationToken::new(), |_, l| {
-                assert!(!l.contains("approve-everything"));
-                false
-            })
-            .await
-            .unwrap();
-        }
+        unsafe { std::env::set_var("https_proxy", "http://proxy.example.com:3128") };
+        let mut seen = String::new();
+        run(sh("env", 5.0), &CancellationToken::new(), |_, l| {
+            seen += &format!("{l}\n");
+            false
+        })
+        .await
+        .unwrap();
+        assert!(!seen.contains("approve-everything"));
+        assert!(seen.contains("https_proxy=http://proxy.example.com:3128"), "nothing gets out of a company like this");
     }
 
     #[test]

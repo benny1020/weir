@@ -1,1 +1,3 @@
-{ "params": { "prompt": "Say hi" } }
+{
+  "echo.example": { "params": { "prompt": "Say hi" } }
+}

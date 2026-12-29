@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 use crate::address;
 use crate::check::{carried, duration, http_secrets, with_defaults};
 use crate::expr::{self, text};
-use crate::ext::{Call, call, split};
+use crate::ext::{Call, Extension, call, split};
 use crate::git;
 use crate::model::*;
 use crate::proc::{self, End, Job, Redact, Track};
@@ -89,6 +89,17 @@ pub struct Options {
     pub secrets: Arc<dyn Secrets>,
     pub demo: Value,
     pub tick: Duration,
+}
+
+/// What an entry of an extension is called with.
+pub(crate) struct Ready {
+    /// Its part of the pipeline, with the values of secrets that it names.
+    pub config: Value,
+    /// What is filled in once for the whole extension.
+    pub settings: Obj,
+    pub secrets: BTreeMap<String, String>,
+    /// Takes the secrets out of whatever it says.
+    pub hide: Redact,
 }
 
 pub struct Core {
@@ -732,8 +743,10 @@ impl Core {
         let change = self.change(run, snap)?;
         let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
         let repository = repo.map(|r| {
-            let github = git::github(&crate::sandbox::expand(&r.path)).is_some();
-            json!({"name": r.name, "base": r.base, "commands": r.commands, "github": github})
+            // Runs from before there was a choice know only by looking.
+            let host = snap.host.clone().or_else(|| self.ws.host_of(r).map(|x| x.manifest.name));
+            let github = host.as_deref() == Some("github");
+            json!({"name": r.name, "base": r.base, "commands": r.commands, "host": host, "github": github})
         });
         Ok(json!({
             "steps": steps,
@@ -1146,6 +1159,10 @@ impl Core {
         token: &CancellationToken,
     ) -> Result<Outcome> {
         let (name, entry) = split(&step.uses).context("bad step")?;
+        if name == crate::host::HOST {
+            let why = "this repository is at no code host that is known. Choose one in its settings";
+            return Ok(Outcome::Failed(why.into()));
+        }
         let x =
             self.ws.extension(name, snap.ext.get(name).context("this extension is not in the deployed version")?)?;
         let (_, e) = x.entry(entry).with_context(|| format!("extension `{name}` no longer has `{entry}`"))?;
@@ -1156,12 +1173,9 @@ impl Core {
                 return Ok(Outcome::Failed(why));
             }
         }
-        let cfg =
-            with_defaults(expr::fill_all(&Value::Object(step.with.clone()), ctx)?.as_object().unwrap(), &e.config);
-        let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);
-        let hide = Redact::new(secrets.values().cloned());
-        let config = match self.with_secrets(name, cfg, &e.config) {
-            Ok(c) => c,
+        let with = expr::fill_all(&Value::Object(step.with.clone()), ctx)?;
+        let Ready { config, settings, secrets, hide } = match self.ready(&x, e, with.as_object().unwrap()) {
+            Ok(r) => r,
             Err(why) => return Ok(Outcome::Failed(why.to_string())),
         };
         let attempt = self
@@ -1179,6 +1193,7 @@ impl Core {
         let report = self.report(run, snap, st)?;
         let params = json!({
             "config": config,
+            "settings": settings,
             "dry_run": run["test"] == 1,
             "report": report,
             "context": {
@@ -1242,6 +1257,16 @@ impl Core {
                 Err(e2) => return Ok(Outcome::Failed(hide.text(&e2.message))),
             }
         }
+    }
+
+    /// Fills in what an entry is called with.
+    pub(crate) fn ready(&self, x: &Extension, e: &Entry, with: &Obj) -> Result<Ready> {
+        let config = with_defaults(with, &e.config);
+        let settings = self.ws.values(&x.manifest)?;
+        let secrets = self.ext_secrets(&x.manifest, &config, &e.config);
+        let config = self.with_secrets(&x.manifest.name, config, &e.config)?;
+        let hide = Redact::new(secrets.values().cloned());
+        Ok(Ready { config, settings, secrets, hide })
     }
 
     pub(crate) fn ext_secrets(

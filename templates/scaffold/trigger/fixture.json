@@ -1,1 +1,6 @@
-{ "params": { "config": { "list": "inbox" } }, "emits": 1 }
+{
+  "item.example": {
+    "params": { "config": { "list": "inbox" } },
+    "emits": [{ "id": "example-1", "data": { "title": "Example" } }]
+  }
+}

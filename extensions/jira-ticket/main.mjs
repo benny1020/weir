@@ -1,4 +1,5 @@
-import { extension, http } from "./weir.mjs";
+// @ts-check
+import { http, start } from "./weir.mjs";
 
 /** Jira Cloud sends rich text as a tree. Agents need plain text. */
 export function plain(node) {
@@ -16,27 +17,13 @@ export function plain(node) {
     }[node.type] ?? inner
   );
 }
-/** The token goes there with every question, so nobody may read along. */
-function safe(site) {
-  const { protocol, hostname, username } = new URL(site);
-  const here = ["localhost", "127.0.0.1"].includes(hostname);
-  if (username || !(protocol === "https:" || (protocol === "http:" && here)))
-    throw new Error("the address of Jira has to start with https://");
-  return site;
-}
 const quoted = (text) => `"${String(text).replace(/["\\]/g, "\\$&")}"`;
 
-extension({
-  async "poll:ticket"({ config, secrets, emit, dry_run }) {
-    if (dry_run && config.site === "example") {
-      emit({
-        id: "ORDER-1:Ready",
-        data: { key: "ORDER-1", summary: "Example", description: "", url: "" },
-      });
-      return {};
-    }
+/** @type {import("./weir.mjs").Trigger} */
+const ticket = {
+  async poll({ config, secrets, emit }) {
     if (!secrets.JIRA_TOKEN) throw new Error("save JIRA_TOKEN for this extension first");
-    const site = safe(config.site).replace(/\/+$/, "");
+    const site = config.site.replace(/\/+$/, "");
     const jql =
       [`project = ${quoted(config.project)}`, `status = ${quoted(config.status)}`, config.jql && `(${config.jql})`]
         .filter(Boolean)
@@ -49,9 +36,7 @@ extension({
     const url = cloud
       ? `${site}/rest/api/3/search/jql?maxResults=50&fields=${fields}&jql=${encodeURIComponent(jql)}`
       : `${site}/rest/api/2/search?maxResults=50&fields=${fields}&jql=${encodeURIComponent(jql)}`;
-    const { issues = [] } = await http(url, {
-      headers: { authorization, accept: "application/json" },
-    });
+    const { issues = [] } = await http(url, { headers: { authorization } });
     for (const issue of issues) {
       // Ticket and status, not the time it was updated: a new comment must not start another run.
       emit({
@@ -64,6 +49,7 @@ extension({
         },
       });
     }
-    return {};
   },
-});
+};
+
+start({ triggers: { ticket } });

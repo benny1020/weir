@@ -1,0 +1,4 @@
+{
+  "params": { "run": { "title": "Add a reason", "branch": "weir/1", "base": "main", "dir": "/tmp" }, "report": "" },
+  "expect": { "output": { "would_open": { "title": "Add a reason", "branch": "weir/1" } } }
+}

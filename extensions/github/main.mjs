@@ -1,35 +1,12 @@
-import { execFile } from "node:child_process";
-import { extension, retry, Wait } from "./weir.mjs";
+// @ts-check
+import { command, push, start, Wait } from "./weir.mjs";
 
-/** Always an argument list, never a shell, so a title cannot become a command. */
-const run = (command, args, cwd, input = "") =>
-  new Promise((resolve, reject) => {
-    const child = execFile(
-      command,
-      args,
-      {
-        cwd,
-        maxBuffer: 20e6,
-        env: {
-          ...process.env,
-          GH_PROMPT_DISABLED: "1",
-          GIT_TERMINAL_PROMPT: "0",
-        },
-      },
-      (error, stdout, stderr) => {
-        if (!error) return resolve(stdout.trim());
-        if (error.code === "ENOENT") return reject(new Error(`${command} is not installed`));
-        const text = (stderr || error.message).trim();
-        if (/gh auth login|authentication/i.test(text))
-          return reject(new Error("GitHub needs a sign-in. Run: gh auth login"));
-        reject(/timeout|timed out|connection|could not resolve|502|503/i.test(text) ? retry(text) : new Error(text));
-      },
-    );
-    // It may be done before it has read all of it.
-    child.stdin.on("error", () => {});
-    child.stdin.end(input);
+const gh = (args, cwd, input) =>
+  command("gh", args, { cwd, input, env: { GH_PROMPT_DISABLED: "1" } }).catch((error) => {
+    if (/gh auth login|authentication/i.test(error.message))
+      throw new Error("GitHub needs a sign-in. Run: gh auth login");
+    throw error;
   });
-const gh = (args, cwd, input) => run("gh", args, cwd, input);
 const PR = "number,url,state,isDraft,headRefOid,mergeStateStatus,reviewDecision";
 const find = async (dir, branch) =>
   JSON.parse(await gh(["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", PR], dir))[0];
@@ -40,8 +17,22 @@ const unlessItConflicts = (pr, base) => {
     throw new Error(`the pull request conflicts with ${base}. Doing the step that writes the code again brings it in`);
 };
 
-extension({
-  async "poll:issue"({ config, emit }) {
+/** The end of what a job of GitHub Actions printed where it failed: enough to see what is wrong with the code. */
+const printed = async (check, dir) => {
+  const [, job] = /\/job\/(\d+)/.exec(check.detailsUrl ?? "") ?? [];
+  if (!job) return "";
+  const log = await gh(["run", "view", "--job", job, "--log-failed"], dir).catch(() => "");
+  // Each line begins with the job, the step and the time.
+  const lines = log.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").split("\n");
+  return lines
+    .slice(-40)
+    .map((l) => l.replace(/^[^\t]*\t[^\t]*\t\S+Z ?/, ""))
+    .join("\n");
+};
+
+/** @type {import("./weir.mjs").Trigger} */
+const issue = {
+  async poll({ config, emit }) {
     const list = JSON.parse(
       await gh([
         "issue",
@@ -53,68 +44,56 @@ extension({
         "--state",
         "open",
         "--limit",
-        "50",
+        "1000",
         "--json",
         "number,title,body,url",
       ]),
     );
     // One run for each issue, however often it is edited or commented on.
-    for (const issue of list) emit({ id: `${config.repo}#${issue.number}`, data: issue });
-    return {};
+    for (const i of list) emit({ id: `${config.repo}#${i.number}`, data: i });
   },
+};
 
-  async "run:pr"({ config, run: r, report, dry_run, log }) {
-    if (!r.dir) throw new Error("this pipeline has no repository");
-    const title = config.title || r.title;
+/** @type {import("./weir.mjs").Host["pr"]} */
+const pr = {
+  async run({ config, run, report, dry_run, log }) {
+    if (!run.dir) throw new Error("this pipeline has no repository");
+    const title = config.title || run.title;
     if (dry_run)
       return {
         output: {
           number: 0,
           url: "",
-          would_open: { title, branch: r.branch, base: r.base },
+          would_open: { title, branch: run.branch, base: run.base },
         },
       };
-    log(`Pushing ${r.branch}`);
-    // The branch belongs to this run alone. A rerun may replace what an earlier attempt pushed, and nothing else. After
-    // a merge GitHub may have deleted it, and then it has to be still gone.
-    const branch = `refs/heads/${r.branch}`,
-      there = await run("git", ["ls-remote", "--heads", "--", "origin", branch], r.dir);
-    await run(
-      "git",
-      [
-        "-c",
-        "core.hooksPath=/dev/null",
-        "push",
-        there ? "--force-with-lease" : `--force-with-lease=${branch}:`,
-        "--quiet",
-        "--",
-        "origin",
-        `HEAD:${branch}`,
-      ],
-      r.dir,
-    );
+    log(`Pushing ${run.branch}`);
+    await push(run);
     // Handed over and not put into a file, where a command of an agent could change it on the way.
     const body = `${report}\n\n---\nMade with Weir\n`;
-    let pr = await find(r.dir, r.branch);
+    let pr = await find(run.dir, run.branch);
     if (pr && pr.state === "OPEN") {
       log(`Updating pull request ${pr.number}`);
-      await gh(["pr", "edit", String(pr.number), "--title", title, "--body-file", "-"], r.dir, body);
+      await gh(["pr", "edit", String(pr.number), "--title", title, "--body-file", "-"], run.dir, body);
     } else {
-      const about = ["--head", r.branch, "--base", r.base, "--title", title, "--body-file", "-"];
-      await gh(["pr", "create", ...about, ...(config.draft ? ["--draft"] : [])], r.dir, body);
-      pr = await find(r.dir, r.branch);
+      const about = ["--head", run.branch, "--base", run.base, "--title", title, "--body-file", "-"];
+      await gh(["pr", "create", ...about, ...(config.draft ? ["--draft"] : [])], run.dir, body);
+      pr = await find(run.dir, run.branch);
     }
     log(pr.url);
     return { output: { number: pr.number, url: pr.url } };
   },
+};
 
-  async "run:checks"({ config, run: r, dry_run }) {
-    if (dry_run) return { output: {} };
-    const pr = await find(r.dir, r.branch);
+/** @type {import("./weir.mjs").Host["checks"]} */
+const checks = {
+  async run({ config, run, dry_run }) {
+    if (dry_run) return { output: { passed: 0 } };
+    const pr = await find(run.dir, run.branch);
     if (!pr) throw new Error("there is no pull request for this branch yet");
-    unlessItConflicts(pr, r.base);
+    unlessItConflicts(pr, run.base);
     const { statusCheckRollup: rollup, updatedAt } = JSON.parse(
-      await gh(["pr", "view", String(pr.number), "--json", "statusCheckRollup,updatedAt"], r.dir),
+      await gh(["pr", "view", String(pr.number), "--json", "statusCheckRollup,updatedAt"], run.dir),
     );
     // A check that ran again is listed twice. Only its newest result counts, as on GitHub itself.
     const newest = new Map();
@@ -129,38 +108,46 @@ extension({
     }
     const state = (c) => (c.conclusion || c.state || c.status || "").toUpperCase();
     const bad = all.filter((c) => ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED"].includes(state(c)));
-    if (bad.length)
-      throw new Error(
-        `These checks failed:\n${bad.map((c) => `- ${c.name || c.context} ${c.detailsUrl || c.targetUrl || ""}`).join("\n")}`,
+    if (bad.length) {
+      const said = await Promise.all(
+        bad.slice(0, 5).map(async (c) => {
+          const log = await printed(c, run.dir);
+          return `- ${c.name || c.context} ${c.detailsUrl || c.targetUrl || ""}${log && `\n\n\`\`\`\n${log}\n\`\`\``}`;
+        }),
       );
+      throw new Error(`These checks failed:\n${said.join("\n\n")}`);
+    }
     const open = all.filter((c) => !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(state(c)));
     if (open.length) return new Wait(30, `${open.length} of ${all.length} checks are still running`);
     // A job that waits for another one is not listed before its turn, but its workflow is still running.
-    const runs = await gh(["run", "list", "--commit", pr.headRefOid, "--limit", "50", "--json", "status"], r.dir)
+    const runs = await gh(["run", "list", "--commit", pr.headRefOid, "--limit", "50", "--json", "status"], run.dir)
       .then(JSON.parse)
       .catch(() => []);
     if (runs.some((x) => x.status !== "completed")) return new Wait(20, "A workflow has more jobs to start");
     return { output: { passed: all.length } };
   },
+};
 
-  async "run:merge"({ config, run: r, dry_run, log }) {
+/** @type {import("./weir.mjs").Host["merge"]} */
+const merge = {
+  async run({ config, run, dry_run, log }) {
     // What was approved, even if the decisions were written into the plan after that.
-    const sha = r.approved ?? r.sha;
-    if (dry_run) return { output: { would_merge: sha } };
-    const pr = await find(r.dir, r.branch);
+    const sha = run.approved ?? run.sha;
+    if (dry_run) return { output: { merged: false, url: "", would_merge: sha } };
+    const pr = await find(run.dir, run.branch);
     if (!pr) throw new Error("there is no pull request for this branch");
     if (pr.state === "MERGED") return { output: { merged: true, url: pr.url } };
     if (pr.state !== "OPEN") throw new Error("the pull request was closed on GitHub");
     if (pr.headRefOid !== sha) throw new Error("the pull request has commits that were not approved here");
-    unlessItConflicts(pr, r.base);
-    if (pr.isDraft) await gh(["pr", "ready", String(pr.number)], r.dir);
+    unlessItConflicts(pr, run.base);
+    if (pr.isDraft) await gh(["pr", "ready", String(pr.number)], run.dir);
     if (pr.reviewDecision === "REVIEW_REQUIRED") return new Wait(300, "Waiting for a review on GitHub");
     if (pr.reviewDecision === "CHANGES_REQUESTED") throw new Error("a reviewer asked for changes on GitHub");
     if (!["squash", "merge", "rebase"].includes(config.method))
       throw new Error("the way to merge is squash, merge or rebase");
     try {
       // GitHub refuses when the branch has moved past the approved commit.
-      await gh(["pr", "merge", String(pr.number), `--${config.method}`, "--match-head-commit", sha], r.dir);
+      await gh(["pr", "merge", String(pr.number), `--${config.method}`, "--match-head-commit", sha], run.dir);
     } catch (error) {
       if (/review|not mergeable: the base branch policy|protected branch/i.test(error.message))
         return new Wait(300, "GitHub is holding the merge: " + error.message.split("\n")[0]);
@@ -169,4 +156,6 @@ extension({
     log("Merged");
     return { output: { merged: true, url: pr.url } };
   },
-});
+};
+
+start({ triggers: { issue }, steps: { pr, checks, merge } });

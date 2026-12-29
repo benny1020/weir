@@ -30,13 +30,13 @@ steps:
   - id: pr
     name: Open the PR
     group: Check
-    use: github/pr@1
-    when: ${{ repository.github }}
+    use: host/pr@1
+    when: ${{ repository.host }}
   - id: checks
     name: CI
     group: Check
-    use: github/checks@1
-    when: ${{ repository.github }}
+    use: host/checks@1
+    when: ${{ repository.host }}
     on_fail: { back_to: prototype, max: 2 }
   - id: deep-review
     name: Parallel review and security
@@ -55,5 +55,5 @@ steps:
   - id: merge
     name: Merge
     group: Release
-    use: github/merge@1
-    when: ${{ repository.github }}
+    use: host/merge@1
+    when: ${{ repository.host }}

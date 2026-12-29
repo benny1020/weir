@@ -1,0 +1,57 @@
+{
+  "params": {
+    "settings": { "url": "https://gitlab.example.com" },
+    "run": {
+      "title": "Add a reason",
+      "branch": "weir/1",
+      "base": "main",
+      "dir": "/tmp",
+      "sha": "aaa",
+      "approved": "aaa"
+    }
+  },
+  "commands": { "git remote get-url origin": "git@gitlab.example.com:team/shop.git" },
+  "http": {
+    "GET /api/v4/projects/team%2Fshop": {
+      "id": 9,
+      "http_url_to_repo": "https://gitlab.example.com/team/shop.git",
+      "ssh_url_to_repo": "git@gitlab.example.com:team/shop.git"
+    },
+    "GET /api/v4/projects/9/merge_requests?source_branch=weir/1": [
+      {
+        "iid": 7,
+        "source_project_id": 9,
+        "web_url": "https://gitlab.example.com/team/shop/-/merge_requests/7",
+        "sha": "aaa",
+        "state": "opened",
+        "draft": false,
+        "title": "Add a reason",
+        "detailed_merge_status": "mergeable",
+        "updated_at": "2026-01-01T00:00:00Z"
+      }
+    ],
+    "GET /api/v4/projects/9/merge_requests/7": {
+      "iid": 7,
+      "source_project_id": 9,
+      "web_url": "https://gitlab.example.com/team/shop/-/merge_requests/7",
+      "sha": "aaa",
+      "state": "opened",
+      "draft": false,
+      "title": "Add a reason",
+      "detailed_merge_status": "mergeable",
+      "updated_at": "2026-01-01T00:00:00Z"
+    },
+    "PUT /api/v4/projects/9/merge_requests/7/merge": {
+      "iid": 7,
+      "source_project_id": 9,
+      "web_url": "https://gitlab.example.com/team/shop/-/merge_requests/7",
+      "sha": "aaa",
+      "state": "merged",
+      "draft": false,
+      "title": "Add a reason",
+      "detailed_merge_status": "mergeable",
+      "updated_at": "2026-01-01T00:00:00Z"
+    }
+  },
+  "expect": { "output": { "merged": true, "url": "https://gitlab.example.com/team/shop/-/merge_requests/7" } }
+}

@@ -12,6 +12,8 @@ use super::{P, TEMPLATES};
 use crate::bundle;
 use crate::check::parse;
 use crate::engine::{Core, audit};
+use crate::ext::Extension;
+use crate::host;
 use crate::model::*;
 use crate::people::me;
 use crate::reach::{self, Way};
@@ -20,9 +22,9 @@ use crate::triggers::key;
 use crate::ws::Snapshot;
 
 /// Whether a change of low risk can be merged without a person.
-fn merges_alone(steps: &[Step]) -> bool {
+fn merges_alone(steps: &[Step], all: &[Extension]) -> bool {
     let asks = |s: &Step| s.uses == "core/approval" && s.seats != Some(Seats::Risk) && s.when.is_none();
-    steps.iter().any(|s| s.uses.starts_with("github/merge")) && !steps.iter().any(asks)
+    steps.iter().any(|s| host::merges(&s.uses, all)) && !steps.iter().any(asks)
 }
 
 impl Core {
@@ -51,15 +53,16 @@ impl Core {
     pub(super) fn pipelines(&self) -> Result<Value> {
         let newest: BTreeMap<String, u32> =
             self.ws.standards().into_iter().filter_map(|(n, v)| Some((n, *v.last()?))).collect();
+        let installed = self.ws.extensions().0;
         let mut out = vec![];
         for id in self.ws.pipelines() {
-            out.push(self.pipeline_summary(&id, &newest)?);
+            out.push(self.pipeline_summary(&id, &newest, &installed)?);
         }
         Ok(json!(out))
     }
 
     /// One row of the pipeline list. `newest` is the latest version of each team standard.
-    fn pipeline_summary(&self, id: &str, newest: &BTreeMap<String, u32>) -> Result<Value> {
+    fn pipeline_summary(&self, id: &str, newest: &BTreeMap<String, u32>, all: &[Extension]) -> Result<Value> {
         let t = self.ws.pipeline_text(id)?;
         let (p, issues) = self.ws.resolve(&t);
         let d = self.latest(id)?;
@@ -83,7 +86,7 @@ impl Core {
             "triggers": triggers,
             "steps": p.as_ref().map(|p| p.steps.len()),
             "approvals": p.as_ref().map(|p| p.steps.iter().filter(|s| s.uses == "core/approval").count()),
-            "alone": p.as_ref().is_some_and(|p| merges_alone(&p.steps)),
+            "alone": p.as_ref().is_some_and(|p| merges_alone(&p.steps, all)),
             "errors": issues.iter().filter(|i| i.error).count(),
             "number": d.as_ref().map(|d| d["number"].clone()),
             "active": d.as_ref().is_some_and(|d| d["active"] == 1),

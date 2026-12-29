@@ -148,7 +148,7 @@ steps:
     on_fail: { back_to: design, max: 2 }
   - { id: approve, name: 계획 승인, use: core/approval, show: [design, review], chat_with: design }
   - { id: build, name: 개발, use: core/agent, writes: code, agents: [developer@1] }
-  - { id: pr, name: PR 만들기, use: github/pr@1 }
+  - { id: pr, name: PR 만들기, use: host/pr@1 }
 ```
 
 에이전트, 규칙과 함께 `~/Weir` 폴더에 있습니다. 그 폴더를 Git에 올리면 팀과 나눌 수 있습니다. [모든 항목 →](docs/yaml.ko.md)

@@ -25,7 +25,7 @@ pub use trouble::Trouble;
 
 use crate::access::Access;
 use crate::ext::Extension;
-use crate::model::Agent;
+use crate::model::{Agent, Obj};
 use crate::proc::Track;
 use crate::sandbox::Walls;
 
@@ -43,6 +43,8 @@ pub struct AgentJob<'a> {
     pub access: &'a dyn Access,
     /// Secrets the agent's MCP servers name.
     pub secrets: BTreeMap<String, String>,
+    /// What is filled in for the extension, when one runs the agent.
+    pub settings: Obj,
     pub limit: Duration,
     pub budget: Option<f64>,
     pub cancel: &'a CancellationToken,

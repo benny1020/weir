@@ -63,13 +63,13 @@ steps:
   - id: pr
     name: Open the PR
     group: Build
-    use: github/pr@1
-    when: ${{ repository.github }}
+    use: host/pr@1
+    when: ${{ repository.host }}
   - id: checks
     name: PR checks
     group: Build
-    use: github/checks@1
-    when: ${{ repository.github }}
+    use: host/checks@1
+    when: ${{ repository.host }}
     on_fail: { back_to: build, max: 2 }
   - id: final-approval
     name: Final approval
@@ -82,5 +82,5 @@ steps:
   - id: merge
     name: Merge
     group: Build
-    use: github/merge@1
-    when: ${{ repository.github }}
+    use: host/merge@1
+    when: ${{ repository.host }}

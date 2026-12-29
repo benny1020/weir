@@ -128,7 +128,7 @@ steps: []
 | `change.small` | 파일 3개 이하(`weir.yml`의 `small_files`), 200줄 이하, 보호 경로 없음, 줄 수를 셀 수 없는 파일 없음, 사람이 직접 시작함 |
 | `change.risk` | `low`, `medium`, `high`. `seats: risk`여도 트리거로 시작한 일은 늘 사람이 봅니다 |
 | `change.files`, `change.lines`, `change.protected` | 처음에는 조사한 목록으로, 코드를 쓴 뒤에는 실제 변경으로 계산합니다 |
-| `repository.commands.*`, `repository.github` | 레포지토리 설정 |
+| `repository.commands.*`, `repository.host` | 레포지토리 설정 |
 
 작은 변경이라 건너뛰었는데 실제 변경이 더 크면, Weir가 건너뛴 스텝을 실행한 다음 이어 갑니다. 그 뒤 검사에 실패해 스스로 되돌아갈 때는 이미 받은 계획 승인을 다시 묻지 않습니다. 사람이 돌려보내면 다시 묻습니다.
 
