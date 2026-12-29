@@ -6,6 +6,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::access::LOGIN;
+use crate::address::unsafe_for_secrets;
 use crate::expr;
 use crate::ext::split;
 use crate::model::*;
@@ -376,12 +377,21 @@ pub fn check(p: &Pipeline, text: &str, known: &Known) -> Vec<Issue> {
     out
 }
 
+/// The header and the name of each secret that a call carries. Only what is written in the step counts: names that came
+/// out of a value would be names that nobody has seen.
+pub fn carried(with: &Obj) -> Result<Vec<(&str, &str)>, String> {
+    let odd = || "`with.secrets` has a header and the name of a saved secret on each line".to_string();
+    let Some(all) = with.get("secrets").filter(|s| !s.is_null()) else { return Ok(vec![]) };
+    all.as_object().ok_or_else(odd)?.iter().map(|(k, v)| Ok((k.as_str(), v.as_str().ok_or_else(odd)?))).collect()
+}
 /// Why a call may not carry the secrets that it names.
 pub fn http_secrets(with: &Obj) -> Vec<String> {
-    let names: Vec<String> =
-        with.get("secrets").and_then(Value::as_object).into_iter().flat_map(|o| o.values()).map(expr::text).collect();
-    let mut out: Vec<String> = names.iter().filter_map(|n| refused(n, None)).collect();
-    if let Some(why) = address_problem(with.get("url").and_then(Value::as_str).unwrap_or(""))
+    let names = match carried(with) {
+        Ok(n) => n,
+        Err(why) => return vec![why],
+    };
+    let mut out: Vec<String> = names.iter().filter_map(|(_, n)| refused(n, None)).collect();
+    if let Some(why) = unsafe_for_secrets(with.get("url").and_then(Value::as_str).unwrap_or(""))
         && !names.is_empty()
     {
         out.push(format!("`with.url`: {why}"))
@@ -391,7 +401,7 @@ pub fn http_secrets(with: &Obj) -> Vec<String> {
 /// The same for a server of tools.
 pub fn mcp_secrets(name: &str, m: &Mcp) -> Vec<String> {
     let mut out: Vec<String> = m.secrets.values().filter_map(|n| refused(n, None)).collect();
-    if let Some(why) = m.url.as_deref().and_then(address_problem)
+    if let Some(why) = m.url.as_deref().and_then(unsafe_for_secrets)
         && !m.secrets.is_empty()
     {
         out.push(format!("MCP `{name}`: {why}"))

@@ -74,9 +74,14 @@ function Editor({ id, data }: { id: string; data: Json }) {
     extended = !!p?.extends;
   // Checked and saved a moment after the last change. A run never reads this file, only what was deployed.
   const last = useRef(data.text),
-    ask = useRef(0);
+    ask = useRef(0),
+    begun = useRef(false);
   useEffect(() => {
-    if (text === last.current) return;
+    // As the page opens with it, the file has been looked at. After that every change counts, also one that goes back:
+    // what it goes back from may be on its way to the disk.
+    const same = !begun.current && text === data.text;
+    begun.current = true;
+    if (same) return;
     const n = ++ask.current,
       timer = setTimeout(async () => {
         try {

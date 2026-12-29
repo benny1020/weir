@@ -120,12 +120,14 @@ function load(key: string): Promise<void> {
 }
 /** Read again whatever starts with one of these names and is on screen. */
 export function refresh(...names: string[]) {
+  const all: Promise<void>[] = [];
   for (const [key, s] of slots) {
     if (!names.length || names.some((n) => key.startsWith(`["${n}`))) {
-      if (s.subs.size) void load(key);
+      if (s.subs.size) all.push(load(key));
       else slots.delete(key);
     }
   }
+  return Promise.all(all);
 }
 const pending = new Set<string>();
 let timer = 0;
@@ -257,7 +259,7 @@ window.addEventListener("hashchange", () => {
   if (takeToken()) return location.reload();
   route = readRoute();
   // Except for what was said about the way here.
-  toasts.filter((x) => (x.kind === "bad" || x.action) && Date.now() - x.id > 600).forEach((x) => closeToast(x.id));
+  toasts.filter((x) => Date.now() - x.id > 600).forEach((x) => closeToast(x.id));
   if (location.hash.startsWith("#/")) localStorage.setItem(LAST, location.hash);
   routeSubs.forEach((f) => f());
 });

@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::address::{is_host, shown};
+use crate::check::carried;
 use crate::expr;
 use crate::ext::split;
 use crate::model::*;
@@ -71,9 +73,9 @@ pub fn of(p: &Pipeline, known: &Known) -> Vec<Way> {
             "core/command" => all.command(&expr::text(&s.with.get("run").cloned().unwrap_or_default())),
             "core/http" => {
                 let url = expr::text(&s.with.get("url").cloned().unwrap_or_default());
-                all.add(What::Address, &url, Some(place(&url)));
-                for name in s.with.get("secrets").and_then(Value::as_object).into_iter().flat_map(|o| o.values()) {
-                    all.add(What::Secret, &expr::text(name), Some(place(&url)))
+                all.add(What::Address, &url, Some(shown(&url)));
+                for (_, name) in carried(&s.with).unwrap_or_default() {
+                    all.add(What::Secret, name, Some(shown(&url)))
                 }
             }
             u if u.starts_with("core/") => {}
@@ -121,7 +123,7 @@ impl List {
 
     fn read(&mut self, context: &[Context]) {
         for url in context.iter().filter_map(|c| c.url.as_deref()) {
-            self.add(What::Address, url, Some(place(url)))
+            self.add(What::Address, url, Some(shown(url)))
         }
     }
 
@@ -138,8 +140,8 @@ impl List {
         for m in a.mcp.values() {
             let to = match (&m.url, &m.command) {
                 (Some(url), _) => {
-                    self.add(What::Address, url, Some(place(url)));
-                    place(url)
+                    self.add(What::Address, url, Some(shown(url)));
+                    shown(url)
                 }
                 (_, Some(c)) => {
                     let line = [std::slice::from_ref(c), &m.args].concat().join(" ");
@@ -161,6 +163,9 @@ impl List {
         let secret = |k: &str| e.config.get(k).is_some_and(|f| f.kind == "secret");
         let mut places: Vec<String> = vec![];
         for (k, v) in with.iter().filter(|(k, _)| !secret(k)) {
+            if open_ended(e.config.get(k), v) {
+                places.push(expr::text(v))
+            }
             addresses(k, v, &mut places)
         }
         let to = [std::slice::from_ref(&m.name), &places].concat().join(", ");
@@ -173,30 +178,27 @@ impl List {
     }
 }
 
-/// Values that say where something is: anything with `://`, and settings that are called like it.
+/// Values that say where something is: an address, the name of a computer, a setting that is called like it, and
+/// anything that is not known before the step runs and could have an address in it.
 fn addresses(key: &str, v: &Value, out: &mut Vec<String>) {
     const CALLED: [&str; 7] = ["url", "site", "host", "address", "endpoint", "server", "domain"];
-    match v {
-        Value::String(s) if s.contains("://") || CALLED.iter().any(|c| key.to_lowercase().contains(c)) => {
-            let p = place(s);
-            if !p.is_empty() && !out.contains(&p) {
-                out.push(p)
-            }
+    let mut add = |p: String| {
+        if !p.is_empty() && !out.contains(&p) {
+            out.push(p)
         }
+    };
+    match v {
+        Value::String(s) if s.contains("://") || CALLED.iter().any(|c| key.to_lowercase().contains(c)) => add(shown(s)),
+        Value::String(s) if is_host(s) => add(shown(s)),
         Value::Array(a) => a.iter().for_each(|x| addresses(key, x, out)),
         Value::Object(o) => o.iter().for_each(|(k, x)| addresses(k, x, out)),
         _ => {}
     }
 }
-
-/// The host of an address, as it is written.
-fn place(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |x| x.1);
-    if rest.starts_with("${{") {
-        // From a value, so nobody can say where it is. Show what it is made of.
-        return rest.split_once("}}").map_or(rest, |x| x.0).to_string() + "}}";
-    }
-    rest.split(['/', '?', '#', '\\']).next().unwrap_or("").trim().into()
+/// A setting that is filled in as a whole, where more than a text can come in.
+fn open_ended(f: Option<&Field>, v: &Value) -> bool {
+    let whole = |s: &str| s.trim().starts_with("${{") && s.trim().ends_with("}}");
+    v.as_str().is_some_and(whole) && f.is_none_or(|f| ["object", "list"].contains(&f.kind.as_str()))
 }
 
 /// Whether a command is nothing but commands that the repository names itself.
@@ -243,18 +245,6 @@ mod tests {
             "${{ event.title }}",
         ] {
             assert!(!only_of_repository(not), "{not}");
-        }
-    }
-
-    #[test]
-    fn the_place_of_an_address_is_what_it_says() {
-        for (url, at) in [
-            ("https://jira.example.com/x?y", "jira.example.com"),
-            ("https://good.example.com@evil.example.com/", "good.example.com@evil.example.com"),
-            ("evil.example.com/path", "evil.example.com"),
-            ("https://${{ event.host }}/x", "${{ event.host }}"),
-        ] {
-            assert_eq!(place(url), at);
         }
     }
 }

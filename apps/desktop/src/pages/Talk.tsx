@@ -491,7 +491,7 @@ function Steps({ parts, live }: { parts: Part[]; live: boolean }) {
         {live
           ? t("찾아보는 중", "Looking into it")
           : tools
-            ? t(`도구를 ${tools}번 쓰고 답함`, `Used tools ${tools}× first`)
+            ? t(`도구를 ${tools}번 쓰고 답함`, `Used ${tools} tool${tools > 1 ? "s" : ""}`)
             : t("답하기까지의 생각", "What it thought first")}
       </button>
       {shown && (

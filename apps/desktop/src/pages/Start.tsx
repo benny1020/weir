@@ -129,15 +129,18 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
   }, [ready]);
   const { data: full } = useCore<{ pipeline: Pipeline }>(id ? "pipelines.get" : null, { id });
   // The one that is chosen is always there, wherever it stands in the list.
-  const box = useRef<HTMLTextAreaElement>(null);
+  const { data: repositories } = useCore<Json[]>("repositories.list"),
+    box = useRef<HTMLTextAreaElement>(null);
   // Ready to be written in, without scrolling past the choice above it.
   useEffect(() => box.current?.focus({ preventScroll: true }), [ready.length > 0]);
   const now = ready.find((p) => p.id === id),
-    shown = every || ready.length <= FEW + 1 ? ready : ready.filter((p, i) => i < FEW || p === now);
+    // The demo has done its part once there is a repository to work in.
+    own = repositories?.some((r) => r.id !== "demo-shop"),
+    first = ready.filter((p) => !own || !p.id.startsWith("demo")).slice(0, FEW + (own ? 0 : 1)),
+    shown = every ? ready : ready.filter((p) => first.includes(p) || p === now);
   const any = full?.pipeline?.repository === "any",
     needs = useMemo(() => calls(full?.pipeline), [full]);
-  const { data: repositories } = useCore<Json[]>("repositories.list"),
-    able = !!request.trim() && (!any || (!!repository && !lacking(repositories, repository, needs).length));
+  const able = !!request.trim() && (!any || (!!repository && !lacking(repositories, repository, needs).length));
   const begin = () =>
     run(async () => {
       const r = await call("runs.start", {
@@ -182,8 +185,8 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
         <h1>{t("새 업무", "New work")}</h1>
       </div>
       <div className="split">
-        <div className="scroll" style={{ flex: "1 1 460px", padding: "24px 26px 40px" }}>
-          <div style={{ maxWidth: 640, margin: "0 auto", display: "flex", flexDirection: "column", gap: 20 }}>
+        <div className="scroll" style={{ flex: "1 1 460px", padding: "24px 26px 0" }}>
+          <div style={{ maxWidth: 740, margin: "0 auto", display: "flex", flexDirection: "column", gap: 20 }}>
             <div className="field" role="radiogroup" aria-label={t("어떤 방식으로 할까요?", "Which pipeline?")}>
               {t("어떤 방식으로 할까요?", "Which pipeline?")}
               <div className="picks">
@@ -241,7 +244,7 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
             <Labelled label={t("티켓이나 문서 주소", "Link to a ticket or document")}>
               <input type="text" value={link} placeholder="https://" onChange={(e) => setLink(e.target.value)} />
             </Labelled>
-            <div className="row">
+            <div className="row begin">
               <Button kind="pri" busy={busy} disabled={!able} onClick={begin}>
                 {t("시작", "Start")}
               </Button>

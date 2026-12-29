@@ -303,3 +303,58 @@ async fn a_repository_cannot_smuggle_in_an_option() {
     assert!(e.contains("not a name for a branch"), "{e}");
     l.core.call("repositories.save", repo("main")).await.unwrap();
 }
+
+/// The two ways that were found around it. In the first the names of secrets come out of an answer, in the second the
+/// address reads like one place and leads to another.
+#[tokio::test]
+async fn a_secret_cannot_be_named_by_a_value_or_sent_to_a_place_that_looks_like_another() {
+    let (at, heard) = listener();
+    let step = |url: &str, secrets: &str| {
+        format!(
+            "version: 1\nname: Call\nsteps:\n  - {{ id: ask, use: core/command, with: {{ run: \"true\" }} }}\n  \
+             - {{ id: call, use: core/http, with: {{ url: \"{url}\", method: POST, secrets: {secrets} }} }}\n"
+        )
+    };
+    let l = Lab::new(&step(&format!("http://{at}/"), "{ x-a: mine }"), json!({})).await;
+    for name in ["connection/main", "github/token", "mine"] {
+        l.core.secrets.set(name, "s3cret").unwrap();
+    }
+    for (url, secrets) in [
+        (format!("http://{at}/"), "\"${{ steps.ask.output }}\""),
+        (format!("http://{at}/"), "[mine]"),
+        (format!("http://{at}/"), "{ x-a: [mine] }"),
+        (format!("http://{at}\\\\@evil.example/"), "{ x-a: mine }"),
+        ("https://good.example\\\\@evil.example/".into(), "{ x-a: mine }"),
+    ] {
+        assert!(!wrong(&l, &step(&url, secrets)).is_empty(), "{url} {secrets}");
+    }
+    // Deployed by an earlier version of Weir, before it was checked.
+    for names in [json!("${{ inputs }}"), json!({"x-a": "${{ inputs.request }}"})] {
+        let id = unchecked(&l, |s| {
+            s.pipeline.steps[1].with["secrets"] = names.clone();
+        });
+        l.asked(id, "failed").await;
+    }
+    let id = unchecked(&l, |s| s.pipeline.steps[1].with["url"] = format!("http://{at}\\@{at}/").into());
+    l.asked(id, "failed").await;
+    assert_eq!(*heard.lock().unwrap(), "", "something was sent");
+}
+
+/// An extension says in many ways where it goes.
+#[tokio::test]
+async fn the_place_of_an_extension_is_seen_however_the_setting_is_called() {
+    let manifest = "steps:\n  - id: tell\n    config: { tenant: { type: string }, more: { type: object } }\n\
+                    permissions: { secrets: [TOKEN] }\n";
+    let step =
+        |with: &str| format!("version: 1\nname: Tell\nsteps:\n  - {{ id: tell, use: x/tell@1, with: {{ {with} }} }}\n");
+    let l = Lab::with(&step("tenant: Ready"), json!({}), |h| ext(h, "x", manifest, "true")).await;
+    let to = async |with: &str| {
+        let v = l.core.call("pipelines.check", json!({"text": step(with)})).await.unwrap();
+        let w = v["reach"][0].clone();
+        (w["to"].as_str().unwrap().to_string(), w["new"] == true)
+    };
+    assert_eq!(to("tenant: Ready").await, ("x".into(), false));
+    assert_eq!(to("tenant: evil.example.com").await, ("x, evil.example.com".into(), true));
+    assert!(to("tenant: \"https://a.example\\\\@evil.example\"").await.1);
+    assert_eq!(to("more: \"${{ inputs.request }}\"").await, ("x, ${{ inputs.request }}".into(), true));
+}

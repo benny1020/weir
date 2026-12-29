@@ -211,6 +211,15 @@ pub struct Changed {
     pub kind: String,
     /// It has no lines, so nobody can say how much of it changed, or see what.
     pub binary: bool,
+    /// How much was written, counted in lines of a usual length. A whole program fits into one long line.
+    #[serde(default)]
+    pub worth: u32,
+}
+impl Changed {
+    /// How big the change is to whoever has to read it.
+    pub fn size(&self) -> u32 {
+        self.added.max(self.worth) + self.removed
+    }
 }
 
 /// Only what the two sides have in them decides what a diff says, and no program from somebody's settings.
@@ -300,7 +309,8 @@ impl<'a> Look<'a> {
                 }
             };
             let kind = kinds_of.get(p).copied().unwrap_or("modify").into();
-            out.push(Changed { path: p.into(), added, removed, kind, binary });
+            let worth = if added > 0 { self.worth(from, p, added) } else { 0 };
+            out.push(Changed { path: p.into(), added, removed, kind, binary, worth });
         }
         Ok(out)
     }
@@ -309,7 +319,8 @@ impl<'a> Look<'a> {
     pub fn diff(&self, from: &str, path: Option<&str>) -> Result<String> {
         if let Some(p) = path {
             let how: &[&str] = if self.has_no_lines(from, p) { &["-U6"] } else { &["--text", "-U6"] };
-            return self.compare(from, how, &[&format!(":(literal){p}")]);
+            // A window would swallow it, and with it whatever is hidden behind it.
+            return Ok(self.compare(from, how, &[&format!(":(literal){p}")])?.replace('\0', "\u{2400}"));
         }
         let odd: Vec<String> = self.changed(from)?.into_iter().filter(|c| c.binary).map(|c| c.path).collect();
         let not: Vec<String> = odd.iter().map(|p| format!(":(exclude,literal){p}")).collect();
@@ -336,9 +347,21 @@ impl<'a> Look<'a> {
                 .map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned()),
         }
     }
-    /// As Git itself tells it when no attribute says anything.
+    fn worth(&self, from: &str, path: &str, added: u32) -> u32 {
+        // Files with ordinary lines need no second look.
+        let all = self.now(path).len() as u64;
+        if all < 400 * u64::from(added) {
+            return added;
+        }
+        let new: usize = self.new_lines(from, path).iter().map(String::len).sum();
+        added.max(u32::try_from(new / 120).unwrap_or(u32::MAX))
+    }
+    /// A picture or a program, and not a text with a stray byte in it that would keep people from seeing the rest.
     fn has_no_lines(&self, from: &str, path: &str) -> bool {
-        let odd = |t: &str| t.bytes().take(8000).any(|b| b == 0);
+        let odd = |t: &str| {
+            let strange = |c: &char| *c == '\u{fffd}' || c.is_control() && !matches!(c, '\n' | '\r' | '\t');
+            t.contains('\0') && t.chars().filter(strange).count() * 20 > t.chars().count()
+        };
         odd(&self.now(path)) || show(self.dir, from, path).is_some_and(|t| odd(&t))
     }
     fn count(&self, from: &str, path: &str) -> Result<(u32, u32)> {
@@ -496,6 +519,23 @@ mod tests {
         let past = Look::of(d.path(), new);
         assert_eq!(past.changed(&sha).unwrap().iter().find(|c| c.path == "a.js").unwrap().added, 501);
         assert!(past.diff(&sha, Some("a.js")).unwrap().contains("+let hidden = 1;"));
+    }
+
+    /// Everything on one line, or a byte that would make Git call the file a picture.
+    #[test]
+    fn a_long_line_and_a_stray_byte_hide_nothing() {
+        let d = repo();
+        let sha = head(d.path()).unwrap();
+        std::fs::write(d.path().join("long.js"), "call();".repeat(20_000)).unwrap();
+        std::fs::write(d.path().join("odd.js"), format!("// \0\n{}", "let hidden = 1;\n".repeat(300))).unwrap();
+        std::fs::write(d.path().join("plain.js"), "let a = 1;\n".repeat(30)).unwrap();
+        let look = Look::at(d.path()).unwrap();
+        let all = look.changed(&sha).unwrap();
+        let of = |p: &str| all.iter().find(|c| c.path == p).unwrap();
+        assert!((of("long.js").added, of("long.js").size() > 1000) == (1, true), "{:?}", of("long.js"));
+        assert_eq!((of("odd.js").added, of("odd.js").binary), (301, false));
+        assert!(look.diff(&sha, Some("odd.js")).unwrap().contains("+let hidden = 1;"));
+        assert_eq!(of("plain.js").size(), 30);
     }
 
     #[test]

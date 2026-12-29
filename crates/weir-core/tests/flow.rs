@@ -423,11 +423,14 @@ steps:
         waits.push((id, l.asked(id, "approval").await));
     }
     let core = l.core.clone();
+    // The engine always runs inside of this, and starts new work in it.
+    let runtime = tokio::runtime::Handle::current();
     let busy = std::thread::spawn(move || {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
         std::thread::scope(|t| {
             for _ in 0..3 {
                 t.spawn(|| {
+                    let _inside = runtime.enter();
                     while std::time::Instant::now() < until {
                         let _ = core.tick();
                     }

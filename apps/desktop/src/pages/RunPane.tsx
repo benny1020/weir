@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { go, useCore } from "../lib/core";
 import { modelWord } from "../lib/crew";
-import { type Standing, asked, crewOf, stepStatus } from "../lib/standing";
+import { type Standing, asked, crewOf, stepStatus, waitWord } from "../lib/standing";
 import type { AgentRun, Json, RunView, Step, StepRun } from "../lib/types";
 import { said } from "../lib/said";
 import { clock, count, money, span, t } from "../lib/words";
@@ -92,6 +92,7 @@ export function RunPane({
           <span>
             {t("사람의 결정을 기다립니다: ", "Waits for a person: ")}
             {v.pipeline.steps.find((s) => s.id === v.wait!.step)?.name ?? v.wait.step}
+            {v.wait.kind !== "approval" && `. ${waitWord(v.wait)[1]}`}
           </span>
           <div>
             <Button small kind="go" onClick={() => go("inbox", v.wait!.id)}>
@@ -213,7 +214,7 @@ export function StepPane({
     ...(agent ? [["talk", t("대화", "Talk")] as [Tab, string]] : []),
     ["result", t("결과", "Result")],
     ...(checks.length ? [["checks", t("하네스", "Harness")] as [Tab, string]] : []),
-    ...(agents.length ? [["told", t("전달된 내용", "Told")] as [Tab, string]] : []),
+    ...(agents.length ? [["told", t("전달된 내용", "Input")] as [Tab, string]] : []),
     ...(cur ? [["log", t("로그", "Log")] as [Tab, string]] : []),
   ];
   const tab = opts.find((o) => o[0] === chosen)?.[0] ?? (agent ? "talk" : "result");

@@ -102,3 +102,29 @@ test("a plan can be sent back and rejected, and the keyboard is enough", async (
     await w.close();
   }
 });
+
+test("in the smallest window every dialog can be finished", async () => {
+  const w = await open({ width: 860, height: 560, fast: true });
+  const { page: p, call } = w;
+  try {
+    const { run } = await call("demo");
+    const { id } = await until("it waits", async () => (await call("runs.get", { id: run })).wait);
+    const seen = async (name) => {
+      const box = await p.getByRole("dialog").getByRole("button", { name }).boundingBox();
+      assert.ok(box.y >= 0 && box.y + box.height <= 560, `${name} is out of sight`);
+      await p.keyboard.press("Escape");
+    };
+    await w.go(`/inbox/${id}`);
+    await w.button("앞 스텝으로").click();
+    await seen("다시 실행");
+    await w.go("/settings/models");
+    await w.button("API 키 추가").first().click();
+    await seen("저장하고 이걸로 일하기");
+    await w.go("/agents");
+    await w.button("새 에이전트").click();
+    await seen("만들기");
+    assert.deepEqual(w.problems, []);
+  } finally {
+    await w.close();
+  }
+});

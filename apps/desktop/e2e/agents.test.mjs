@@ -120,7 +120,7 @@ test("what is typed can be saved with the next press", async () => {
       .getByRole("button", { name: /^개 개발자|^개발자|개발자/ })
       .first()
       .click();
-    await p.getByText("저장 안 됨").waitFor();
+    await p.getByTitle("저장 안 됨").waitFor();
     await w.go("/agents/architect");
     await save.click();
     const { agent } = await until("it is saved", () => call("agents.get", { id: "architect", version: 2 }));

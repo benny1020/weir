@@ -702,6 +702,8 @@ input[type="radio"] {
   inset: 0;
   background: rgba(0, 0, 0, 0.55);
   display: grid;
+  /* As high as the window and no higher, so that a long dialog scrolls inside. */
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   z-index: 40;
   padding: 24px;
@@ -738,6 +740,14 @@ input[type="radio"] {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+/* What a dialog is for stays in sight, however small the window is. */
+.dialog .inside > .row:last-child {
+  position: sticky;
+  bottom: -20px;
+  margin-bottom: -20px;
+  padding: 10px 0 20px;
+  background: var(--panel);
 }
 .dialog.wide {
   width: min(1040px, 100%);
@@ -2074,6 +2084,7 @@ input[type="radio"] {
 }
 .quiet input:hover {
   border-color: var(--line2);
+  background: var(--field);
 }
 .quiet input:focus {
   background: var(--field);
@@ -2192,6 +2203,34 @@ input[aria-invalid="true"] {
 }
 .picks .chip {
   margin-top: 8px;
+}
+/* Two lines are enough to choose by. The one that is chosen says all of it. */
+.picks .pick:not(:has(:checked)) .about {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.begin {
+  position: sticky;
+  bottom: 0;
+  margin: 0 -4px;
+  padding: 12px 4px 16px;
+  background: linear-gradient(transparent, var(--panel) 10px);
+}
+.unsaved {
+  position: relative;
+}
+.unsaved::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 0 2px var(--panel);
 }
 .ahead {
   flex: none;
@@ -2416,6 +2455,14 @@ input[aria-invalid="true"] {
 .beyond.up svg {
   transform: rotate(180deg);
 }
+/* In one line with the zoom, and not over a step. */
 .beyond.down {
-  bottom: 60px;
+  left: 172px;
+  bottom: 16px;
+}
+/* In the smallest window the choice itself needs the room. */
+@media (max-width: 960px) {
+  .ahead {
+    display: none;
+  }
 }

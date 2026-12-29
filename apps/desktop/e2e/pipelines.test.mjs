@@ -52,8 +52,14 @@ test("a pipeline is made from a template, changed on the map, and deployed", asy
       .last()
       .waitFor();
     await until("it cannot be deployed", async () => b("배포", { exact: true }).isDisabled());
-    await yaml.fill(good);
-    await until("it is right again", async () => !(await b("배포", { exact: true }).isDisabled()));
+    // Back again at every moment of checking and saving, and it always ends up right.
+    for (const ms of [0, 60, 215, 225, 240, 260, 300]) {
+      await yaml.fill(good.replace("use: core/approval", "use: core/aproval"));
+      await p.waitForTimeout(ms);
+      await yaml.fill(good);
+      await until("it is right again", async () => !(await b("배포", { exact: true }).isDisabled()));
+      await until("the right one is saved", async () => (await text()) === good);
+    }
     await b("배포", { exact: true }).click();
     await until("it is deployed", async () => (await call("pipelines.get", { id })).number === 1);
 

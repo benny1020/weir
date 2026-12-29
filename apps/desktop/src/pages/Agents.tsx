@@ -17,7 +17,9 @@ export function AgentsPage({ id }: { id?: string }) {
   // The demo's agents have the same names as the real ones, so they come last and under their own heading.
   const demo = (a: AgentInfo) => a.agent?.runner === "demo",
     list = data && [...data.filter((a) => !demo(a)), ...data.filter(demo)],
-    now = list?.find((a) => a.id === id) ?? list?.[0];
+    now = list?.find((a) => a.id === id) ?? list?.[0],
+    /** Whether something was typed and left behind. */
+    left = (a: AgentInfo) => a.id !== now?.id && recall(`agent ${a.id}@${a.version}`) !== undefined;
   return (
     <div className="sheet">
       <div data-tauri-drag-region className="bar">
@@ -60,7 +62,8 @@ export function AgentsPage({ id }: { id?: string }) {
                   onClick={() => go("agents", a.id)}
                 >
                   <span
-                    className="tile"
+                    className={left(a) ? "tile unsaved" : "tile"}
+                    title={left(a) ? t("저장 안 됨", "Not saved") : undefined}
                     style={{ width: 32, height: 32, borderRadius: 9, background: a.agent?.color || "var(--blue)" }}
                   >
                     {(a.agent?.name ?? a.id)[0]}
@@ -80,9 +83,6 @@ export function AgentsPage({ id }: { id?: string }) {
                               ? t("시연", "Demo")
                               : modelWord(a.agent!.model) || a.agent!.runner}
                           </span>
-                          {a.id !== now?.id && recall(`agent ${a.id}@${a.version}`) !== undefined && (
-                            <span className="chip wait">{t("저장 안 됨", "Not saved")}</span>
-                          )}
                         </>
                       )}
                     </span>
@@ -174,7 +174,8 @@ function NewAgent({ taken, onClose }: { taken: string[]; onClose: () => void }) 
           : `name: ${JSON.stringify(name)}\nrunner: claude-code\nmodel: claude-sonnet-5-6\ncolor: "#026AA2"\ninstructions: |\n  ${t("무엇을 어떻게 할지 적으세요.", "Say what it should do, and how.")}\n`;
       const id = freeId(taken, slug(name) || "agent");
       await call("agents.save", { id, text });
-      refresh("agents.");
+      // Before going there, or another agent would be on that page for a moment and take what is typed.
+      await refresh("agents.");
       onClose();
       go("agents", id);
     });

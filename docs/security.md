@@ -18,7 +18,7 @@ Weir lets models change code on your computer. This page says what holds them ba
 | They do not see keys | An API key goes to the Claude Code or Codex process only. Commands it starts do not get it. With the app's own sign-in, Weir never reads its token |
 | A sign-in does not travel | Nothing is started with a connection that has an address and no key. The tool would hand its own sign-in to that address |
 | Keys do not slip out | The contents of changed files are searched for the usual kinds of keys and tokens before a step may finish. Values of secrets are replaced in logs. A key that is encoded or cut into pieces is not found |
-| A change cannot hide | A line in `.gitattributes` could make Git show a file as binary. What is counted, shown and searched does not depend on it, that file has to be looked at, and a change that nobody can count is never a small one |
+| A change cannot hide | A line in `.gitattributes` could make Git show a file as binary. What is counted, shown and searched does not depend on it, that file has to be looked at, and a change that nobody can count is never a small one. A very long line counts as many |
 
 Tests and harness checks are started by Weir itself, inside macOS `sandbox-exec`. They write and read as little as the commands of Claude Code do, with one difference: **they have internet**, for installing packages. A test that an agent has written can send out what it can read. That is the checkout, and those parts of your home folder that are not on the list above.
 
@@ -26,7 +26,7 @@ Tests and harness checks are started by Weir itself, inside macOS `sandbox-exec`
 
 - The key of a model connection goes to the model. No step, MCP server or extension can name it.
 - An extension gets secrets of its own, and those that you pick for it in its settings.
-- A secret travels over `https://` only, to a place that is written in the pipeline and not to one that comes from a value.
+- A secret travels over `https://` only, to a place that is written in the pipeline and not to one that comes from a value. Its name has to be written there too. An address that programs could read in two ways is refused.
 - A pipeline shows which secrets it sends where, which commands it runs and which addresses it calls. When a secret would go somewhere it did not go before, nothing is deployed or tried out until you have agreed. This holds for a pipeline from somebody else in particular.
 
 ## Approvals

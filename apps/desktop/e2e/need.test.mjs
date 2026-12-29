@@ -59,7 +59,7 @@ for (const [what, said, more, words, command] of [
       assert.equal(w.wait.payload.need, what);
       await p.getByText(words).waitFor();
       if (command) await p.getByText(command, { exact: true }).waitFor();
-      else await p.getByText(/11:44 AM/).waitFor();
+      else await p.getByText("풀리는 때: 11:44 AM.").waitFor();
       if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-${what}.png` });
       // Nothing was tried again in vain, and it can be from here.
       assert.equal((await call("runs.get", { id: w.run })).agent_runs.length, 1);

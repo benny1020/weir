@@ -1,0 +1,123 @@
+//! Addresses, read in one place and strictly.
+//!
+//! Programs disagree about odd ones: `https://good.example\@evil.example/` is `good.example` to some and
+//! `evil.example` to curl. What a person is shown has to be where it goes, so anything that could be read in two ways
+//! is no address here.
+
+/// Where an address leads, and whether what is sent there can be read on the way.
+#[derive(Debug, PartialEq)]
+pub struct Place<'a> {
+    pub at: &'a str,
+    pub encrypted: bool,
+}
+impl Place<'_> {
+    pub fn here(&self) -> bool {
+        let host = self.at.rsplit_once(':').map_or(self.at, |x| x.0);
+        ["127.0.0.1", "localhost"].contains(&host)
+    }
+}
+
+const ODD: &str = "this is not a usable address";
+const FROM_VALUE: &str = "a secret only goes to a place that is written out, not to one that comes from a value";
+const OPEN: &str = "the address has to start with https://";
+
+pub fn read(url: &str) -> Result<Place<'_>, &'static str> {
+    let (encrypted, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+        (Some(rest), _) => (true, rest),
+        (_, Some(rest)) => (false, rest),
+        _ => return Err(OPEN),
+    };
+    // Every reader ends the host at one of these three, and at nothing else.
+    let at = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if at.contains("${{") {
+        return Err(FROM_VALUE);
+    }
+    let (host, port) = at.rsplit_once(':').map_or((at, None), |(h, p)| (h, Some(p)));
+    let name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    let sound = !host.is_empty() && host.chars().all(name) && port.is_none_or(|p| p.parse::<u16>().is_ok());
+    let odd = |c: char| c == '\\' || c.is_control();
+    if sound && !url.contains(odd) { Ok(Place { at, encrypted }) } else { Err(ODD) }
+}
+
+/// Why nothing secret can be sent there. It may only travel encrypted, or stay on this computer.
+pub fn unsafe_for_secrets(url: &str) -> Option<&'static str> {
+    match read(url) {
+        Ok(p) => (!p.encrypted && !p.here()).then_some(OPEN),
+        Err(why) => Some(why),
+    }
+}
+
+/// How a place is shown to people. What is no address is shown as it is written, so that it looks as odd as it is.
+pub fn shown(url: &str) -> String {
+    let whole = if url.contains("://") { url.to_string() } else { format!("https://{url}") };
+    read(&whole).map_or_else(|_| url.trim().chars().take(160).collect(), |p| p.at.to_string())
+}
+
+/// Whether a setting reads like the name of a computer: `jira.example.com`, and not `Ready` or `two words`.
+pub fn is_host(s: &str) -> bool {
+    let at = s.split('/').next().unwrap_or("");
+    let last = at.rsplit_once(':').map_or(at, |x| x.0).rsplit('.').next().unwrap_or("");
+    at.contains('.')
+        && last.len() > 1
+        && last.chars().all(|c| c.is_ascii_alphabetic())
+        && at.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'))
+        || at.split('.').count() == 4 && at.split('.').all(|n| n.parse::<u8>().is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_can_be_read_in_two_ways_is_no_address() {
+        for (url, at) in [
+            ("https://jira.example.com/x?y=a@b", "jira.example.com"),
+            ("https://jira.example.com?@evil.example", "jira.example.com"),
+            ("http://127.0.0.1:8080", "127.0.0.1:8080"),
+        ] {
+            assert_eq!(read(url).unwrap().at, at, "{url}");
+        }
+        for odd in [
+            "https://good.example\\@evil.example/x",
+            "https://good.example/\\@evil.example",
+            "https://good.example@evil.example/",
+            "https://good.example%2F@evil.example/",
+            "https://good.example\t.evil.example/",
+            "https://good.example\n@evil.example/",
+            "https://good.example evil.example/",
+            "https://good.example:80:90/",
+            "https://good.example:x/",
+            "https://göod.example/",
+            "https://[::1]/",
+            "https:///x",
+            "https://",
+            "HTTPS://good.example",
+            "ftp://good.example",
+            "https:\\\\good.example",
+            "https://good.example${{ event.x }}/",
+        ] {
+            assert!(read(odd).is_err(), "{odd}");
+            assert!(unsafe_for_secrets(odd).is_some(), "{odd}");
+        }
+        assert!(unsafe_for_secrets("http://example.com").is_some());
+        assert!(unsafe_for_secrets("http://localhost:9/x").is_none());
+        assert!(unsafe_for_secrets("http://localhost.evil.example").is_some());
+    }
+
+    #[test]
+    fn an_odd_address_is_shown_as_it_is() {
+        assert_eq!(shown("https://jira.example.com/x"), "jira.example.com");
+        assert_eq!(shown("evil.example.com/path"), "evil.example.com");
+        assert_eq!(shown("https://good.example\\@evil.example/x"), "https://good.example\\@evil.example/x");
+        assert_eq!(shown("https://${{ event.host }}/x"), "https://${{ event.host }}/x");
+        for (s, yes) in [
+            ("evil.example.com", true),
+            ("10.0.0.7", true),
+            ("a.example:80/x", true),
+            ("Ready", false),
+            ("1.2.0", false),
+        ] {
+            assert_eq!(is_host(s), yes, "{s}");
+        }
+    }
+}

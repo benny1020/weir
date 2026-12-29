@@ -284,6 +284,14 @@ impl Workspace {
         let all = reach::entries(self.extensions().0);
         reach::of(p, &reach::Known { agent, entry: &|uses| reach::find(&all, uses) })
     }
+    /// The same for what was deployed, with its agents and the versions of extensions it was deployed with. A newer
+    /// one may ask for more, and that is new.
+    pub fn reach_of(&self, s: &Snapshot) -> Vec<Way> {
+        let then = s.ext.iter().filter_map(|(name, v)| self.extension(name, v).ok()).collect();
+        let all = reach::entries(then);
+        let agent = |uses: &str| s.agents.get(uses).cloned();
+        reach::of(&s.pipeline, &reach::Known { agent: &agent, entry: &|uses| reach::find(&all, uses) })
+    }
 
     /// Read a pipeline file, join it with its standard and check all of it.
     pub fn resolve(&self, text: &str) -> (Option<Pipeline>, Vec<Issue>) {

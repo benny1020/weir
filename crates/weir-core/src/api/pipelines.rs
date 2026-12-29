@@ -145,7 +145,7 @@ impl Core {
         let before = match id.map(|id| self.latest(id)).transpose()?.flatten() {
             Some(d) => {
                 let s: Snapshot = serde_json::from_value(d["snapshot"].clone())?;
-                self.ws.reach_with(&s.pipeline, &|uses| s.agents.get(uses).cloned())
+                self.ws.reach_of(&s)
             }
             None => vec![],
         };

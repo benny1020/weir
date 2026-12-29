@@ -160,10 +160,17 @@ export function Need({
   retry?: string;
 }) {
   const way = wayOf(p),
-    command = way.command(p, p.need);
+    command = way.command(p, p.need),
+    // The tools say it in their own words: "resets at 11:44 AM", "try again in 3 hours".
+    until = /(?:resets?|try again|available again)\s+(?:at |on )?([^.|\n]{2,40})/i.exec(p.message)?.[1]?.trim();
   return (
     <>
-      <p style={{ fontSize: 15 }}>{way.says(p)[p.need]}</p>
+      <p style={{ fontSize: 15 }}>
+        {p.need === "quota" && until && (
+          <b style={{ fontWeight: 600 }}>{t(`풀리는 때: ${until}. `, `Available again: ${until}. `)}</b>
+        )}
+        {way.says(p)[p.need]}
+      </p>
       {command && (
         <div className="row card" style={{ padding: "8px 8px 8px 14px" }}>
           <code className="mono grow">{command}</code>
@@ -184,9 +191,8 @@ export function Need({
         </Button>
         <Button onClick={() => go("settings", "models")}>{t("모델 연결 보기", "Model connections")}</Button>
       </div>
-      {/* When a limit ends is only said in the error. */}
-      <details className="sub" open={p.need === "quota"}>
-        <summary style={{ cursor: "pointer" }}>{t("받은 오류", "The error")}</summary>
+      <details className="more sub">
+        <summary>{t("받은 오류", "The error")}</summary>
         <p className="mono" style={{ overflowWrap: "anywhere", marginTop: 6 }}>
           {p.message}
         </p>

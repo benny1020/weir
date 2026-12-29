@@ -150,8 +150,14 @@ export const waitWord = (w: { kind: string; payload?: any; status?: string }): [
       return ["alert", t("밖에 보낸 일이 끝났는지 확인", "Check whether something went through"), "#b42318"];
     case "limit":
       return ["alert", t("비용 상한에 닿음", "Reached its cost limit"), "#b54708"];
-    default:
-      return ["alert", t("멈춤, 어떻게 할지 정하기", "Stuck, decide what to do"), "#b42318"];
+    default: {
+      const why = {
+        "sign-in": t("로그인이나 키가 필요합니다", "Needs a sign-in or a key"),
+        model: t("모델을 쓸 수 없습니다", "The model cannot be used"),
+        quota: t("사용 한도를 다 썼습니다", "The usage limit is reached"),
+      }[w.payload?.need as string];
+      return ["alert", why ?? t("멈춤, 어떻게 할지 정하기", "Stuck, decide what to do"), "#b42318"];
+    }
   }
 };
 

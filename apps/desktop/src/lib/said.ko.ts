@@ -84,6 +84,9 @@ export const KO: Record<string, string> = {
   "the connection `{}` has no key": "`{}` 연결에 키가 없습니다",
   "the connection `{}` is for the other provider": "`{}` 연결은 다른 회사의 모델용입니다",
   "connection `{}` is for the other provider": "`{}` 연결은 다른 회사의 모델용입니다",
+  "`with.secrets` has a header and the name of a saved secret on each line":
+    "`with.secrets`에는 한 줄에 하나씩 헤더와 저장한 비밀값의 이름을 적습니다",
+  "secret `{}` is not saved": "`{}` 비밀값이 저장되어 있지 않습니다",
   "a secret needs a short name": "비밀값에는 짧은 이름이 필요합니다",
   "a name with a slash is for the secrets of an extension, and there is none called `{}`":
     "빗금이 든 이름은 확장의 비밀값에만 씁니다. `{}` 확장이 없습니다",

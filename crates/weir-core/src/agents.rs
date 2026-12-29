@@ -760,7 +760,7 @@ impl Core {
                     (!gone.is_empty())
                         .then(|| format!("Existing tests may not be deleted. Bring back: {}", gone.join(", "))),
                 );
-                let lines: u32 = changed.iter().map(|c| c.added + c.removed).sum();
+                let lines: u32 = changed.iter().map(|c| c.size()).sum();
                 let odd: Vec<&str> = changed.iter().filter(|c| c.binary).map(|c| c.path.as_str()).collect();
                 if let Some(m) = h.max_files {
                     add(

@@ -17,7 +17,8 @@ use serde_json::{Value, json};
 use tokio::sync::{Semaphore, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
-use crate::check::{duration, http_secrets, with_defaults};
+use crate::address;
+use crate::check::{carried, duration, http_secrets, with_defaults};
 use crate::expr::{self, text};
 use crate::ext::{Call, call, split};
 use crate::git;
@@ -797,7 +798,7 @@ impl Core {
                 })
                 .unwrap_or_default()
         };
-        let lines: u32 = real.iter().map(|c| c.added + c.removed).sum();
+        let lines: u32 = real.iter().map(|c| c.size()).sum();
         // How much is in them, nobody can say.
         let binary: Vec<&String> = real.iter().filter(|c| c.binary).map(|c| &c.path).collect();
         let guard = git::globs(&self.protected(snap))?;
@@ -1039,14 +1040,18 @@ impl Core {
         if !(url.starts_with("https://") || url.starts_with("http://")) {
             return Ok(Outcome::Failed("the address has to start with http:// or https://".into()));
         }
+        if let Err(why) = address::read(&url) {
+            return Ok(Outcome::Failed(why.into()));
+        }
         let method = w["method"].as_str().unwrap_or("GET").to_uppercase();
         let mut headers: BTreeMap<String, String> =
             w["headers"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), text(v))).collect();
         let mut hide = vec![];
-        for (k, s) in w["secrets"].as_object().into_iter().flatten() {
-            let v = self.secrets.get(&text(s)).with_context(|| format!("secret `{}` is not saved", text(s)))?;
+        // As they are written in the step, whatever the values that were filled in say.
+        for (k, name) in carried(&step.with).unwrap_or_default() {
+            let v = self.secrets.get(name).with_context(|| format!("secret `{name}` is not saved"))?;
             hide.push(v.clone());
-            headers.insert(k.clone(), v);
+            headers.insert(k.into(), v);
         }
         let quote =
             |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace(['\n', '\r'], " "));
@@ -1136,6 +1141,12 @@ impl Core {
             self.ws.extension(name, snap.ext.get(name).context("this extension is not in the deployed version")?)?;
         let (_, e) = x.entry(entry).with_context(|| format!("extension `{name}` no longer has `{entry}`"))?;
         let id = run["id"].as_i64().unwrap();
+        // Which secret it gets is written in the step. No value can name another one.
+        for (k, _) in e.config.iter().filter(|(_, f)| f.kind == "secret") {
+            if let Some(why) = step.with.get(k).and_then(|n| refused(&expr::text(n), Some(name))) {
+                return Ok(Outcome::Failed(why));
+            }
+        }
         let cfg =
             with_defaults(expr::fill_all(&Value::Object(step.with.clone()), ctx)?.as_object().unwrap(), &e.config);
         let secrets = self.ext_secrets(&x.manifest, &cfg, &e.config);

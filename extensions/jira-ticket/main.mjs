@@ -16,6 +16,14 @@ export function plain(node) {
     }[node.type] ?? inner
   );
 }
+/** The token goes there with every question, so nobody may read along. */
+function safe(site) {
+  const { protocol, hostname, username } = new URL(site);
+  const here = ["localhost", "127.0.0.1"].includes(hostname);
+  if (username || !(protocol === "https:" || (protocol === "http:" && here)))
+    throw new Error("the address of Jira has to start with https://");
+  return site;
+}
 const quoted = (text) => `"${String(text).replace(/["\\]/g, "\\$&")}"`;
 
 extension({
@@ -28,7 +36,7 @@ extension({
       return {};
     }
     if (!secrets.JIRA_TOKEN) throw new Error("save JIRA_TOKEN for this extension first");
-    const site = config.site.replace(/\/+$/, "");
+    const site = safe(config.site).replace(/\/+$/, "");
     const jql =
       [`project = ${quoted(config.project)}`, `status = ${quoted(config.status)}`, config.jql && `(${config.jql})`]
         .filter(Boolean)
