@@ -4,7 +4,7 @@
 
 How to connect your ticket system, deployments, messenger or code host. Triggers, steps, notifiers and hosts are all **extensions**: each fills in one method of a small interface. Weir takes care of the settings form, the secrets, not doing things twice, trying again and the records.
 
-An extension is one folder: `extension.yml` says what it is called and which settings it needs, and a program does the work. The bundled `github`, `gitlab`, `jira-ticket` and `http-notify` are made the same way. Read them in [`extensions/`](../extensions).
+An extension is one folder: `extension.yml` says what it is called and which settings it needs, and a program does the work. The bundled `github`, `gitlab` and `http-notify` are made the same way. Read them in [`extensions/`](../extensions).
 
 ## Five minutes
 

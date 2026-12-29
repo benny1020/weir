@@ -33,9 +33,9 @@ triggers:
   - use: core/manual
   - use: core/schedule
     with: { cron: "0 9 * * 1-5" }
-  - use: jira-ticket/ticket@1      # 확장/id@주 버전
-    with: { site: https://your-team.atlassian.net, project: ORDER, status: 개발 준비 }
-    inputs: { title: "${{ event.summary }}", request: "${{ event.description }}" }
+  - use: github/issue@1            # 확장/id@주 버전. 직접 만든 것도 똑같습니다
+    with: { repo: owner/name, label: weir }
+    inputs: { title: "${{ event.title }}", request: "${{ event.body }}" }
     start_from: now                # existing이면 이미 있던 것도 시작
 notify:
   - use: core/desktop

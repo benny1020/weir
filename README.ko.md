@@ -141,9 +141,9 @@ name: 개발
 repository: order-service
 triggers:
   - use: core/manual
-  - use: jira-ticket/ticket@1
-    with: { site: https://your-team.atlassian.net, project: ORDER, status: 개발 준비 }
-    inputs: { title: "${{ event.summary }}", request: "${{ event.description }}" }
+  - use: tickets/ticket@1          # 직접 만든 확장도 똑같이 씁니다
+    with: { project: ORDER, status: 개발 준비 }
+    inputs: { title: "${{ event.title }}", request: "${{ event.body }}" }
 steps:
   - { id: design, name: 설계, use: core/agent, agents: [architect@1] }
   - id: review

@@ -414,7 +414,7 @@ fn differs(want: &Value, got: &Value, at: &str) -> Option<String> {
     }
 }
 
-/// `jira-ticket/ticket@1` into the extension and entry names.
+/// `tickets/ticket@1` into the extension and entry names.
 pub fn split(uses: &str) -> Option<(&str, &str)> {
     at(uses).0.split_once('/')
 }

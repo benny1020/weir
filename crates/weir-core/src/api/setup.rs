@@ -49,7 +49,7 @@ macro_rules! extension_files {
     };
 }
 /// The extensions that come with the app.
-pub const BUNDLED: [&str; 4] = ["github", "gitlab", "jira-ticket", "http-notify"];
+pub const BUNDLED: [&str; 3] = ["github", "gitlab", "http-notify"];
 /// Their files, as (path, content).
 const EXTENSIONS: &[(&str, &str)] = extension_files![
     "github/extension.yml",
@@ -74,11 +74,6 @@ const EXTENSIONS: &[(&str, &str)] = extension_files![
     "gitlab/fixtures/merge.held.json",
     "gitlab/fixtures/pr.dry.json",
     "gitlab/fixtures/pr.example.json",
-    "jira-ticket/extension.yml",
-    "jira-ticket/main.mjs",
-    "jira-ticket/weir.d.mts",
-    "jira-ticket/weir.mjs",
-    "jira-ticket/fixtures/ticket.example.json",
     "http-notify/extension.yml",
     "http-notify/main.mjs",
     "http-notify/weir.d.mts",

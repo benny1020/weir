@@ -13,7 +13,7 @@ Inside a run of Weir the tests of the sandbox leave themselves out, because macO
 These are found by a test when they come apart, so change them in one go.
 
 - **Every sentence has both languages.** In the window `t("한국어", "English")`. A sentence of the core, or of the GitHub and GitLab extensions, is English in the code and has its Korean in `apps/desktop/src/lib/said.ko.ts`.
-- **The kit is copied.** After a change to `templates/scaffold/weir.mjs` or `weir.d.mts`, copy both into `extensions/{github,gitlab,jira-ticket,http-notify}/`. `weir.py` can do the same as `weir.mjs`.
+- **The kit is copied.** After a change to `templates/scaffold/weir.mjs` or `weir.d.mts`, copy both into `extensions/{github,gitlab,http-notify}/`. `weir.py` can do the same as `weir.mjs`.
 - **A new file in a bundled extension** goes into `EXTENSIONS` in `crates/weir-core/src/api/setup.rs`. A change to its behaviour raises its `version`.
 - **A new value that expressions can read** goes into `Core::values` and into the lists in `check.rs`.
 

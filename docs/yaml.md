@@ -34,9 +34,9 @@ triggers:
   - use: core/manual
   - use: core/schedule
     with: { cron: "0 9 * * 1-5" }
-  - use: jira-ticket/ticket@1      # extension/id@major version
-    with: { site: https://your-team.atlassian.net, project: ORDER, status: Ready }
-    inputs: { title: "${{ event.summary }}", request: "${{ event.description }}" }
+  - use: github/issue@1            # extension/id@major version, also for one of your own
+    with: { repo: owner/name, label: weir }
+    inputs: { title: "${{ event.title }}", request: "${{ event.body }}" }
     start_from: now                # existing also starts what is already there
 notify:
   - use: core/desktop

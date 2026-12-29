@@ -4,7 +4,7 @@
 crates/weir-core/     files, checks, engine, records, extensions, agent runners, approvals
 crates/weir-cli/      the weir command, and weir serve
 apps/desktop/         the window (React) and the Mac app around it (Tauri)
-extensions/           github, gitlab, jira-ticket, http-notify
+extensions/           github, gitlab, http-notify
 templates/            what a new team starts with, in Korean and English, and the guide for AI tools
 scripts/tools/        the real Claude Code and Codex against stand-in models, a stand-in GitHub and a stand-in GitLab
 ```
