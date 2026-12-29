@@ -54,6 +54,35 @@ pub fn unsafe_for_secrets(url: &str) -> Option<&'static str> {
     }
 }
 
+/// An address up to its `?` or `#`, as it is written: signs inside of `${{ … }}` do not count.
+pub fn path_of(written: &str) -> &str {
+    let mut at = 0;
+    while let Some(c) = written[at..].chars().next() {
+        if written[at..].starts_with("${{") {
+            at += written[at..].find("}}").map_or(written.len() - at, |i| i + 2);
+        } else if c == '?' || c == '#' {
+            break;
+        } else {
+            at += c.len_utf8()
+        }
+    }
+    &written[..at]
+}
+/// Whether what was filled into a path stays where it was put. `../other` would lead to somebody else's place.
+pub fn stays(written: &str, filled: &str) -> bool {
+    let mut plain = String::new();
+    let mut rest = written;
+    while let Some((before, after)) = rest.split_once("${{") {
+        plain += before;
+        rest = after.split_once("}}").map_or("", |x| x.1);
+    }
+    plain += rest;
+    let up = |s: &str| [".", ".."].contains(&s.to_lowercase().replace("%2e", ".").as_str());
+    !filled.contains(['?', '#', '\\'])
+        && filled.matches('/').count() == plain.matches('/').count()
+        && !filled.split('/').any(up)
+}
+
 /// How a place is shown to people. What is no address is shown as it is written, so that it looks as odd as it is.
 pub fn shown(url: &str) -> String {
     let whole = if url.contains("://") { url.to_string() } else { format!("https://{url}") };
@@ -114,6 +143,26 @@ mod tests {
         assert!(unsafe_for_secrets("http://example.com").is_some());
         assert!(unsafe_for_secrets("http://localhost:9/x").is_none());
         assert!(unsafe_for_secrets("http://localhost.evil.example").is_some());
+    }
+
+    #[test]
+    fn a_value_does_not_lead_out_of_a_path() {
+        let written = "https://a.example/repos/${{ x == '?' }}/hook${{ y }}?q=${{ z }}#top";
+        let path = path_of(written);
+        assert_eq!(path, "https://a.example/repos/${{ x == '?' }}/hook${{ y }}");
+        for (x, y, ok) in [
+            ("one", "s", true),
+            ("한 글", "", true),
+            ("..", "", false),
+            ("%2E.", "", false),
+            ("../two", "", false),
+            ("one/two", "", false),
+            ("one", "?to=me", false),
+            ("one", "#", false),
+            ("..\\two", "", false),
+        ] {
+            assert_eq!(stays(path, &format!("https://a.example/repos/{x}/hook{y}")), ok, "{x} {y}");
+        }
     }
 
     #[test]

@@ -431,3 +431,22 @@ async fn the_path_is_part_of_a_place_and_tools_are_shown() {
     let all: Vec<_> = v["reach"].as_array().unwrap().iter().map(|w| (w["kind"].clone(), w["text"].clone())).collect();
     assert_eq!(all, [(json!("network"), json!("WebFetch")), (json!("command"), json!("Bash(curl:*)"))]);
 }
+
+/// The path was agreed to with a gap in it. What fills the gap does not get out of it.
+#[tokio::test]
+async fn a_value_stays_in_the_path_that_was_agreed_to() {
+    let (at, heard) = listener();
+    let text = format!(
+        "version: 1\nname: P\nsteps:\n  - {{ id: call, use: core/http, with: {{ url: \"http://{at}/team/${{{{ inputs.request }}}}?q=${{{{ inputs.request }}}}\", secrets: {{ K: mine }} }} }}\n"
+    );
+    let l = Lab::new(&text, json!({})).await;
+    l.core.secrets.set("mine", "s3cret").unwrap();
+    for bad in ["../other", "..", "a/b", "a?b"] {
+        let id = l.start(bad);
+        l.asked(id, "failed").await;
+    }
+    assert_eq!(*heard.lock().unwrap(), "", "it got out");
+    let id = l.start("42");
+    l.until(id, "done").await;
+    assert!(heard.lock().unwrap().starts_with("GET /team/42?q=42 "), "{}", heard.lock().unwrap());
+}

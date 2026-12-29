@@ -78,6 +78,8 @@ export const KO: Record<string, string> = {
   // Connections and secrets.
   "the address has to start with https://": "주소는 https://로 시작해야 합니다",
   "the address has to start with http:// or https://": "주소는 http://나 https://로 시작해야 합니다",
+  "a value in this address leads out of the path that was agreed to":
+    "주소에 채운 값이 동의한 경로 밖으로 나갑니다",
   "this is not a usable address": "쓸 수 없는 주소입니다",
   "the short name uses a-z, 0-9, - and _, and is not `{}`":
     "짧은 이름에는 영문 소문자, 숫자, -, _만 쓸 수 있고 `{}`는 안 됩니다",

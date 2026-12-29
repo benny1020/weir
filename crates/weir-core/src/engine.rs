@@ -1048,7 +1048,15 @@ impl Core {
             w["headers"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), text(v))).collect();
         let mut hide = vec![];
         // As they are written in the step, whatever the values that were filled in say.
-        for (k, name) in carried(&step.with).unwrap_or_default() {
+        let carries = carried(&step.with).unwrap_or_default();
+        if !carries.is_empty() {
+            let path = address::path_of(step.with.get("url").and_then(Value::as_str).unwrap_or(""));
+            if !address::stays(path, &text(&expr::fill(path, ctx)?)) {
+                let why = "a value in this address leads out of the path that was agreed to";
+                return Ok(Outcome::Failed(why.into()));
+            }
+        }
+        for (k, name) in carries {
             let v = self.secrets.get(name).with_context(|| format!("secret `{name}` is not saved"))?;
             hide.push(v.clone());
             headers.insert(k.into(), v);

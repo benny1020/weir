@@ -17,7 +17,7 @@ const SAYS = [
   String.raw`Outcome::(?:Failed|Limit)\(\s*${MADE}`,
   String.raw`then(?:_some)?\(\s*(?:\|\|\s*)?\{?\s*${MADE}`,
   String.raw`const CUT_OFF: &str = ${TEXT}`,
-  String.raw`let m = ${MADE}`,
+  String.raw`let (?:m|why) = ${MADE}`,
   String.raw`(?:write!\(f, |f\.write_str\()${TEXT}`,
 ];
 /** What a value has to look like, as the YAML reader puts it into its own sentence, and an example of a file. */
