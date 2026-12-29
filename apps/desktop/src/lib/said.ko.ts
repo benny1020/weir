@@ -346,6 +346,10 @@ export const KO: Record<string, string> = {
   "what is sent to {} can be read on the way. Use https://, or say that this is all right":
     "{}로 보내는 내용은 중간에서 읽힐 수 있습니다. https:// 주소를 쓰거나, 괜찮다고 표시하세요",
 
+  "the sandbox has no way to name the folder for passing things": "샌드박스가 임시 폴더의 이름을 다룰 수 없습니다",
+  "`{}` only works on one code host. `{}` works wherever the repository is":
+    "`{}`는 한 코드 저장소에서만 됩니다. `{}`로 쓰면 레포지토리가 어디에 있든 됩니다",
+
   // Expressions.
   "`${{` without a closing `}}`": "`${{`가 `}}`로 닫히지 않았습니다",
   "`{}` has something left over at the end": "`{}` 끝에 남는 것이 있습니다",

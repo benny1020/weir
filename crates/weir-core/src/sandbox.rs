@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Default)]
 pub struct Walls {
@@ -25,6 +26,54 @@ pub struct Walls {
     pub store: Option<PathBuf>,
     /// What Weir hands to a check. Read, and never written.
     pub given: Vec<PathBuf>,
+    /// A folder for passing things that this run has to itself.
+    pub room: Option<Room>,
+}
+
+/// The folder for passing things of one run. Tests that run at the same time in two of them write the same names.
+#[derive(Debug, Clone)]
+pub struct Room {
+    pub run: i64,
+    /// What the folders of all runs begin with.
+    front: PathBuf,
+}
+impl Room {
+    /// In the usual place, where a path is short and has no spaces: sockets and some build tools need that. `data` tells
+    /// two Weirs on one computer apart.
+    pub fn of(data: &Path, run: i64) -> Self {
+        let mark: String =
+            Sha256::digest(data.to_string_lossy().as_bytes())[..4].iter().map(|b| format!("{b:02x}")).collect();
+        Room { run, front: real(&std::env::temp_dir()).join(format!("weir-{mark}-")) }
+    }
+    pub fn path(&self) -> PathBuf {
+        PathBuf::from(format!("{}{}", self.front.display(), self.run))
+    }
+    /// Makes it, for this user alone.
+    pub fn open(self) -> Self {
+        use std::os::unix::fs::DirBuilderExt;
+        let _ = std::fs::DirBuilder::new().mode(0o700).create(self.path());
+        self
+    }
+    pub fn clear(&self) {
+        let _ = std::fs::remove_dir_all(self.path());
+    }
+    /// What a program sees of it. The number tells tests that need a port of their own which one to take.
+    pub fn env(&self) -> [(String, String); 2] {
+        [("TMPDIR".into(), self.path().to_string_lossy().into_owned()), ("WEIR_RUN".into(), self.run.to_string())]
+    }
+    /// Seatbelt rules: nothing of the other runs, and all of this one.
+    fn rules(&self) -> Result<String> {
+        let own = quoted(&self.path()).context("the sandbox has no way to name the folder for passing things")?;
+        let front = quoted(&self.front).context("the sandbox has no way to name the folder for passing things")?;
+        let front: String = front
+            .trim_matches('"')
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '/' { c.into() } else { format!("[{c}]") })
+            .collect();
+        Ok(format!(
+            "(deny file-read* file-write* (regex #\"^{front}\"))\n(allow file-read* file-write* (subpath {own}))\n"
+        ))
+    }
 }
 
 /// Where package managers keep downloads, by name. Weir starts `git`, `gh`, the agents and their MCP servers
@@ -255,13 +304,14 @@ impl Walls {
             "(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write* {})\n\
              (deny file-write* (literal {git}) (subpath {git}) {})\n\
              (deny file-read* {personal})\n(allow file-read-metadata {personal})\n(allow file-read* {})\n\
-             (deny file-read* file-write* {})\n\
+             (deny file-read* file-write* {})\n{}\
              (deny mach-lookup (global-name \"com.apple.SecurityServer\") \
              (global-name \"com.apple.securityd.xpc\") (global-name \"com.apple.secd\"))\n",
             open(write),
             all(&fixed)?,
             open(self.opened()),
             all(&self.never())?,
+            self.room.as_ref().map(Room::rules).transpose()?.unwrap_or_default(),
         ))
     }
 
@@ -289,7 +339,8 @@ impl Walls {
         for p in &hidden {
             deny.extend([format!("Read(/{p})"), format!("Read(/{p}/**)")])
         }
-        let writable: Vec<String> = self.open_folders().iter().map(|p| abs(p)).collect();
+        let room = self.room.iter().map(Room::path);
+        let writable: Vec<String> = self.open_folders().into_iter().chain(room).map(|p| abs(&p)).collect();
         let readable: Vec<String> = self.opened().iter().map(|p| abs(p)).collect();
         let mut fixed = vec![format!("{tree}/.git")];
         fixed.extend(self.store.iter().map(|p| abs(p)));
@@ -410,6 +461,31 @@ mod tests {
 
     /// People's own things stay closed, and what a build needs among them is open: its checkout, which is in
     /// `Application Support`, the repository it belongs to, and the tools.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn each_run_has_its_own_folder_for_passing_things() {
+        let d = tempfile::tempdir().unwrap();
+        let walls = |run: i64| {
+            let tree = d.path().join(run.to_string());
+            std::fs::create_dir_all(tree.join(".git")).unwrap();
+            Walls { tree, room: Some(Room::of(d.path(), run).open()), ..Default::default() }
+        };
+        let (one, two) = (walls(1), walls(12));
+        let (own, other) = (one.room.as_ref().unwrap().path(), two.room.as_ref().unwrap().path());
+        assert!(!own.to_string_lossy().contains(' '));
+        let at = |p: &Path| p.to_string_lossy().into_owned();
+        assert_eq!(sh(&one, &format!("echo mine > {0}/a && cat {0}/a", at(&own))).await.1, "mine\n");
+        for script in [format!("cat {}/a", at(&own)), format!("echo x > {}/b", at(&own)), format!("ls {}", at(&own))] {
+            assert_ne!(sh(&two, &script).await.0, End::Exit(0), "{script}");
+        }
+        assert_eq!(sh(&two, &format!("echo mine > {}/a", at(&other))).await.0, End::Exit(0));
+        // Two Weirs on one computer both have a run 1.
+        assert_ne!(Room::of(Path::new("/another"), 1).path(), own);
+        one.room.unwrap().clear();
+        assert!(!own.exists());
+        two.room.unwrap().clear();
+    }
+
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn what_people_keep_is_not_read() {

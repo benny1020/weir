@@ -108,6 +108,12 @@ async fn a_repository_can_name_its_host_or_say_that_it_has_none() {
     let alone = PIPELINE.replace("any", "shop").replace(", when: \"${{ repository.host }}\"", "");
     let found = lab.core.call("pipelines.check", json!({"text": alone})).await.unwrap();
     assert!(found.to_string().contains("no code host"), "{found:#}");
+    // One that names a host still works, and is told that it need not.
+    let named = PIPELINE.replace("any", "shop").replace("host/pr@1", "github/pr@2");
+    let found = lab.core.call("pipelines.check", json!({"text": named})).await.unwrap();
+    let said = found["issues"].as_array().unwrap();
+    assert_eq!(said.len(), 1, "{found:#}");
+    assert!(said[0]["error"] == false && said[0]["message"].as_str().unwrap().contains("`host/pr@1`"), "{found:#}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

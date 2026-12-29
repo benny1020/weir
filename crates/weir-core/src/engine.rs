@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,7 +15,8 @@ use anyhow::{Context as _, Result, bail};
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::{Semaphore, broadcast, mpsc};
+use tokio::runtime::{Handle, RuntimeFlavor};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::address;
@@ -25,7 +27,7 @@ use crate::git;
 use crate::model::*;
 use crate::proc::{self, End, Job, Redact, Track};
 use crate::prompt;
-use crate::sandbox::Walls;
+use crate::sandbox::{Room, Walls};
 use crate::secrets::{Secrets, refused};
 use crate::store::{Store, after, now, row};
 use crate::talk::Talk;
@@ -109,7 +111,8 @@ pub struct Core {
     pub bus: broadcast::Sender<Value>,
     pub secrets: Arc<dyn Secrets>,
     pub demo: Mutex<Value>,
-    pub(crate) agents: Semaphore,
+    /// How many agents may work at the same time. Another number is another one: who sits on the old one stays there.
+    seats: Mutex<Arc<Semaphore>>,
     live: Mutex<HashMap<i64, CancellationToken>>,
     /// Answers that are being written, by message.
     talks: Mutex<HashMap<i64, Talk>>,
@@ -126,7 +129,7 @@ pub struct Core {
     logs: mpsc::UnboundedSender<(i64, i64, String, String)>,
     /// Held for as long as this process is the one that moves runs.
     lock: Mutex<Option<std::fs::File>>,
-    max_runs: usize,
+    max_runs: AtomicUsize,
     me: std::sync::Weak<Core>,
     awake: Mutex<Option<std::process::Child>>,
 }
@@ -164,7 +167,7 @@ impl Core {
             secrets: o.secrets,
             demo: Mutex::new(o.demo),
             bus: broadcast::channel(4096).0,
-            agents: Semaphore::new(s.max_agents.unwrap_or(4).clamp(1, 32)),
+            seats: Mutex::new(Arc::new(Semaphore::new(1))),
             live: Default::default(),
             talks: Default::default(),
             looks: Default::default(),
@@ -174,12 +177,15 @@ impl Core {
             asking: Default::default(),
             logs: tx,
             lock: Mutex::new(claim(&data.join("engine.lock"))),
-            max_runs: s.max_runs.unwrap_or(4).clamp(1, 32),
+            max_runs: Default::default(),
             data,
         });
+        core.make_room(&s);
         tokio::spawn(write_logs(Arc::downgrade(&core), rx));
         if core.leads() {
             core.recover()?;
+            let trees = core.data.join("trees");
+            std::thread::spawn(move || git::sweep(&trees));
             // This program may be a newer one, or have moved since.
             if core.ws.home.join("weir.yml").exists() {
                 let _ = core.write_guide().and_then(|_| core.install_bundled());
@@ -247,6 +253,18 @@ impl Core {
     }
     fn live(&self) -> std::sync::MutexGuard<'_, HashMap<i64, CancellationToken>> {
         self.live.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// How much goes on at the same time, as the settings say now.
+    pub(crate) fn make_room(&self, s: &Settings) {
+        self.max_runs.store(s.max_runs.unwrap_or(4).clamp(1, 32), Relaxed);
+        let seats = Arc::new(Semaphore::new(s.max_agents.unwrap_or(4).clamp(1, 32)));
+        *self.seats.lock().unwrap_or_else(|e| e.into_inner()) = seats;
+    }
+    /// A seat for one agent, as soon as there is one.
+    pub(crate) async fn seat(&self) -> Result<OwnedSemaphorePermit> {
+        let seats = self.seats.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        Ok(seats.acquire_owned().await?)
     }
 
     pub(crate) fn talks(&self) -> std::sync::MutexGuard<'_, HashMap<i64, Talk>> {
@@ -322,14 +340,18 @@ impl Core {
             busy += 1;
             self.drive(r["id"].as_i64().unwrap());
         }
-        for r in self.db.rows(
-            "SELECT id FROM runs WHERE status = 'queued' ORDER BY id LIMIT ?1",
-            [self.max_runs.saturating_sub(busy) as i64],
-        )? {
-            let id = r["id"].as_i64().unwrap();
+        while busy < self.max_runs.load(Relaxed) {
+            // The pipeline with the least going on comes first, so that one with a lot to do does not hold up the others.
+            let next = self.db.row(
+                "SELECT id FROM runs q WHERE status = 'queued' ORDER BY (SELECT count(*) FROM runs r \
+                 WHERE r.status = 'running' AND r.pipeline = q.pipeline), id LIMIT 1",
+                [],
+            )?;
+            let Some(id) = next.and_then(|r| r["id"].as_i64()) else { break };
             if self.db.exec("UPDATE runs SET status = 'running' WHERE id = ?1 AND status = 'queued'", [id])? == 1 {
                 self.drive(id)
             }
+            busy += 1;
         }
         for w in self.db.rows("SELECT id FROM waits WHERE status = 'approved' AND effective_at <= ?1", [now()])? {
             self.proceed(w["id"].as_i64().unwrap())?;
@@ -448,7 +470,7 @@ impl Core {
             if run["status"] != "running" {
                 return Ok(());
             }
-            self.prepare_tree(&run, &snap, false)?;
+            heavy(|| self.prepare_tree(&run, &snap, false))?;
             let (run, ..) = self.run(id)?;
             let steps = &snap.pipeline.steps;
             let idx = match st.late.first() {
@@ -496,7 +518,7 @@ impl Core {
                         self.asked(&run["title"], id, w, "failed");
                         return Ok(());
                     }
-                    if step.writes_code() && step.is_agent() && self.keep_up(&run, &snap, step, &mut st)? {
+                    if step.writes_code() && step.is_agent() && heavy(|| self.keep_up(&run, &snap, step, &mut st))? {
                         self.db.tx(|t| save_state(t, id, &st))?;
                         continue;
                     }
@@ -585,8 +607,7 @@ impl Core {
             // Put back only to be read. Work goes onto the branch.
             git::remove_worktree(&path, w)
         }
-        let (dir, branch) =
-            (self.data.join("trees").join(id.to_string()), git::branch(id, run["title"].as_str().unwrap_or("")));
+        let (dir, branch) = (self.data.join("trees").join(id.to_string()), branch_of(run));
         let base = match run["base_sha"].as_str() {
             Some(s) => s.to_string(),
             None => git::base(&path, &repo.base)?,
@@ -636,7 +657,7 @@ impl Core {
         let (id, path) = (run["id"].as_i64().unwrap(), crate::sandbox::expand(&repo.path));
         let dir = self.data.join("trees").join(id.to_string());
         git::remove_worktree(&path, &dir);
-        self.check_out(id, &path, &dir, &git::branch(id, run["title"].as_str().unwrap_or("")), from, from)
+        self.check_out(id, &path, &dir, &branch_of(run), from, from)
     }
 
     fn check_out(
@@ -685,7 +706,11 @@ impl Core {
             store: git::store(&self.tree(run)),
             given: vec![git::given(&self.tree(run))],
             writable: snap.repository.iter().flat_map(|r| &r.writable).map(|p| crate::sandbox::expand(p)).collect(),
+            room: Some(self.room(run["id"].as_i64().unwrap_or(0)).open()),
         }
+    }
+    pub(crate) fn room(&self, run: i64) -> Room {
+        Room::of(&self.data, run)
     }
 
     fn begin(&self, run: &Value, step: &Step) -> Result<i64> {
@@ -1014,6 +1039,7 @@ impl Core {
     ) -> Result<(End, String)> {
         let id = run["id"].as_i64().unwrap();
         let walls = self.walls(run, snap);
+        let env = walls.room.iter().flat_map(Room::env).chain(env).collect();
         self.note(id, sr, source, format!("$ {cmd}"));
         let mut tail = std::collections::VecDeque::new();
         let job = Job {
@@ -1543,8 +1569,9 @@ impl Core {
         )?;
         // The branch keeps the commits, so the folder can go, unless someone talks about it with an agent.
         if let (Some(r), Some(w), false) = (&snap.repository, run["worktree"].as_str(), self.looked_at(id)) {
-            git::remove_worktree(&crate::sandbox::expand(&r.path), w.as_ref())
+            heavy(|| git::remove_worktree(&crate::sandbox::expand(&r.path), w.as_ref()))
         }
+        self.room(id).clear();
         Ok(())
     }
 
@@ -1560,6 +1587,21 @@ impl Core {
         }
         false
     }
+}
+
+/// The branch of a run. One that has begun keeps the name it had.
+fn branch_of(run: &Value) -> String {
+    let own = |k: &str| run[k].as_str().unwrap_or("");
+    match own("branch") {
+        "" => git::branch(run["id"].as_i64().unwrap_or(0), own("title"), own("created_at")),
+        name => name.into(),
+    }
+}
+
+/// Work that keeps a thread busy for long, such as a checkout of a large repository. The others go on beside it.
+fn heavy<T>(work: impl FnOnce() -> T) -> T {
+    let many = Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::MultiThread);
+    if many { tokio::task::block_in_place(work) } else { work() }
 }
 
 pub(crate) fn advance(st: &mut State) {

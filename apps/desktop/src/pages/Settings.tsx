@@ -371,7 +371,12 @@ function General() {
             </Labelled>
           </div>
         </div>
-        <p className="sub">{t("앱을 다시 켜면 적용됩니다.", "Takes effect the next time the app starts.")}</p>
+        <p className="sub">
+          {t(
+            "바로 적용됩니다. 넘친 일은 줄을 서고, 하는 일이 적은 파이프라인부터 시작합니다.",
+            "It holds at once. What is more than that waits, and the pipeline with the least going on is next.",
+          )}
+        </p>
       </section>
       <section className="sect">
         <h3>{t("폴더", "Folders")}</h3>

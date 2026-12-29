@@ -4,10 +4,12 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::proc::path_var;
 
@@ -47,6 +49,8 @@ fn with_index(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String>
     }
     let out = cmd
         .args(["-c", "core.quotePath=false", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"])
+        // Tidying up a large repository takes long and would get in the way of the runs beside this one.
+        .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"])
         .args(args)
         .env("PATH", path_var())
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -76,8 +80,10 @@ pub fn head(dir: &Path) -> Result<String> {
     git(dir, &["rev-parse", "HEAD"])
 }
 
-/// Only ASCII letters and digits from the title; the run number keeps it unique.
-pub fn branch(run: i64, title: &str) -> String {
+/// The number of the run and what is ASCII of its title. Runs are counted on every computer, so two people both have a
+/// run 12, and both push to the same server. `began` is when the run was made and tells them apart.
+pub fn branch(run: i64, title: &str, began: &str) -> String {
+    let mark: String = Sha256::digest(format!("{run} {began}"))[..3].iter().map(|b| format!("{b:02x}")).collect();
     let mut slug = String::new();
     for c in title.chars() {
         if c.is_ascii_alphanumeric() {
@@ -91,7 +97,8 @@ pub fn branch(run: i64, title: &str) -> String {
     }
     let slug = slug.trim_matches('-');
     // Digits alone, left over from a title in another alphabet, say nothing.
-    if !slug.contains(|c: char| c.is_ascii_alphabetic()) { format!("weir/{run}") } else { format!("weir/{run}-{slug}") }
+    let slug = if slug.contains(|c: char| c.is_ascii_alphabetic()) { format!("-{slug}") } else { String::new() };
+    format!("weir/{run}{slug}-{mark}")
 }
 
 /// Whether a branch can be called that. The name comes from a file that others may have written, and must not become an
@@ -101,10 +108,33 @@ pub fn is_branch(name: &str) -> bool {
 }
 
 /// Gets the newest state of a branch from the remote, if there is one. False when that could not be reached.
+///
+/// Two at the same time would stop each other, and one of them would go on from an old state without anybody knowing. So
+/// they wait for each other, and whoever has waited takes what was fetched in the meantime.
 pub fn fetch(repo: &Path, name: &str) -> bool {
+    type Last = Arc<Mutex<Option<(Instant, bool)>>>;
+    static ALL: OnceLock<Mutex<HashMap<(PathBuf, String), Last>>> = OnceLock::new();
+    let asked = Instant::now();
     let remote = git(repo, &["remote"]).unwrap_or_default();
-    let get = || git(repo, &["fetch", "--quiet", "origin", &format!("refs/heads/{name}")]);
-    !remote.lines().any(|r| r == "origin") || (is_branch(name) && get().is_ok())
+    if !remote.lines().any(|r| r == "origin") {
+        return true;
+    }
+    if !is_branch(name) {
+        return false;
+    }
+    let at = (repo.canonicalize().unwrap_or_else(|_| repo.into()), name.to_string());
+    let last =
+        ALL.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(at).or_default().clone();
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((began, went)) = *last
+        && began >= asked
+    {
+        return went;
+    }
+    let began = Instant::now();
+    let went = git(repo, &["fetch", "--quiet", "origin", &format!("refs/heads/{name}")]).is_ok();
+    *last = Some((began, went));
+    went
 }
 
 /// The commit a run starts from: the remote's copy of the base branch when there is one.
@@ -169,12 +199,32 @@ pub fn on_no_branch(dir: &Path) -> bool {
         .is_ok_and(|h| !h.starts_with("ref:"))
 }
 
+/// What the folder of a checkout is called once nobody needs it.
+const GONE: &str = "gone-";
+
+/// It is out of the way at once. Deleting what was installed in it can take long, and nobody else waits for that.
 pub fn remove_worktree(repo: &Path, dir: &Path) {
-    let turn = turns(repo);
-    let _mine = turn.lock().unwrap_or_else(|e| e.into_inner());
-    let _ = git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]);
-    let _ = std::fs::remove_file(pin(dir));
+    let gone = dir.with_file_name(format!("{GONE}{}", uuid::Uuid::now_v7()));
+    let moved = std::fs::rename(dir, &gone).is_ok();
+    {
+        let turn = turns(repo);
+        let _mine = turn.lock().unwrap_or_else(|e| e.into_inner());
+        if !moved {
+            let _ = git(repo, &["worktree", "remove", "--force", &dir.to_string_lossy()]);
+        }
+        let _ = git(repo, &["worktree", "prune"]);
+        let _ = std::fs::remove_file(pin(dir));
+    }
     let _ = std::fs::remove_dir_all(given(dir));
+    let _ = std::fs::remove_dir_all(gone);
+}
+/// What was still being deleted when the app closed.
+pub fn sweep(trees: &Path) {
+    for e in std::fs::read_dir(trees).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with(GONE) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 /// Back to exactly how the tree was at `sha`, dropping whatever a stopped step left, repositories of its own too.
@@ -492,9 +542,18 @@ mod tests {
 
     #[test]
     fn branch_names_are_safe_for_any_title() {
-        assert_eq!(branch(7, "Fix: login & session expiry"), "weir/7-fix-login-session-expiry");
-        assert_eq!(branch(7, "주문 취소 사유"), "weir/7");
-        assert_eq!(branch(7, "--upload-pack=x ../../etc"), "weir/7-upload-pack-x-etc");
+        let without_mark = |title: &str| {
+            let b = branch(7, title, "2026-01-01T00:00:00.000Z");
+            assert!(is_branch(&b), "{b}");
+            b.rsplit_once('-').unwrap().0.to_string()
+        };
+        assert_eq!(without_mark("Fix: login & session expiry"), "weir/7-fix-login-session-expiry");
+        assert_eq!(without_mark("주문 취소 사유"), "weir/7");
+        assert_eq!(without_mark("--upload-pack=x ../../etc"), "weir/7-upload-pack-x-etc");
+        // The seventh run of somebody else is another branch, and the same run always has the same one.
+        let at = |began: &str| branch(7, "주문 취소 사유", began);
+        assert_ne!(at("2026-01-01T00:00:00.000Z"), at("2026-01-01T00:00:00.001Z"));
+        assert_eq!(at("2026-01-01T00:00:00.000Z"), at("2026-01-01T00:00:00.000Z"));
     }
 
     #[test]

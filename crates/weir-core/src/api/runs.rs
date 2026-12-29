@@ -280,6 +280,7 @@ impl Core {
         if let (Some(r), Some(w)) = (&snap.repository, run["worktree"].as_str()) {
             git::remove_worktree(&expand(&r.path), w.as_ref())
         }
+        self.room(id).clear();
         self.db.exec("DELETE FROM runs WHERE id = ?1", [id])?;
         Ok(json!({}))
     }

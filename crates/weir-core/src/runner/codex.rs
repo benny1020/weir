@@ -45,6 +45,7 @@ impl Cli for Codex {
             "approval_policy=\"never\"".into(),
             "project_doc_max_bytes=0".into(),
             "shell_environment_policy.inherit=\"core\"".into(),
+            format!("shell_environment_policy.set={{WEIR_RUN=\"{}\"}}", job.walls.room.as_ref().map_or(0, |r| r.run)),
             format!("sandbox_workspace_write.network_access={}", a.harness.network == Some(true)),
             format!("sandbox_workspace_write.writable_roots={}", json!(roots)),
         ];

@@ -371,6 +371,7 @@ impl Workspace {
             },
         };
         issues.extend(check::check(&p, text, &self.known()));
+        issues.extend(self.bound_to_host(&p));
         if p.repository.as_deref() == Some(ANY) {
             // Nobody is there to say which one when it starts by itself.
             if let Some(t) = p.triggers.iter().find(|t| t.uses != "core/manual") {
@@ -474,6 +475,21 @@ impl Workspace {
         }
         snap.host = Some(name.clone());
         Ok(snap)
+    }
+    /// Steps of one host that every host has. They are fine, but only there.
+    fn bound_to_host(&self, p: &Pipeline) -> Vec<Issue> {
+        let all = self.extensions().0;
+        let hosts: Vec<&str> =
+            all.iter().filter(|x| host::is_one(&x.manifest)).map(|x| x.manifest.name.as_str()).collect();
+        let better = |s: &Step| {
+            let (name, id) = split(&s.uses).filter(|(name, _)| hosts.contains(name))?;
+            let step = format!("{}/{id}@1", host::HOST);
+            host::step(&step)?;
+            let message =
+                format!("`{name}/{id}` only works on one code host. `{step}` works wherever the repository is");
+            Some(Issue { error: false, line: None, step: Some(s.id.clone()), message })
+        };
+        p.steps.iter().filter_map(better).collect()
     }
     /// Steps that need a host although the repository is at none that is known. With a `when` they are left out.
     fn without_host(&self, p: &Pipeline, repo: &Repository, id: &str) -> Vec<Issue> {

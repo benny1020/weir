@@ -169,7 +169,9 @@ impl Core {
         s.connections = old.connections;
         s.access = old.access;
         s.develop = old.develop;
+        s.extensions = old.extensions;
         self.ws.save_settings(&s)?;
+        self.make_room(&s);
         Ok(json!({}))
     }
 }

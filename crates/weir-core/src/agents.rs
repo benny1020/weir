@@ -423,7 +423,7 @@ impl Core {
     ) -> Result<Result<Value, Trouble>> {
         let (id, agent) = (s.run["id"].as_i64().unwrap(), self.placed(s.snap, u)?);
         let _seat = tokio::select! {
-            x = self.agents.acquire() => x?,
+            x = self.seat() => x?,
             _ = s.token.cancelled() => return Ok(Err(Trouble::Cancelled)),
         };
         let system = prompt::system(&self.layers(s.snap, s.step, u, &agent, s.run["base_sha"].as_str()).await?);
