@@ -165,8 +165,14 @@ export const freeId = (taken: string[], base: string) => {
 };
 
 // Rules are lines of the instructions that everybody, a repository or an agent has.
+/** Without signs that nobody can see. A rule came from a model at first, and it stays. */
+export const visible = (text: string) =>
+  text.replace(
+    /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]|[\u{e0000}-\u{e007f}]/gu,
+    "",
+  );
 const line = (rule: string) =>
-  `- ${rule
+  `- ${visible(rule)
     .trim()
     .split(/\s*\n\s*/)
     .join("\n  ")}`;

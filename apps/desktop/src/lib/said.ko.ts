@@ -362,7 +362,17 @@ export const KO: Record<string, string> = {
   "unexpected `{}` in `{}`": "`{}`는 올 수 없는 글자입니다: `{}`",
   "unknown function `{}`; only contains(a, b) exists": "`{}` 함수는 없습니다. contains(a, b)만 있습니다",
 
+  "the settings of the extension `{}`: {}": "`{}` 확장의 공통 설정: {}",
+
   // The extensions that come with the app, and the kit that is in each of them.
+  "the pull request was merged with commits that were not approved here":
+    "여기서 승인하지 않은 커밋이 섞인 채로 PR이 병합됐습니다",
+  "the merge request was merged with commits that were not approved here":
+    "여기서 승인하지 않은 커밋이 섞인 채로 MR이 병합됐습니다",
+  "a host needs a method called {}": "코드 저장소에는 {} 메서드가 필요합니다",
+  "the pipeline was cancelled on GitLab: {}": "GitLab에서 파이프라인이 취소됐습니다: {}",
+  "GitLab refuses to merge it: {}": "GitLab이 병합을 거절했습니다: {}",
+  "No pipeline has started for this commit yet": "이 커밋의 파이프라인이 아직 시작되지 않았습니다",
   "A workflow has more jobs to start": "아직 시작하지 않은 워크플로 작업이 있습니다",
   "GITLAB_TOKEN may not do this. It needs the scope `api` and the role Developer or higher":
     "GITLAB_TOKEN에 권한이 없습니다. `api` 범위와 Developer 이상의 역할이 필요합니다",

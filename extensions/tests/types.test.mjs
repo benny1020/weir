@@ -46,5 +46,7 @@ test("a mistake is shown where it is made", () => {
     /'?pol'? does not exist|'poll' is missing/,
   );
   assert.match(mistakes({ "a.mjs": good.replace("cursor, emit", "cursor, emitt") }), /emitt/);
-  assert.match(mistakes({ "a.mjs": host.replace("  merge: {", "  mergee: {") }), /merge/);
+  assert.match(mistakes({ "a.mjs": host.replace("async merge(", "async mergee(") }), /merge/);
+  // This one would merge what nobody has approved.
+  assert.match(mistakes({ "a.mjs": host.replace("run.approved", "run.aproved") }), /aproved/);
 });

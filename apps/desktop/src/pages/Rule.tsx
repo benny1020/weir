@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { call, go, refresh, toast, useAction, useCore, wrong } from "../lib/core";
-import { hasRule } from "../lib/edit";
+import { hasRule, visible } from "../lib/edit";
 import { askRule, type For, hasKept, type Said, type Saved, saveRule, useAsked, useIsKept } from "../lib/rule";
 import type { AgentInfo, Json, RunView } from "../lib/types";
 import { t } from "../lib/words";
@@ -34,7 +34,7 @@ export function RuleDialog() {
 function Write({ said, onClose, onSaved }: { said: Said; onClose: () => void; onSaved: (s: Saved) => void }) {
   const repository = said.run.run.repository && said.run.repository ? String(said.run.run.repository) : "",
     crew = agentsOf(said.run);
-  const [text, setText] = useState(said.text),
+  const [text, setText] = useState(visible(said.text)),
     [to, setTo] = useState<For["kind"]>(repository ? "repository" : "team"),
     [agent, setAgent] = useState(crew.find((a) => a.codes)?.id ?? crew[0]?.id ?? ""),
     [busy, run] = useAction();

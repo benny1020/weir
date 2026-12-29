@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use crate::address;
 use crate::check::{carried, duration, http_secrets, with_defaults};
 use crate::expr::{self, text};
-use crate::ext::{Call, Extension, call, split};
+use crate::ext::{self, Call, Extension, Waiting, call, split};
 use crate::git;
 use crate::model::*;
 use crate::proc::{self, End, Job, Redact, Track};
@@ -71,10 +71,7 @@ pub enum Outcome {
         failed: Option<String>,
     },
     Failed(String),
-    Sleep {
-        seconds: u64,
-        reason: String,
-    },
+    Sleep(Waiting),
     Ask {
         questions: Value,
         artifact: Value,
@@ -112,7 +109,7 @@ pub struct Core {
     pub secrets: Arc<dyn Secrets>,
     pub demo: Mutex<Value>,
     /// How many agents may work at the same time. Another number is another one: who sits on the old one stays there.
-    seats: Mutex<Arc<Semaphore>>,
+    seats: Mutex<(usize, Arc<Semaphore>)>,
     live: Mutex<HashMap<i64, CancellationToken>>,
     /// Answers that are being written, by message.
     talks: Mutex<HashMap<i64, Talk>>,
@@ -167,7 +164,7 @@ impl Core {
             secrets: o.secrets,
             demo: Mutex::new(o.demo),
             bus: broadcast::channel(4096).0,
-            seats: Mutex::new(Arc::new(Semaphore::new(1))),
+            seats: Mutex::new((0, Arc::new(Semaphore::new(1)))),
             live: Default::default(),
             talks: Default::default(),
             looks: Default::default(),
@@ -258,12 +255,16 @@ impl Core {
     /// How much goes on at the same time, as the settings say now.
     pub(crate) fn make_room(&self, s: &Settings) {
         self.max_runs.store(s.max_runs.unwrap_or(4).clamp(1, 32), Relaxed);
-        let seats = Arc::new(Semaphore::new(s.max_agents.unwrap_or(4).clamp(1, 32)));
-        *self.seats.lock().unwrap_or_else(|e| e.into_inner()) = seats;
+        let many = s.max_agents.unwrap_or(4).clamp(1, 32);
+        let mut seats = self.seats.lock().unwrap_or_else(|e| e.into_inner());
+        // The ones who wait for a seat keep their place, unless there is another number of them now.
+        if seats.0 != many {
+            *seats = (many, Arc::new(Semaphore::new(many)))
+        }
     }
     /// A seat for one agent, as soon as there is one.
     pub(crate) async fn seat(&self) -> Result<OwnedSemaphorePermit> {
-        let seats = self.seats.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let seats = self.seats.lock().unwrap_or_else(|e| e.into_inner()).1.clone();
         Ok(seats.acquire_owned().await?)
     }
 
@@ -970,7 +971,7 @@ impl Core {
                 if woke {
                     Outcome::Done { output: json!({}), artifact: None, failed: None }
                 } else {
-                    Outcome::Sleep { seconds: d.num_seconds() as u64, reason: String::new() }
+                    Outcome::Sleep(Waiting { seconds: d.num_seconds() as u64, ..Default::default() })
                 }
             }
             _ => self.extension_step(run, snap, st, step, ctx, sr, token).await?,
@@ -990,7 +991,7 @@ impl Core {
                 }
                 git::commit_all(w.as_ref(), &format!("{}\n\nWeir run {id}, step {}", step.title(), step.id))?;
             }
-            Outcome::Sleep { .. } => {}
+            Outcome::Sleep(_) => {}
             _ => {
                 if !start.is_empty() {
                     git::reset(w.as_ref(), &start)?
@@ -1162,8 +1163,8 @@ impl Core {
         Ok(Outcome::Done { output: json!({"code": code, "body": body}), artifact: None, failed })
     }
 
-    #[allow(clippy::too_many_arguments)] // one step of one run, with everything it needs
-    /// The commit a person approved last, unless code was written after that.
+    /// The commit a person approved last. None when nobody was asked about the code as it is now: whether it needs that is
+    /// for the pipeline to say.
     fn approved(&self, run: i64) -> Result<Value> {
         let row = self.db.row(
             "SELECT json_extract(a.output, '$.sha') AS sha FROM step_runs a WHERE a.run_id = ?1 AND a.stale = 0 \
@@ -1206,10 +1207,7 @@ impl Core {
             Ok(r) => r,
             Err(why) => return Ok(Outcome::Failed(why.to_string())),
         };
-        let attempt = self
-            .db
-            .row("SELECT attempt FROM step_runs WHERE id = ?1", [sr])?
-            .map_or(json!(1), |s| s["attempt"].clone());
+        let own = self.db.row("SELECT attempt, started_at FROM step_runs WHERE id = ?1", [sr])?.unwrap_or_default();
         // The same key until the step has once succeeded, so that the other side can tell a repeat from new work.
         let turn = self
             .db
@@ -1227,7 +1225,8 @@ impl Core {
             "context": {
                 "run_id": id,
                 "step_id": step.id,
-                "attempt": attempt,
+                "attempt": own["attempt"],
+                "waited": since(&own["started_at"]),
                 "idempotency_key": format!("weir-{id}-{}-{turn}", step.id),
             },
             "run": {
@@ -1263,9 +1262,8 @@ impl Core {
             )
             .await
             {
-                Ok(r) if r.wait.is_some() => {
-                    let (seconds, reason) = r.wait.unwrap();
-                    return Ok(Outcome::Sleep { seconds, reason: hide.text(&reason) });
+                Ok(ext::Reply { wait: Some(w), .. }) => {
+                    return Ok(Outcome::Sleep(Waiting { reason: hide.text(&w.reason), ..w }));
                 }
                 Ok(r) => {
                     let mut v = hide.value(&r.result);
@@ -1430,6 +1428,7 @@ impl Core {
         let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
         let (observe, effect) = (step.mode == Some(Mode::Observe), self.changes_outside(snap, step));
         let mut told: Option<(i64, &str)> = None;
+        let mut held = false;
         let more = self.db.tx(|t| {
             let close = |status: &str, output: Option<&Value>, error: Option<&str>| {
                 t.execute(
@@ -1450,12 +1449,18 @@ impl Core {
             }
             match out {
                 Outcome::Cancelled => unreachable!("dealt with above"),
-                Outcome::Sleep { seconds, reason } => {
+                Outcome::Sleep(Waiting { seconds, reason, person }) => {
+                    let was = row(t, "SELECT output, started_at FROM step_runs WHERE id = ?1", params![sr])?;
+                    let was = was.unwrap_or_default();
+                    // Once, when somebody has to do something elsewhere, or when it takes so long that something is wrong.
+                    let told = was["output"]["told"] == true;
+                    let tell = !told && !reason.is_empty() && (person || since(&was["started_at"]) > 2 * 60 * 60);
+                    held = tell;
                     t.execute(
                         "UPDATE step_runs SET status = 'sleeping', output = ?2, wake_at = ?3 WHERE id = ?1",
                         params![
                             sr,
-                            json!({"slept": true, "reason": reason}).to_string(),
+                            json!({"slept": true, "reason": reason, "told": told || tell}).to_string(),
                             after(chrono::Duration::seconds(seconds as i64))
                         ],
                     )?;
@@ -1540,6 +1545,9 @@ impl Core {
         if let Some((w, what)) = told {
             self.asked(&run["title"], id, w, what)
         }
+        if held {
+            self.notify("waiting", &run["title"], id, None, "outside")
+        }
         self.say(json!({"type": "run", "run": id}));
         // The change turned out bigger than the plan said: the steps that were left out run now.
         if more && step.writes_code() {
@@ -1598,6 +1606,12 @@ fn branch_of(run: &Value) -> String {
         "" => git::branch(run["id"].as_i64().unwrap_or(0), own("title"), own("created_at")),
         name => name.into(),
     }
+}
+
+/// Seconds since a time in the record.
+fn since(at: &Value) -> i64 {
+    let then = at.as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+    then.map_or(0, |t| (chrono::Utc::now() - t.to_utc()).num_seconds().max(0))
 }
 
 /// Work that keeps a thread busy for long, such as a checkout of a large repository. The others go on beside it.
@@ -1714,7 +1728,7 @@ fn failed_step(
         *used += 1;
         let to = f.back_to.clone().unwrap_or_else(|| step.id.clone());
         let b = snap.pipeline.steps.iter().position(|s| s.id == to).context("`back_to` names a missing step")?;
-        st.feedback.entry(to).or_default().push(format!("{} ({}):\n{message}", step.title(), step.id));
+        st.feedback.entry(to).or_default().push(prompt::sent_back(step, &message));
         stale(t, id, &snap.pipeline.steps[b..=idx])?;
         // Those from there on come in their own order again.
         st.caught.retain(|c| snap.pipeline.steps[..b].iter().any(|s| &s.id == c));

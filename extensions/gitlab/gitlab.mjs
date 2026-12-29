@@ -1,5 +1,5 @@
 // What this extension asks of GitLab: https://docs.gitlab.com/api/
-import { command, http } from "./weir.mjs";
+import { command, ending, http } from "./weir.mjs";
 
 /** Signed in to the GitLab in the settings, whichever that is. */
 export function connect({ settings, secrets }) {
@@ -37,15 +37,19 @@ function read(address = "") {
     /^\w+:\/\/(?:[^@/]*@)?([^/:]+)(?::\d+)?\/(.+)$/.exec(address) ?? /^(?:[^@/]*@)?([^/:]+):(.+)$/.exec(address) ?? [];
   return { server: server?.toLowerCase(), path: path?.replace(/\/+$/, "").replace(/\.git$/, "") };
 }
+/** `git@work-gitlab:a/b` can be a name that only the SSH settings of this person know. */
+const known = async (server) =>
+  /^hostname (.+)$/m.exec(await command("ssh", ["-G", "--", server]).catch(() => ""))?.[1].toLowerCase();
 
 /** The project that a checkout was cloned from. */
 export async function project(ask, settings, dir) {
-  const { server, path } = read(await command("git", ["remote", "get-url", "origin"], { cwd: dir }));
+  const origin = await command("git", ["remote", "get-url", "origin"], { cwd: dir }),
+    { server, path } = read(origin);
   if (!path) throw new Error("the `origin` of this repository is no address on a server");
-  // GitLab may live in a folder of its server.
+  // GitLab may live in a folder of its web server. Over SSH that folder is not there.
   const { hostname, pathname } = new URL(settings.url),
     below = `${pathname.replace(/^\/|\/$/g, "")}/`;
-  const name = path.startsWith(below) ? path.slice(below.length) : path;
+  const name = /^https?:/.test(origin) && path.startsWith(below) ? path.slice(below.length) : path;
   const found = await ask(`/projects/${encodeURIComponent(name)}`).catch((error) => {
     if (error.status === 404)
       error.message = `the GitLab at ${hostname} has no project ${name}, or GITLAB_TOKEN may not see it`;
@@ -53,16 +57,16 @@ export async function project(ask, settings, dir) {
   });
   // The same name on another server is another project.
   const theirs = [hostname, read(found.http_url_to_repo).server, read(found.ssh_url_to_repo).server];
-  if (!theirs.includes(server))
+  if (!theirs.includes(server) && !theirs.includes(await known(server)))
     throw new Error(`this repository is at ${server}, and the GitLab in the settings is ${hostname}`);
   return found;
 }
 
-/** The newest merge request of a branch, with everything there is to know about it. */
-export async function newest(ask, { id }, branch) {
+/** The newest merge request of a run, with everything there is to know about it. */
+export async function newest(ask, { id }, { branch, base }) {
   const list = await ask(`/projects/${id}/merge_requests?state=all&source_branch=${encodeURIComponent(branch)}`);
-  // Somebody else's fork can have a branch of the same name.
-  const mr = list.find((m) => m.source_project_id === id);
+  // Somebody else's fork can have a branch of the same name, and somebody can want this one in another place as well.
+  const mr = list.find((m) => m.source_project_id === id && m.target_branch === base);
   return mr && ask(`/projects/${id}/merge_requests/${mr.iid}`);
 }
 
@@ -76,12 +80,13 @@ export async function pipeline(ask, { id }, mr) {
   return commit.parent_ids.includes(mr.sha) ? now : undefined;
 }
 
-/** The end of what a job printed, without colours: enough to see what is wrong with the code. */
+/** The end of what a job printed. */
 export async function printed(ask, { id }, job) {
   const log = await ask(`/projects/${id}/jobs/${job.id}/trace`, { headers: { accept: "*/*" } }).catch(() => "");
-  const plain = String(log)
-    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
-    .replace(/section_(start|end):\d+:\S+/g, "")
-    .replace(/.*\r(?!\n)/g, "");
-  return plain.trim().split("\n").slice(-40).join("\n");
+  // GitLab marks where a part of the log begins and ends.
+  return ending(
+    String(log)
+      .slice(-65_536)
+      .replace(/section_(?:start|end):[^\r\n]*\r?/g, ""),
+  );
 }

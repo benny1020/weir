@@ -78,8 +78,21 @@ pub fn values(m: &Manifest, settings: &Settings) -> Obj {
         .collect()
 }
 
+/// Whether the secrets of an extension may go to the address in its settings. Inside of a company that can be one
+/// without https, when a person has said that this is all right. The file can come from somebody else through Git, so it
+/// is looked at each time and not only when it is saved.
+pub fn may_go(url: &str, plain: bool) -> anyhow::Result<()> {
+    let at = address::read(url).map_err(anyhow::Error::msg)?;
+    if !at.encrypted && !at.here() && !plain {
+        anyhow::bail!("what is sent to {} can be read on the way. Use https://, or say that this is all right", at.at)
+    }
+    Ok(())
+}
+/// What a person has said about that, beside the address.
+pub const PLAIN: &str = "plain";
+
 /// The host of a repository: the one it names, or else the one its `origin` is at. That is the extension with this
-/// address in its settings, or whose name is in the name of the server: `gitlab.example.com` is a GitLab.
+/// address in its settings, or whose name is a part of the name of the server: `gitlab.example.com` is a GitLab.
 pub fn of<'a>(repo: &Repository, all: &'a [Extension], settings: &Settings) -> Option<&'a Extension> {
     let mut hosts = all.iter().filter(|x| is_one(&x.manifest));
     if !repo.host.is_empty() {
@@ -93,8 +106,9 @@ pub fn of<'a>(repo: &Repository, all: &'a [Extension], settings: &Settings) -> O
     };
     let known: Vec<_> = hosts.collect();
     known.iter().find(|x| own(x)).copied().or_else(|| {
-        let named = known.iter().filter(|x| server.contains(&x.manifest.name));
-        named.max_by_key(|x| x.manifest.name.len()).copied()
+        let mut named = known.iter().filter(|x| server.split('.').any(|part| part == x.manifest.name));
+        // When two of them could be meant, a person chooses.
+        named.next().filter(|_| named.next().is_none()).copied()
     })
 }
 
@@ -132,6 +146,9 @@ mod tests {
             ("ssh://git@gitlab.example.com:2222/team/shop.git", Some("gitlab")),
             ("https://code.example.com/team/shop.git", None),
             ("/srv/github.com/shop.git", None),
+            ("https://mygitlab.example.com/team/shop.git", None),
+            // It could be either.
+            ("https://git.github.example.com/team/shop.git", None),
         ] {
             assert_eq!(at(origin, &repo, &settings).as_deref(), want, "{origin}");
         }

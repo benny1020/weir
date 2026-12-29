@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -80,14 +80,10 @@ impl Core {
             if v.is_null() || v == "" || *v == f.default {
                 continue;
             }
-            // Its secrets go there. Inside of a company that can be a place without https, if a person says so.
             if k == "url" {
-                let at = address::read(v.as_str().unwrap_or("")).map_err(anyhow::Error::msg)?;
-                if !at.encrypted && !at.here() && !p.b("plain") {
-                    bail!(
-                        "what is sent to {} can be read on the way. Use https://, or say that this is all right",
-                        at.at
-                    )
+                host::may_go(v.as_str().unwrap_or(""), p.b(host::PLAIN))?;
+                if host::may_go(v.as_str().unwrap_or(""), false).is_err() {
+                    values.insert(host::PLAIN.into(), true.into());
                 }
             }
             values.insert(k.clone(), v.clone());

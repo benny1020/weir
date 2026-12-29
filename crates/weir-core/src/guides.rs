@@ -7,11 +7,16 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::git;
+use crate::prompt;
 
 /// Where Claude Code and Codex look for them in the first folder.
 const FIRST: [&str; 3] = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"];
 /// A file can bring in others, as deep as Claude Code follows them.
 const HOPS: usize = 4;
+/// How much of all of them an agent is told. Its tool takes no more than about four times that at the start.
+const MOST: usize = 200_000;
+/// How much of one.
+const EACH: usize = 60_000;
 
 pub struct Guides {
     /// Files with their text, those that they bring in as well.
@@ -34,6 +39,10 @@ pub fn of(repo: &Path, base: &str) -> Guides {
                 continue;
             }
             let Some(text) = git::show(repo, base, &file) else { continue };
+            let text = prompt::cut(&text, EACH);
+            if found.read.iter().map(|(_, t)| t.len()).sum::<usize>() + text.len() > MOST {
+                continue;
+            }
             next.extend(brought(&file, &text).into_iter().filter(|f| files.contains(f.as_str())));
             found.read.push((file, text))
         }

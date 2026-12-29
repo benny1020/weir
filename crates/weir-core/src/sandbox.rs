@@ -48,10 +48,14 @@ impl Room {
     pub fn path(&self) -> PathBuf {
         PathBuf::from(format!("{}{}", self.front.display(), self.run))
     }
-    /// Makes it, for this user alone.
+    /// Makes it, for this user alone. A link in its place would lead what the tools of an agent write to somewhere else.
     pub fn open(self) -> Self {
         use std::os::unix::fs::DirBuilderExt;
-        let _ = std::fs::DirBuilder::new().mode(0o700).create(self.path());
+        let at = self.path();
+        if std::fs::symlink_metadata(&at).is_ok_and(|m| !m.is_dir()) {
+            let _ = std::fs::remove_file(&at);
+        }
+        let _ = std::fs::DirBuilder::new().mode(0o700).create(&at);
         self
     }
     pub fn clear(&self) {
@@ -61,7 +65,7 @@ impl Room {
     pub fn env(&self) -> [(String, String); 2] {
         [("TMPDIR".into(), self.path().to_string_lossy().into_owned()), ("WEIR_RUN".into(), self.run.to_string())]
     }
-    /// Seatbelt rules: nothing of the other runs, and all of this one.
+    /// Seatbelt rules: nothing of the other runs, and all that is in this one. The folder itself stays where it is.
     fn rules(&self) -> Result<String> {
         let own = quoted(&self.path()).context("the sandbox has no way to name the folder for passing things")?;
         let front = quoted(&self.front).context("the sandbox has no way to name the folder for passing things")?;
@@ -71,7 +75,8 @@ impl Room {
             .map(|c| if c.is_ascii_alphanumeric() || c == '/' { c.into() } else { format!("[{c}]") })
             .collect();
         Ok(format!(
-            "(deny file-read* file-write* (regex #\"^{front}\"))\n(allow file-read* file-write* (subpath {own}))\n"
+            "(deny file-read* file-write* (regex #\"^{front}\"))\n(allow file-read* file-write* (subpath {own}))\n\
+             (deny file-write-create file-write-unlink (literal {own}))\n"
         ))
     }
 }
@@ -479,6 +484,13 @@ mod tests {
             assert_ne!(sh(&two, &script).await.0, End::Exit(0), "{script}");
         }
         assert_eq!(sh(&two, &format!("echo mine > {}/a", at(&other))).await.0, End::Exit(0));
+        for script in ["rm -rf $R; test ! -e $R", "mv $R/ $R.old", "rm -r $R; ln -s /private/tmp $R; test -L $R"] {
+            let script = script.replace("$R", &at(&own));
+            assert_ne!(sh(&one, &script).await.0, End::Exit(0), "{script}");
+        }
+        std::fs::remove_dir_all(&own).unwrap();
+        std::os::unix::fs::symlink(d.path(), &own).unwrap();
+        assert!(!own.is_symlink() || std::fs::symlink_metadata(Room::of(d.path(), 1).open().path()).unwrap().is_dir());
         // Two Weirs on one computer both have a run 1.
         assert_ne!(Room::of(Path::new("/another"), 1).path(), own);
         one.room.unwrap().clear();

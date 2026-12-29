@@ -59,7 +59,9 @@ listen((e) => {
   const n = new Notification(e.title, {
     body:
       e.kind === "waiting"
-        ? t("결정을 기다립니다", "Waiting for you")
+        ? e.wait
+          ? t("결정을 기다립니다", "Waiting for you")
+          : t("다른 곳에서 할 일을 기다립니다", "Waits for something elsewhere")
         : e.kind === "failed"
           ? t("실패했습니다", "Failed")
           : t("끝났습니다", "Finished"),

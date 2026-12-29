@@ -27,7 +27,8 @@
         "draft": false,
         "title": "Add a reason",
         "detailed_merge_status": "mergeable",
-        "updated_at": "2026-01-01T00:00:00Z"
+        "updated_at": "2026-01-01T00:00:00Z",
+        "target_branch": "main"
       }
     ],
     "GET /api/v4/projects/9/merge_requests/7": {
@@ -39,7 +40,8 @@
       "draft": false,
       "title": "Add a reason",
       "detailed_merge_status": "not_approved",
-      "updated_at": "2026-01-01T00:00:00Z"
+      "updated_at": "2026-01-01T00:00:00Z",
+      "target_branch": "main"
     }
   },
   "wait": "approval on GitLab"

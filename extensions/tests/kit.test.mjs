@@ -28,7 +28,7 @@ start({ steps: { ask } });`,
 class Ask(Step):
     def run(self, call):
         if call.config.get("line"):
-            return {"output": command(*call.config["line"])}
+            return {"output": command(call.config["line"][0], call.config["line"][1:])}
         return {"output": http(call.config["url"], json=call.config.get("json"), headers={"x-token": call.secrets["T"]})}
 start(steps={"ask": Ask()})`,
   ],

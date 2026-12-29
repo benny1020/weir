@@ -36,6 +36,7 @@ test("a GitLab of one's own is connected from the page of a repository", async (
     await p.getByText("team/shop에 MR을 만듭니다").waitFor();
     assert.ok((await gitlab()).secrets[0].saved);
     assert.equal((await gitlab()).values.url, "https://code.example.com");
+    await w.button("저장됨", { exact: true }).waitFor();
     // By now the address alone says which it is.
     assert.equal((await call("repositories.get", { id: "shop" })).hosts.found, "gitlab");
 

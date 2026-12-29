@@ -100,7 +100,7 @@ export async function gitlab(dir, repo, { change = (mr) => mr } = {}) {
       const status = Number(which) <= state.red ? "failed" : "success";
       return [200, [{ id: 1, name: "build", status, web_url: `${address}/jobs/1` }]];
     }
-    if (what === "jobs") return [200, "\x1b[31mexpected 3, got 4\x1b[0m"];
+    if (what === "jobs") return [200, state.log ?? "\x1b[31mexpected 3, got 4\x1b[0m"];
     if (what !== "merge_requests") return [404, { message: "404 Not Found" }];
     if (method === "GET" && !which)
       return [200, state.mrs.filter((m) => m.source_branch === query.get("source_branch")).toReversed()];
@@ -123,6 +123,7 @@ export async function gitlab(dir, repo, { change = (mr) => mr } = {}) {
   /** As with "Squash commits" and "Delete source branch". */
   function merge(mr, { sha, squash }) {
     const now = shown(mr);
+    if (state.refuse) return [state.refuse, { message: "it cannot be merged" }];
     if (sha !== now.sha) return [409, { message: "SHA does not match HEAD of source branch" }];
     if (now.detailed_merge_status !== "mergeable") return [405, { message: "405 Method Not Allowed" }];
     const who = ["-c", "user.name=gitlab", "-c", "user.email=noreply@example.com"],

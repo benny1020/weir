@@ -84,6 +84,15 @@ test("only the approved commit is merged", () => {
   assert.match(moved.error.message, /not approved/);
   assert.ok(!moved.asked.some((a) => a.startsWith("pr merge")));
 });
+test("one that was merged with other commits is no success", () => {
+  const list = { "pr list": [{ ...PR, state: "MERGED" }] };
+  assert.equal(ask("run:merge", list, { run: { approved: "aaa" } }).result.output.merged, true);
+  assert.match(ask("run:merge", list, { run: { approved: "bbb" } }).error.message, /merged with commits/);
+});
+test("only a pull request into the base branch is this run's", () => {
+  const { asked } = ask("run:checks", checks([ok]), { run: { base: "main" } });
+  assert.ok(asked[0].includes("--head weir/1 --base main"), asked[0]);
+});
 test("an issue has the same id however often it is edited", () => {
   const config = { repo: "a/b", label: "weir" };
   const seen = ["first", "edited"].map((title) => {

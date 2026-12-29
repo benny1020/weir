@@ -12,6 +12,7 @@ Raise an exception to fail, or `Retry("...")` when trying again may help.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -26,10 +27,13 @@ class Retry(Exception):
 
 
 class Wait:
-    """The outside is not ready yet. Weir calls again after this many seconds."""
+    """The outside is not ready yet. Weir calls again after this many seconds.
 
-    def __init__(self, seconds, reason=""):
-        self.seconds, self.reason = seconds, reason
+    With `person` it goes on only when somebody does something elsewhere, so people are told.
+    """
+
+    def __init__(self, seconds, reason="", person=False):
+        self.seconds, self.reason, self.person = seconds, reason, person
 
 
 class Call:
@@ -57,6 +61,8 @@ class Call:
 
     def emit(self, event_id, data=None):
         """One id starts one run, once. Emit everything there is: Weir remembers what it has seen."""
+        if isinstance(event_id, dict):  # written the way it is in JavaScript
+            event_id, data = event_id.get("id"), event_id.get("data")
         if not event_id:
             raise ValueError("an event needs an id that is the same every time")
         self._send({"emit": {"id": str(event_id), "data": data or {}}})
@@ -76,6 +82,22 @@ class Step(ABC):
     @abstractmethod
     def run(self, call):
         """Gives back `{"output": {...}}`, or a `Wait`."""
+
+
+class Host(ABC):
+    """A place that keeps code, such as GitHub or GitLab, for an extension with `provides: [host]`."""
+
+    @abstractmethod
+    def pr(self, call):
+        """Pushes `call.run["branch"]` and opens a pull request into `base`, or updates the one that is there."""
+
+    @abstractmethod
+    def checks(self, call):
+        """Gives back a `Wait` until every check of the newest commit has passed, and raises when one has failed."""
+
+    @abstractmethod
+    def merge(self, call):
+        """Merges what was approved, or else `sha`, into `base`, and no other commit."""
 
 
 class Notifier(ABC):
@@ -99,7 +121,7 @@ _trusted = None  # the address in the settings: the person who filled it in may 
 _example = None  # while `weir ext check` looks at an example input, answers of services and programs come from there
 
 
-def start(triggers=None, steps=None, notifiers=None, runners=None):
+def start(triggers=None, steps=None, notifiers=None, runners=None, host=None):
     """Hands each call of Weir to its part."""
     global _trusted, _example
     out, sys.stdout = sys.stdout, sys.stderr  # a stray print() becomes a log line, not an answer
@@ -114,6 +136,11 @@ def start(triggers=None, steps=None, notifiers=None, runners=None):
             if not isinstance(part, kind):
                 raise TypeError(f"{name} has to be a {kind.__name__}")
             answers[f"{call_name}:{name}"] = getattr(part, method)
+
+    if host is not None:
+        if not isinstance(host, Host):
+            raise TypeError("host has to be a Host")
+        answers.update({f"run:{name}": getattr(host, name) for name in ("pr", "checks", "merge")})
 
     def send(message):
         out.write(json.dumps(message, ensure_ascii=False) + "\n")
@@ -134,7 +161,7 @@ def start(triggers=None, steps=None, notifiers=None, runners=None):
         _trusted, _example = call.settings.get("url"), asked["params"].get("example")
         result = answer(call)
         if isinstance(result, Wait):
-            send({"id": asked["id"], "wait": {"seconds": result.seconds, "reason": result.reason}})
+            send({"id": asked["id"], "wait": vars(result)})
         else:
             send({"id": asked["id"], "result": result or {}})
     except Exception as error:  # noqa: BLE001 - every failure has to reach the person
@@ -214,18 +241,23 @@ def _answered(method, to):
     return said
 
 
-def command(*args, cwd=None):
+def command(name, args, cwd=None, input="", env=None):
     """Runs a program without a shell, so that a title cannot become a command, and gives back what it printed."""
     if _example is not None:
-        line, answers = " ".join(args), _example.get("commands", {})
+        line, answers = " ".join([name, *args]), _example.get("commands", {})
         known = sorted((c for c in answers if line.startswith(c)), key=len)
         if not known:
             raise ValueError(f'the example has no answer for "{line}"')
         return answers[known[-1]]
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    done = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    around = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}
+    try:
+        done = subprocess.run([name, *args], cwd=cwd, env=around, capture_output=True, text=True, input=input)
+    except FileNotFoundError:
+        raise ValueError(f"{name} is not installed") from None
     if done.returncode:
-        raise ValueError(done.stderr.strip() or f"{args[0]} ended with code {done.returncode}")
+        text = done.stderr.strip() or f"{name} ended with code {done.returncode}"
+        passing = re.search(r"timeout|timed out|connection|could not resolve|502|503", text, re.I)
+        raise (Retry if passing else ValueError)(text)
     return done.stdout.strip()
 
 
@@ -238,7 +270,30 @@ def push(run):
     ref = f"refs/heads/{run['branch']}"
 
     def git(*args):
-        return command("git", *args, cwd=run["dir"])
+        return command("git", args, cwd=run["dir"])
 
-    lease = "--force-with-lease" if git("ls-remote", "--heads", "--", "origin", ref) else f"--force-with-lease={ref}:"
-    git("-c", "core.hooksPath=/dev/null", "push", lease, "--quiet", "--", "origin", f"HEAD:{ref}")
+    try:
+        there = git("ls-remote", "--heads", "--", "origin", ref)
+        lease = "--force-with-lease" if there else f"--force-with-lease={ref}:"
+        git("-c", "core.hooksPath=/dev/null", "push", lease, "--quiet", "--", "origin", f"HEAD:{ref}")
+    except ValueError as error:
+        if re.search(r"could not read (Username|Password)|Authentication failed|Permission denied \(", str(error), re.I):
+            hint = "Try `git push` in it from a terminal once"
+            raise ValueError(f"git cannot sign in to the server of this repository. {hint}") from None
+        raise
+
+
+_HIDDEN = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+
+
+def ending(log, lines=40):
+    """The end of a log, for a person and for the agent that has to put it right.
+
+    The last lines, none of them endless, and without the signs that move the cursor of a terminal, colour it or hide
+    something.
+    """
+    text = re.sub(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)", "", log[-65536:])
+    text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text)
+    shown = [_HIDDEN.sub("", line.rstrip("\r").split("\r")[-1]) for line in text.split("\n")]
+    shown = [f"{line[:400]}…" if len(line) > 400 else line for line in shown]
+    return "\n".join("\n".join(shown).strip().split("\n")[-lines:])[-8000:]

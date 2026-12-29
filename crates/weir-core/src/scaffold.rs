@@ -43,11 +43,14 @@ run: {run}
 
 {}
 permissions:
-  network: []              # hosts it talks to, shown to whoever installs it
+  network: [{}]              # hosts it talks to, shown to whoever installs it
   secrets: [{}]              # names of saved secrets it needs, such as API_TOKEN
+  commands: [{}]             # programs it runs on this computer
 "#,
         (kind.entry)(),
-        kind.secrets,
+        kind.asks[0],
+        kind.asks[1],
+        kind.asks[2],
     );
     let examples: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_str(kind.examples)?;
     let first = examples.keys().next().and_then(|n| n.split('.').next()).unwrap_or("").to_string();
@@ -83,8 +86,8 @@ struct Template {
     entry: fn() -> String,
     /// Example inputs by the name of their file. `weir ext check` runs them.
     examples: &'static str,
-    /// The secrets it starts out with.
-    secrets: &'static str,
+    /// The places, secrets and programs it starts out with.
+    asks: [&'static str; 3],
     js: &'static str,
     python: &'static str,
     /// Empty when there is none.
@@ -92,11 +95,11 @@ struct Template {
 }
 
 macro_rules! template {
-    ($kind:literal, $entry:expr, $secrets:literal, $shell:expr) => {
+    ($kind:literal, $entry:expr, $asks:expr, $shell:expr) => {
         Template {
             entry: $entry,
             examples: include_str!(concat!("../../../templates/scaffold/", $kind, "/fixture.json")),
-            secrets: $secrets,
+            asks: $asks,
             js: include_str!(concat!("../../../templates/scaffold/", $kind, "/main.mjs")),
             python: include_str!(concat!("../../../templates/scaffold/", $kind, "/main.py")),
             shell: $shell,
@@ -106,7 +109,7 @@ macro_rules! template {
         template!(
             $kind,
             || include_str!(concat!("../../../templates/scaffold/", $kind, "/entry.yml")).into(),
-            "",
+            ["", "", ""],
             include_str!(concat!("../../../templates/scaffold/", $kind, "/main.sh"))
         )
     };
@@ -128,7 +131,7 @@ fn template(kind: &str) -> Result<Template> {
                 let (_, steps) = include_str!("host.yml").split_once("\nsteps:").unwrap_or_default();
                 format!("{}\nsteps:{steps}", include_str!("../../../templates/scaffold/host/entry.yml"))
             },
-            "API_TOKEN",
+            ["\"${{ settings.url }}\"", "API_TOKEN", "git"],
             ""
         ),
         _ => bail!("the kind is one of {}", KINDS.join(", ")),

@@ -295,10 +295,17 @@ impl Workspace {
 
     /// What an extension is called with besides its own part of a pipeline: filled in once, and read as it is now.
     pub fn values(&self, m: &Manifest) -> Result<Obj> {
-        let values = host::values(m, &self.settings()?);
+        let settings = self.settings()?;
+        let values = host::values(m, &settings);
         let empty = |k: &str| values.get(k).is_none_or(|v| v.is_null() || v == "");
         if let Some((k, _)) = m.settings.iter().find(|(k, f)| f.required && f.kind != "secret" && empty(k)) {
             bail!("fill in `{k}` in the settings of the extension `{}` first", m.name)
+        }
+        if let Some(url) = values.get("url").and_then(|u| u.as_str()).filter(|_| !m.permissions.secrets.is_empty()) {
+            let plain = settings.extensions.get(&m.name).is_some_and(|v| v.get(host::PLAIN) == Some(&true.into()));
+            if let Err(why) = host::may_go(url, plain) {
+                bail!("the settings of the extension `{}`: {why}", m.name)
+            }
         }
         Ok(values)
     }

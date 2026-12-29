@@ -155,6 +155,13 @@ async fn go() -> Result<bool> {
                     &flag("kind", "trigger"),
                     &flag("lang", "js"),
                 )?;
+                let ws = Workspace { home: settings_folder(&a)? };
+                if ws.home.join("weir.yml").exists() {
+                    // As with the button in the app: it works in test runs from the first moment.
+                    let mut s = ws.settings()?;
+                    s.develop.push(p.canonicalize()?.to_string_lossy().into_owned());
+                    ws.save_settings(&s)?;
+                }
                 println!("Made {}\nNext: weir ext check {}", p.display(), p.file_name().unwrap().to_string_lossy());
             }
             "check" => {

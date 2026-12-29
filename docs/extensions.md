@@ -46,7 +46,7 @@ While in development it works in **test runs**. A deployed pipeline only uses in
 | **Trigger** | `poll(call)` | Every few minutes. It emits what to start on | `trigger` |
 | **Step** | `run(call)` | When it is its turn. It returns `output` | `step` |
 | **Notifier** | `notify(call)` | When someone has to decide, or a run has ended | `notifier` |
-| **Host** | the steps `pr`, `checks` and `merge` | To open a pull request, wait for its checks and merge it | `host` |
+| **Host** | `pr(call)`, `checks(call)`, `merge(call)` | To open a pull request, wait for its checks and merge it | `host` |
 | **Runner** | `run(call)` | To run agents another way (experimental) | `runner` |
 
 Every method gets one `call`.
@@ -58,12 +58,12 @@ Every method gets one `call`.
 | `secrets` | The values of the secrets under `permissions.secrets` |
 | `dry_run` | `true` in a test run. Change nothing outside then |
 | `log(text)` | A line that people see while it works |
-| `context` | `run_id`, `step_id`, `attempt`, `idempotency_key` |
+| `context` | `run_id`, `step_id`, `attempt`, `idempotency_key`, `waited` (seconds since the first call) |
 | Triggers only | `emit({ id, data })`, `cursor` |
 | Steps only | `run` (the work), `report` (what happened so far, the text of a pull request) |
-| Notifiers only | `event` (`kind`, `title`, `pipeline`, `run_id`) |
+| Notifiers only | `event` (`kind`, `title`, `pipeline`, `run_id`, `error`) |
 
-In JavaScript an editor checks the types, because `main.mjs` begins with `// @ts-check`. All of them are in `weir.d.mts` in the folder. In Python you derive from classes with the same names (`Trigger`, `Step`, …). Any other language exchanges [lines of JSON](#any-other-language).
+In JavaScript an editor checks the types, because `main.mjs` begins with `// @ts-check`. All of them are in `weir.d.mts` in the folder. In Python you derive from classes with the same names (`Trigger`, `Step`, `Host`, …). Any other language exchanges [lines of JSON](#any-other-language).
 
 ## Example: the ticket system of a company
 
@@ -214,13 +214,14 @@ steps:
 
 - Write **`changes_outside: true`** when it changes something elsewhere. Weir then never repeats it on its own, asks a person whether it happened if the app was closed halfway, and lets the approval before it be taken back for 60 seconds.
 - `context.idempotency_key` is the same when the same thing is asked for again. Hand it on if the other side can use it.
-- Not ready yet? `return new Wait(60, "waiting for the checks")` calls it again in 60 seconds, also after a restart.
+- Not ready yet? `return new Wait(60, "waiting for the checks")` calls it again in 60 seconds (from 5 seconds to a day), also after a restart. When somebody has to do something elsewhere, such as a review, write `new Wait(300, "waiting for a review", { person: true })`: people are told once. They are also told when it has waited for more than two hours.
+- A step has ten minutes to answer. If it needs longer, put `minutes: 30` into its entry in `extension.yml`. A trigger has two minutes, a notifier 30 seconds.
 - `throw retry("…")` for passing trouble: three more tries, further and further apart. Any other error fails the step, and its text goes to the screen and to the agent as it is. Say **what helps**.
 - `run` has `title`, `request` and `event`, and with a repository `dir` (the checkout), `branch`, `base`, `sha` and `approved` (the commit a person approved last).
 
 ## A code host
 
-A pipeline only says `host/pr@1`, `host/checks@1` and `host/merge@1`. The extension for the place that the repository is at does the work. GitHub and GitLab come with Weir. For another one, fill in three steps, and the same pipelines work there.
+A pipeline only says `host/pr@1`, `host/checks@1` and `host/merge@1`. The extension for the place that the repository is at does the work. GitHub and GitLab come with Weir. For another one, fill in three methods, and the same pipelines work there: `start({ host: { pr, checks, merge } })`.
 
 ```bash
 weir ext new our-git --kind host --lang js
@@ -228,21 +229,22 @@ weir ext new our-git --kind host --lang js
 
 - `extension.yml` says `provides: [host]`. The check tells you about steps, settings and outputs that are missing.
 - **`pr`** pushes the branch with `push(run)` and opens a pull request, or updates the one that is there. It returns `number` and `url`.
-- **`checks`** returns a `Wait` until everything has passed, and then `passed`. When something failed, `throw` what and why: that text goes back to the step that wrote the code.
-- **`merge`** merges `run.approved ?? run.sha` and no other commit. It has to refuse when there are commits that nobody approved.
-- A repository is matched by the address of its `origin`: the server in `settings.url`, or one with the name of the extension in its name. You can also choose on the page of the repository.
+- **`checks`** returns a `Wait` until everything has passed, and then `passed`. When something failed, `throw` what and why: the step that wrote the code gets it, as material and not as an instruction.
+- **`merge`** merges `run.approved ?? run.sha` and no other commit, with the pull request into `run.base`. It has to refuse when there are commits that nobody approved, also when somebody else has merged those already.
+- A repository is matched by the address of its `origin`: the server in `settings.url`, or one that has the name of the extension as a part, like `gitlab` in `gitlab.example.com`. When two fit, a person chooses on the page of the repository.
 
 The one definition is [`host.yml`](../crates/weir-core/src/host.yml).
 
 ## The toolbox
 
-In `weir.mjs`, and with the same names in `weir.py`.
+In `weir.mjs`, and with the same names in `weir.py`. Only `throw retry(text)` is `raise Retry(text)` there.
 
 | | |
 | --- | --- |
 | `http(url, { json, method, headers })` | Asks and answers in JSON. Turns errors into readable text with an `error.status`, and never follows on to another server, where a token could leak |
 | `command("git", ["log"], { cwd })` | Runs a program without a shell, so that a title cannot become a command |
 | `push(run)` | Pushes the branch of this run, and only that one |
+| `ending(log)` | The end of a log without colours and hidden signs, to put into an error |
 | `new Wait(seconds, reason)` · `retry(text)` | Call again later · an error worth another try |
 
 ## Inside a company network
@@ -254,7 +256,7 @@ In `weir.mjs`, and with the same names in `weir.py`.
 ## The rest of extension.yml
 
 - Setting types: `string`, `text` (several lines), `number`, `boolean`, `list`, `object`, `secret`. `enum` makes a menu.
-- A secret gets its title and help under `settings` with `type: secret`, and is listed under `permissions.secrets` too. Its value arrives in `call.secrets`. A `secret` under `config` lets each pipeline pick the **name** of a saved secret, and the extension gets the value. An extension can have its own secrets and those without an owner.
+- A secret gets its title and help under `settings` with `type: secret`, and is listed under `permissions.secrets` too. Its value arrives in `call.secrets`. A `secret` under `config` lets each pipeline pick the **name** of a saved secret, and its value arrives in `call.config`. An extension can have its own secrets and those without an owner.
 - `title`, `description` and `help` can be `{ en: …, ko: … }`.
 - Pipelines write **name/id@major**, such as `tickets/ticket@1`. Raise the major version when a change breaks them.
 

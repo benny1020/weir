@@ -93,4 +93,4 @@ steps:
 permissions:
   network: ["${{ settings.url }}"]
   secrets: [GITLAB_TOKEN]
-  commands: [git]
+  commands: [git, ssh]

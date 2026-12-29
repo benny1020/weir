@@ -46,7 +46,7 @@ weir ext install tickets
 | **Trigger** | `poll(call)` | 몇 분마다. 시작할 일을 `emit`으로 내보냅니다 | `trigger` |
 | **Step** | `run(call)` | 자기 차례가 됐을 때. `output`을 돌려줍니다 | `step` |
 | **Notifier** | `notify(call)` | 결정할 일이 생기거나 실행이 끝났을 때 | `notifier` |
-| **Host** | `pr`, `checks`, `merge` 스텝 셋 | PR을 만들고, 검사를 기다리고, 병합할 때 | `host` |
+| **Host** | `pr(call)`, `checks(call)`, `merge(call)` | PR을 만들고, 검사를 기다리고, 병합할 때 | `host` |
 | **Runner** | `run(call)` | 에이전트를 다른 방식으로 돌릴 때 (시험 단계) | `runner` |
 
 모든 메서드는 `call` 하나를 받습니다.
@@ -58,12 +58,12 @@ weir ext install tickets
 | `secrets` | `permissions.secrets`에 적은 비밀값의 값 |
 | `dry_run` | 시험 실행이면 `true`. 이때는 밖을 바꾸지 마세요 |
 | `log(글)` | 도는 동안 화면에 보이는 한 줄 |
-| `context` | `run_id`, `step_id`, `attempt`, `idempotency_key` |
+| `context` | `run_id`, `step_id`, `attempt`, `idempotency_key`, `waited`(처음 불린 뒤 지난 초) |
 | 트리거만 | `emit({ id, data })`, `cursor` |
 | 스텝만 | `run`(업무 정보), `report`(지금까지 한 일, PR 본문) |
-| 알림만 | `event` (`kind`, `title`, `pipeline`, `run_id`) |
+| 알림만 | `event` (`kind`, `title`, `pipeline`, `run_id`, `error`) |
 
-JavaScript는 `main.mjs` 맨 위의 `// @ts-check` 덕분에 편집기가 타입을 확인해 줍니다. 전체 타입은 폴더의 `weir.d.mts`에 있습니다. Python은 같은 이름의 클래스(`Trigger`, `Step`, …)를 상속하고, 그 밖의 언어는 [JSON을 한 줄씩](#다른-언어) 주고받으면 됩니다.
+JavaScript는 `main.mjs` 맨 위의 `// @ts-check` 덕분에 편집기가 타입을 확인해 줍니다. 전체 타입은 폴더의 `weir.d.mts`에 있습니다. Python은 같은 이름의 클래스(`Trigger`, `Step`, `Host`, …)를 상속하고, 그 밖의 언어는 [JSON을 한 줄씩](#다른-언어) 주고받으면 됩니다.
 
 ## 예: 사내 티켓 시스템 붙이기
 
@@ -214,13 +214,14 @@ steps:
 
 - 밖을 바꾸면 **`changes_outside: true`**를 적으세요. 자동으로 다시 부르지 않고, 앱이 중간에 꺼졌을 때는 됐는지를 사람에게 묻고, 앞의 승인을 60초 동안 취소할 수 있게 됩니다.
 - `context.idempotency_key`는 같은 일을 다시 부를 때 같은 값입니다. 받는 쪽이 지원하면 중복을 막는 데 쓰세요.
-- 아직 준비가 안 됐으면 `return new Wait(60, "검사가 끝나길 기다림")`. 60초 뒤에 다시 부르고, 앱을 껐다 켜도 이어집니다.
+- 아직 준비가 안 됐으면 `return new Wait(60, "검사가 끝나길 기다림")`. 60초 뒤에 다시 부르고, 앱을 껐다 켜도 이어집니다(5초에서 하루까지). 리뷰처럼 다른 곳에서 사람이 무언가 해야 풀리면 `new Wait(300, "리뷰를 기다림", { person: true })`로 적으세요. 한 번 알려 줍니다. 두 시간 넘게 기다릴 때도 알려 줍니다.
+- 스텝은 10분 안에 답해야 합니다. 더 걸리면 `extension.yml`의 그 항목에 `minutes: 30`을 적으세요. 트리거는 2분, 알림은 30초입니다.
 - 잠깐의 문제면 `throw retry("…")`. 간격을 늘려 가며 세 번까지 다시 부릅니다. 그 밖의 오류는 바로 실패하고, 그 글이 화면과 에이전트에게 그대로 갑니다. **무엇을 하면 되는지**를 적어 주세요.
 - `run`에는 `title`, `request`, `event`가 있고, 레포지토리가 있으면 `dir`(작업 복사본), `branch`, `base`, `sha`, `approved`(사람이 마지막으로 승인한 커밋)가 있습니다.
 
 ## 코드 저장소 붙이기
 
-파이프라인은 `host/pr@1`, `host/checks@1`, `host/merge@1`이라고만 적습니다. 실제 일은 레포지토리가 있는 곳의 확장이 합니다. GitHub와 GitLab이 들어 있고, 사내의 다른 저장소도 스텝 셋을 채우면 같은 파이프라인이 그대로 돕니다.
+파이프라인은 `host/pr@1`, `host/checks@1`, `host/merge@1`이라고만 적습니다. 실제 일은 레포지토리가 있는 곳의 확장이 합니다. GitHub와 GitLab이 들어 있고, 사내의 다른 저장소도 메서드 셋을 채우면 같은 파이프라인이 그대로 돕니다. `start({ host: { pr, checks, merge } })`처럼 넘깁니다.
 
 ```bash
 weir ext new our-git --kind host --lang js
@@ -228,21 +229,22 @@ weir ext new our-git --kind host --lang js
 
 - `extension.yml`에 `provides: [host]`를 적습니다. 빠진 스텝, 설정, 출력이 있으면 점검이 알려 줍니다.
 - **`pr`**: `push(run)`으로 브랜치를 올리고 PR을 엽니다. 이미 있으면 고칩니다. `number`와 `url`을 돌려줍니다.
-- **`checks`**: 다 통과할 때까지 `Wait`를, 통과하면 `passed`를 돌려줍니다. 실패하면 무엇이 왜 실패했는지 `throw`하세요. 그 글을 들고 코드를 쓴 스텝으로 돌아갑니다.
-- **`merge`**: `run.approved ?? run.sha`, 바로 그 커밋만 병합합니다. 사람이 승인한 뒤에 커밋이 더 올라왔으면 거절해야 합니다.
-- 레포지토리는 `origin` 주소를 보고 찾습니다. `settings.url`과 서버가 같거나, 서버 이름에 확장 이름이 들어 있으면 그 확장입니다. 레포지토리 화면에서 직접 고를 수도 있습니다.
+- **`checks`**: 다 통과할 때까지 `Wait`를, 통과하면 `passed`를 돌려줍니다. 실패하면 무엇이 왜 실패했는지 `throw`하세요. 그 글이 지시가 아닌 자료로 코드를 쓴 스텝에 전달됩니다.
+- **`merge`**: `run.approved ?? run.sha`, 바로 그 커밋만, `run.base`로 가는 PR에서만 병합합니다. 사람이 승인한 뒤에 커밋이 더 올라왔으면 거절하고, 이미 다른 커밋으로 병합돼 있으면 오류를 내야 합니다.
+- 레포지토리는 `origin` 주소를 보고 찾습니다. `settings.url`과 서버가 같거나, 서버 이름의 한 부분이 확장 이름이면(`gitlab.example.com`의 `gitlab`) 그 확장입니다. 둘 이상 맞으면 사람이 고릅니다. 레포지토리 화면에서 직접 고를 수도 있습니다.
 
 기준이 되는 규격은 [`host.yml`](../crates/weir-core/src/host.yml) 하나입니다.
 
 ## 도구 상자
 
-`weir.mjs`에 있습니다. Python의 `weir.py`에도 같은 이름으로 있습니다.
+`weir.mjs`에 있습니다. Python의 `weir.py`에도 같은 이름으로 있고, `throw retry(글)`만 `raise Retry(글)`입니다.
 
 | | |
 | --- | --- |
 | `http(url, { json, method, headers })` | JSON을 묻고 받습니다. 오류를 읽을 수 있는 글로 바꾸고 `error.status`를 줍니다. 토큰이 새지 않도록 다른 서버로 넘어가지 않습니다 |
 | `command("git", ["log"], { cwd })` | 프로그램을 돌립니다. 셸을 거치지 않아서 제목이 명령이 될 수 없습니다 |
 | `push(run)` | 이 실행의 브랜치만 안전하게 올립니다 |
+| `ending(로그)` | 로그의 끝부분만, 색과 숨은 글자를 빼고 줍니다. 오류에 붙일 때 쓰세요 |
 | `new Wait(초, 이유)` · `retry(글)` | 나중에 다시 부르기 · 다시 해 볼 만한 오류 |
 
 ## 사내망에서
@@ -254,7 +256,7 @@ weir ext new our-git --kind host --lang js
 ## extension.yml의 나머지
 
 - 설정 타입: `string`, `text`(여러 줄), `number`, `boolean`, `list`, `object`, `secret`. `enum`을 적으면 고르는 칸이 됩니다.
-- 비밀값은 `settings`에 `type: secret`으로 제목과 설명을 달고 `permissions.secrets`에도 적습니다. 값은 `call.secrets`로 옵니다. `config`의 `secret`은 파이프라인마다 저장한 비밀값의 **이름**을 고르게 하고, 확장에는 값을 넘깁니다. 확장은 자기 비밀값과 주인 없는 비밀값만 쓸 수 있습니다.
+- 비밀값은 `settings`에 `type: secret`으로 제목과 설명을 달고 `permissions.secrets`에도 적습니다. 값은 `call.secrets`로 옵니다. `config`의 `secret`은 파이프라인마다 저장한 비밀값의 **이름**을 고르게 하고, 그 값은 `call.config`에 들어 옵니다. 확장은 자기 비밀값과 주인 없는 비밀값만 쓸 수 있습니다.
 - `title`, `description`, `help`는 `{ ko: …, en: … }`로 두 언어를 적을 수 있습니다.
 - 파이프라인에서는 `tickets/ticket@1`처럼 **이름/id@주 버전**으로 씁니다. 쓰는 쪽을 깨는 변경이면 주 버전을 올리세요.
 

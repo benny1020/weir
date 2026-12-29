@@ -138,10 +138,22 @@ async fn an_address_that_can_be_read_along_needs_a_yes() {
     let set = |url: &str, plain: bool| {
         lab.core.call("extensions.settings", json!({"name": "gitlab", "values": {"url": url}, "plain": plain}))
     };
-    let why = set("http://git.example.local", false).await.unwrap_err().to_string();
+    let why = set("http://git.example.com", false).await.unwrap_err().to_string();
     assert!(why.contains("can be read on the way"), "{why}");
-    assert!(set("git.example.local", true).await.is_err());
-    set("http://git.example.local", true).await.unwrap();
+    assert!(set("git.example.com", true).await.is_err());
+    set("http://git.example.com", true).await.unwrap();
+    // The file can come from somebody else, and then nobody here has said yes.
+    lab.core.call("secrets.set", json!({"name": "gitlab/TOKEN", "value": "of-gitlab"})).await.unwrap();
+    lab.core.call("pipelines.deploy", json!({"id": "p"})).await.unwrap();
+    origin(&lab, "git@git.example.com:acme/shop.git");
+    assert_eq!(step(&lab, &begin(&lab).await)["status"], "done");
+    let file = lab.core.ws.home.join("weir.yml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    write(file, &text.lines().filter(|l| !l.contains("plain")).collect::<Vec<_>>().join("\n"));
+    let go = json!({"pipeline": "p", "repository": "shop", "request": "go"});
+    let id = lab.core.call("runs.start", go).await.unwrap()["run"].as_i64().unwrap();
+    let asked = lab.asked(id, "failed").await;
+    assert!(asked["payload"]["message"].as_str().unwrap().contains("can be read on the way"), "{asked:#}");
     set("", false).await.unwrap();
     assert!(lab.core.ws.settings().unwrap().extensions.is_empty(), "what is as it was from the beginning is not kept");
 }

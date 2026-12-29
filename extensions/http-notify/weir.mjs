@@ -10,11 +10,13 @@ import { createInterface } from "node:readline";
 
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
 
-/** The outside is not ready yet. Weir calls again after this many seconds. */
+/**
+ * The outside is not ready yet. Weir calls again after this many seconds. With `person` it goes on only when somebody
+ * does something elsewhere, so people are told.
+ */
 export class Wait {
-  constructor(seconds, reason = "") {
-    this.seconds = seconds;
-    this.reason = reason;
+  constructor(seconds, reason = "", { person = false } = {}) {
+    Object.assign(this, { seconds, reason, person });
   }
 }
 /** An error that is worth another try, such as a dropped connection. */
@@ -27,10 +29,16 @@ const PARTS = {
   notifiers: ["notify", "notify"],
   runners: ["agent", "run"],
 };
+/** The steps of a code host, which are the methods of one part. */
+const HOST = ["pr", "checks", "merge"];
 
 /** Hands each call of Weir to its part. */
 export function start(parts) {
   const answers = new Map();
+  for (const id of parts.host ? HOST : []) {
+    if (typeof parts.host[id] !== "function") throw new Error(`a host needs a method called ${id}`);
+    answers.set(`run:${id}`, (params) => parts.host[id](params));
+  }
   for (const [kind, [call, method]] of Object.entries(PARTS))
     for (const [id, part] of Object.entries(parts[kind] ?? {})) {
       if (typeof part?.[method] !== "function") throw new Error(`${kind}.${id} needs a method called ${method}`);
@@ -60,10 +68,10 @@ export function start(parts) {
         },
         log: (text) => send({ log: String(text) }),
       });
-      if (result instanceof Wait) send({ id, wait: { seconds: result.seconds, reason: result.reason } });
+      if (result instanceof Wait) send({ id, wait: { ...result } });
       else send({ id, result: result ?? {} });
     } catch (error) {
-      send({ id, error: { message: error.message, retry: error.retry === true } });
+      send({ id, error: { message: error?.message ?? String(error), retry: error?.retry === true } });
     }
     process.stdout.write("", () => process.exit(0));
   });
@@ -177,4 +185,21 @@ export async function push({ dir, branch }) {
       throw new Error("git cannot sign in to the server of this repository. Try `git push` in it from a terminal once");
     throw error;
   }
+}
+
+/**
+ * The end of a log, for a person and for the agent that has to put it right: the last lines, none of them endless, and
+ * without the signs that move the cursor of a terminal, colour it or hide something.
+ */
+export function ending(log, lines = 40) {
+  const shown = log
+    .slice(-65_536)
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .split("\n")
+    // What was written over again in one line, such as the bar of a download.
+    .map((l) => l.replace(/\r+$/, "").split("\r").at(-1))
+    .map((l) => l.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, ""))
+    .map((l) => (l.length > 400 ? `${l.slice(0, 400)}…` : l));
+  return shown.join("\n").trim().split("\n").slice(-lines).join("\n").slice(-8_000);
 }

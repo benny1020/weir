@@ -21,10 +21,13 @@ use crate::store::now;
 use crate::triggers::key;
 use crate::ws::{Shelf, Snapshot};
 
-/// Whether a change of low risk can be merged without a person.
+/// Whether a change can be merged without a person who has seen it. An approval of the plan says nothing about the code
+/// that is written after it.
 fn merges_alone(steps: &[Step], all: &[Extension]) -> bool {
     let asks = |s: &Step| s.uses == "core/approval" && s.seats != Some(Seats::Risk) && s.when.is_none();
-    steps.iter().any(|s| host::merges(&s.uses, all)) && !steps.iter().any(asks)
+    let Some(merge) = steps.iter().position(|s| host::merges(&s.uses, all)) else { return false };
+    let coded = steps[..merge].iter().rposition(Step::writes_code).unwrap_or(0);
+    !steps[coded..merge].iter().any(asks)
 }
 
 impl Core {

@@ -30,7 +30,7 @@ async function desk(change) {
   };
   git("checkout", "-q", "-b", "weir/1");
   const about = { title: "Add a reason", branch: "weir/1", base: "main", dir: repo, sha: commit("two\n") };
-  const ask = (method, { config = {}, run = {}, token = TOKEN, settings = hub.settings } = {}) =>
+  const ask = (method, { config = {}, run = {}, token = TOKEN, settings = hub.settings, context = {} } = {}) =>
     new Promise((resolve) => {
       const secrets = token ? { GITLAB_TOKEN: token } : {},
         whole = { none_ok: true, draft: true, method: "squash", ...config };
@@ -40,7 +40,7 @@ async function desk(change) {
         secrets,
         run: { ...about, ...run },
         report: "What was done",
-        context: {},
+        context: { waited: 0, ...context },
       };
       const p = spawn(process.execPath, [main], { stdio: ["pipe", "pipe", "inherit"] });
       let out = "";
@@ -105,6 +105,38 @@ using(
   },
   (mr) => ({ ...mr, updated_at: new Date().toISOString(), head_pipeline: { ...mr.head_pipeline, sha: "old" } }),
 );
+
+using(
+  "a pipeline of an earlier commit does not let the new one through",
+  async ({ ask }) => {
+    await ask("run:pr");
+    const first = await ask("run:checks");
+    assert.match(first.wait?.reason ?? JSON.stringify(first), /for this commit yet/);
+    assert.equal(first.wait.person, false);
+    assert.equal((await ask("run:checks", { context: { waited: 700 } })).wait.person, true);
+  },
+  (mr) => ({ ...mr, head_pipeline: { ...mr.head_pipeline, sha: "old", status: "failed" } }),
+);
+using("a merge that GitLab refuses does not wait for ever", async ({ hub, ask, about }) => {
+  await ask("run:pr");
+  const merge = (waited) => ask("run:merge", { run: { approved: about.sha }, context: { waited } });
+  hub.state.refuse = 405;
+  assert.equal((await merge(0)).wait.seconds, 30);
+  assert.match((await merge(700)).error.message, /refuses to merge/);
+  hub.state.refuse = 422;
+  assert.match((await merge(0)).error.message, /refuses to merge/);
+});
+using("one that was merged with other commits is no success", async ({ hub, ask, about }) => {
+  await ask("run:pr");
+  Object.assign(hub.state.mrs[0], { state: "merged", merged: about.sha });
+  assert.match((await ask("run:merge", { run: { approved: "another" } })).error.message, /merged with commits/);
+  assert.equal((await ask("run:merge", { run: { approved: about.sha } })).result.output.merged, true);
+});
+using("a merge request that was closed is not waited for", async ({ hub, ask }) => {
+  await ask("run:pr");
+  hub.state.mrs[0].state = "closed";
+  assert.match((await ask("run:checks")).error.message, /was closed on GitLab/);
+});
 
 let merged;
 using(

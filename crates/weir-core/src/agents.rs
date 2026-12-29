@@ -288,7 +288,7 @@ impl Core {
             if let Some(b) = base {
                 let guides = guides::of(&crate::sandbox::expand(&r.path), b);
                 for (file, text) in &guides.read {
-                    add("repository", file, &prompt::cut(text, 60_000))
+                    add("repository", file, text)
                 }
                 if !guides.below.is_empty() {
                     add("repository", "Rules of folders", &guides::of_folders(&guides.below))

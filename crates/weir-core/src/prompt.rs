@@ -5,6 +5,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::expr::text;
+use crate::model::Step;
 
 /// For a reviewer that looks again at work it has turned down.
 pub const SENT_BACK: &str = "# What you said when you sent the work back\n\nIt has been worked on since then. Look at \
@@ -131,6 +132,13 @@ pub fn finding(f: &Value) -> String {
         (p, _) => format!(" ({p})"),
     };
     format!("[{}] {}{place}", text(&f["severity"]), text(&f["text"]))
+}
+
+/// What a step found, for the one that has to put it right. An agent words it itself. What a command, a service or the
+/// log of a check has printed can be from anybody, so it is material and has an end.
+pub fn sent_back(step: &Step, message: &str) -> String {
+    let body = if step.is_agent() { message.to_string() } else { material(step.title(), &cut(message, 12_000)) };
+    format!("{} ({}):\n{body}", step.title(), step.id)
 }
 
 pub fn material(name: &str, body: &str) -> String {

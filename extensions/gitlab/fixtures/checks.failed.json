@@ -27,7 +27,8 @@
         "draft": false,
         "title": "Add a reason",
         "detailed_merge_status": "mergeable",
-        "updated_at": "2026-01-01T00:00:00Z"
+        "updated_at": "2026-01-01T00:00:00Z",
+        "target_branch": "main"
       }
     ],
     "GET /api/v4/projects/9/merge_requests/7": {
@@ -46,7 +47,8 @@
         "ref": "weir/1",
         "status": "failed",
         "web_url": "https://gitlab.example.com/p/5"
-      }
+      },
+      "target_branch": "main"
     },
     "GET /api/v4/projects/9/repository/branches/weir%2F1": { "commit": { "id": "aaa" } },
     "GET /api/v4/projects/9/pipelines/5/jobs": [

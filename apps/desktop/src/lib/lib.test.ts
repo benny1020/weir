@@ -178,6 +178,7 @@ it("makes a name for files that people recognise", () => {
 it("puts a rule after the ones that are there", () => {
   expect(withRule("", "Never log a card number")).toBe("- Never log a card number");
   expect(withRule(undefined, " One\n\nTwo ")).toBe("- One\n  Two");
+  expect(withRule("", "Be\u200b kind\u{e0041}\u202e.")).toBe("- Be kind.");
   expect(withRule("Be kind.\n- First\n\n", "Second")).toBe("Be kind.\n- First\n- Second");
 });
 it("knows a rule that is there already", () => {

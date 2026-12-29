@@ -76,8 +76,16 @@ impl std::error::Error for CallError {}
 pub struct Reply {
     pub result: Value,
     pub emits: Vec<Emit>,
-    /// The outside is not ready yet: seconds until the next try, and why.
-    pub wait: Option<(u64, String)>,
+    pub wait: Option<Waiting>,
+}
+/// The outside is not ready yet.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+pub struct Waiting {
+    /// Until the next try.
+    pub seconds: u64,
+    pub reason: String,
+    /// It goes on only when somebody does something elsewhere, such as a review.
+    pub person: bool,
 }
 #[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct Emit {
@@ -163,10 +171,11 @@ pub async fn call(x: &Extension, c: Call<'_>) -> Result<Reply, CallError> {
             }
         } else if msg.get("id") == Some(&json!(1)) && msg.get("wait").is_some_and(Value::is_object) {
             let w = &msg["wait"];
-            waiting = Some((
-                w.get("seconds").and_then(Value::as_u64).unwrap_or(300).clamp(5, 86_400),
-                w.get("reason").and_then(Value::as_str).unwrap_or("").to_string(),
-            ));
+            waiting = Some(Waiting {
+                seconds: w.get("seconds").and_then(Value::as_u64).unwrap_or(300).clamp(5, 86_400),
+                reason: w.get("reason").and_then(Value::as_str).unwrap_or("").to_string(),
+                person: w.get("person") == Some(&json!(true)),
+            });
             return true;
         } else if msg.get("id") == Some(&json!(1)) && (msg.get("result").is_some() || msg.get("error").is_some()) {
             match msg.get("error") {
@@ -322,8 +331,8 @@ pub async fn self_check(dir: &Path) -> Vec<Finding> {
                     (said, _) => said.map_err(|e| e.message)?,
                 };
                 match (&last.wait, fx["wait"].as_str()) {
-                    (Some((_, why)), Some(want)) if why.contains(want) => return Ok("ok".into()),
-                    (Some((_, why)), _) => return Err(format!("it waits: {why}")),
+                    (Some(w), Some(want)) if w.reason.contains(want) => return Ok("ok".into()),
+                    (Some(w), _) => return Err(format!("it waits: {}", w.reason)),
                     (None, Some(want)) => return Err(format!("expected to wait with `{want}`")),
                     _ => {}
                 }
