@@ -6,6 +6,11 @@ use serde_json::Value;
 
 use crate::expr::text;
 
+/// For a reviewer that looks again at work it has turned down.
+pub const SENT_BACK: &str = "# What you said when you sent the work back\n\nIt has been worked on since then. Look at \
+    this first: is each of these dealt with, as far as it still applies? Then look at what has changed. Do not bring up \
+    anything new about code that you had seen and let pass, unless it breaks something.";
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Part {
     pub layer: &'static str,

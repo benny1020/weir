@@ -34,6 +34,12 @@ const PR = "number,url,state,isDraft,headRefOid,mergeStateStatus,reviewDecision"
 const find = async (dir, branch) =>
   JSON.parse(await gh(["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", PR], dir))[0];
 
+/** GitHub starts no checks for such a pull request, so waiting for them would never end. */
+const unlessItConflicts = (pr, base) => {
+  if (pr.mergeStateStatus === "DIRTY")
+    throw new Error(`the pull request conflicts with ${base}. Doing the step that writes the code again brings it in`);
+};
+
 extension({
   async "poll:issue"({ config, emit }) {
     const list = JSON.parse(
@@ -69,18 +75,21 @@ extension({
         },
       };
     log(`Pushing ${r.branch}`);
-    // The branch belongs to this run alone. A rerun may replace what an earlier attempt pushed.
+    // The branch belongs to this run alone. A rerun may replace what an earlier attempt pushed, and nothing else. After
+    // a merge GitHub may have deleted it, and then it has to be still gone.
+    const branch = `refs/heads/${r.branch}`,
+      there = await run("git", ["ls-remote", "--heads", "--", "origin", branch], r.dir);
     await run(
       "git",
       [
         "-c",
         "core.hooksPath=/dev/null",
         "push",
-        "--force-with-lease",
+        there ? "--force-with-lease" : `--force-with-lease=${branch}:`,
         "--quiet",
         "--",
         "origin",
-        `HEAD:refs/heads/${r.branch}`,
+        `HEAD:${branch}`,
       ],
       r.dir,
     );
@@ -122,6 +131,7 @@ extension({
     if (dry_run) return { output: {} };
     const pr = await find(r.dir, r.branch);
     if (!pr) throw new Error("there is no pull request for this branch yet");
+    unlessItConflicts(pr, r.base);
     const { statusCheckRollup: rollup, updatedAt } = JSON.parse(
       await gh(["pr", "view", String(pr.number), "--json", "statusCheckRollup,updatedAt"], r.dir),
     );
@@ -161,6 +171,7 @@ extension({
     if (pr.state === "MERGED") return { output: { merged: true, url: pr.url } };
     if (pr.state !== "OPEN") throw new Error("the pull request was closed on GitHub");
     if (pr.headRefOid !== sha) throw new Error("the pull request has commits that were not approved here");
+    unlessItConflicts(pr, r.base);
     if (pr.isDraft) await gh(["pr", "ready", String(pr.number)], r.dir);
     if (pr.reviewDecision === "REVIEW_REQUIRED") return new Wait(300, "Waiting for a review on GitHub");
     if (pr.reviewDecision === "CHANGES_REQUESTED") throw new Error("a reviewer asked for changes on GitHub");

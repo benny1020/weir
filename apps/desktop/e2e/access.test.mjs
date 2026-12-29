@@ -34,6 +34,7 @@ test("the app's sign-in and an API key are exchanged with one click", async () =
     // Codex is left alone, and an agent can go its own way.
     assert.equal(await p.getByRole("region", { name: "Codex" }).getByRole("radio").first().isChecked(), true);
     await w.go("/agents/developer");
+    await p.getByText("세부 설정").click();
     const choice = p.getByLabel("모델 연결");
     assert.match(await choice.innerText(), /설정대로 \(사내 게이트웨이\)/);
     await choice.selectOption({ label: "앱 로그인" });

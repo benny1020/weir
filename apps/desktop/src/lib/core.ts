@@ -140,6 +140,9 @@ listen((event) => {
   else if (event.type === "all") soon("");
 });
 
+// The files can be changed without the window, by hand or by an agent that was asked to.
+window.addEventListener("focus", () => soon("pipelines.", "agents.", "rules.", "repositories.", "overview"));
+
 export function useCore<T = Json>(method: string | null, params: Json = {}): { data?: T; error?: string } {
   const key = method === null ? null : JSON.stringify([method, params]);
   const subscribe = useCallback(

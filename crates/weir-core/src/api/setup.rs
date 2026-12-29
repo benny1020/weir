@@ -84,10 +84,38 @@ impl Core {
             self.ws.save_standard("development", start.standard)?;
         }
         self.install_bundled()?;
+        self.write_guide()?;
         if self.ws.pipelines().is_empty() {
             self.ready_pipelines(start)?
         }
         self.overview()
+    }
+
+    /// What an agent needs to know that is asked, in this folder, to make a pipeline or another agent. Claude Code and
+    /// Codex read these files on their own. Somebody who has made them their own keeps them.
+    pub(crate) fn write_guide(&self) -> Result<()> {
+        let language = self.ws.settings()?.language;
+        let (guide, format) = if language == "en" {
+            (include_str!("../../../../templates/en/guide.md"), include_str!("../../../../docs/yaml.md"))
+        } else {
+            (include_str!("../../../../templates/ko/guide.md"), include_str!("../../../../docs/yaml.ko.md"))
+        };
+        let mut weir = std::env::current_exe().map_or("weir".into(), |p| format!("\"{}\"", p.display()));
+        if std::env::var_os("HOME").is_none_or(|h| std::path::Path::new(&h).join("Weir") != self.ws.home) {
+            weir += &format!(" --home \"{}\"", self.ws.home.display())
+        }
+        let mark = guide.lines().next().unwrap_or("");
+        for (name, text) in [
+            ("AGENTS.md", format!("{}{format}", guide.replace("{weir}", &weir))),
+            ("CLAUDE.md", format!("{mark}\n@AGENTS.md\n")),
+        ] {
+            let at = self.ws.home.join(name);
+            let now = std::fs::read_to_string(&at).ok();
+            if now.as_ref().is_none_or(|t| t != &text && t.starts_with("<!-- W")) {
+                crate::ws::write(&at, &text)?
+            }
+        }
+        Ok(())
     }
 
     /// Pipelines that work from the first day, for any repository: only the work has to be said.
@@ -101,6 +129,15 @@ impl Core {
     }
 
     pub fn install_bundled(&self) -> Result<()> {
+        // Nearly every start finds them all in place.
+        let there = |name: &str| {
+            let text = EXTENSIONS.iter().find(|(f, _)| *f == format!("{name}/extension.yml")).map_or("", |(_, t)| t);
+            let version = text.lines().find_map(|l| l.strip_prefix("version: ")).unwrap_or("");
+            self.ws.extension_dir(name, version).join("extension.yml").exists()
+        };
+        if ["github", "jira-ticket", "http-notify"].into_iter().all(there) {
+            return Ok(());
+        }
         let tmp = tempdir()?;
         for (f, t) in EXTENSIONS {
             crate::ws::write(&tmp.join(f), t)?;

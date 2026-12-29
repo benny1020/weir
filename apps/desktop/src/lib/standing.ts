@@ -155,13 +155,21 @@ export const waitWord = (w: { kind: string; payload?: any; status?: string }): [
   }
 };
 
-/** After going back: says so when code of the step could not be taken out. */
-export const tellWhatStays = (r?: { stays?: boolean }) =>
-  r?.stays &&
-  toast(
-    t(
-      "앞 스텝이 그 위에서 고쳐서, 이 스텝이 전에 쓴 코드가 일부 남아 있습니다. 모두 버리려면 앞 스텝부터 되돌리세요.",
-      "Some code this step wrote before is still there, because a step in front was changed on top of it. To drop all of it, take the step in front back.",
-    ),
-    "bad",
-  );
+/** After going back: what became of the code, when it is not what one would expect. */
+export function tellAboutCode(r?: { stays?: boolean; merged?: boolean }) {
+  if (r?.merged)
+    toast(
+      t(
+        "이미 병합된 일이라 최신 기준 브랜치에서 이어서 고칩니다. PR은 새로 만듭니다.",
+        "This was merged already, so it goes on from the newest base branch, with a new pull request.",
+      ),
+    );
+  else if (r?.stays)
+    toast(
+      t(
+        "앞 스텝이 그 위에서 고쳐서, 이 스텝이 전에 쓴 코드가 일부 남아 있습니다. 모두 버리려면 앞 스텝부터 되돌리세요.",
+        "Some code this step wrote before is still there, because a step in front was changed on top of it. To drop all of it, take the step in front back.",
+      ),
+      "bad",
+    );
+}

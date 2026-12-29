@@ -391,6 +391,9 @@ impl Core {
             for x in f {
                 out += &format!("\n{x}\n")
             }
+        } else if let Some(m) = mine.filter(|m| m["result"]["verdict"] == "fail") {
+            // Or every round of a review would begin from nothing and find something else.
+            out += &format!("\n\n{}\n\n{}", prompt::SENT_BACK, prompt::artifact("", &m["result"]))
         }
         Ok(out)
     }
@@ -772,6 +775,17 @@ impl Core {
                             break;
                         }
                     }
+                }
+                let open = git::unresolved(&tree);
+                if !open.is_empty()
+                    && s.run["base_sha"]
+                        .as_str()
+                        .is_some_and(|b| look.changed(b).is_ok_and(|all| all.iter().any(|c| open.contains(&c.path))))
+                {
+                    add(
+                        say("충돌이 남지 않음", "No conflict is left"),
+                        Some(format!("Resolve the marks of the conflict in: {}", open.join(", "))),
+                    )
                 }
                 add(
                     say("키나 토큰이 섞이지 않음", "No key or token in the change"),

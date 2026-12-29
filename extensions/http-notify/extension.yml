@@ -2,15 +2,29 @@ api: 1
 name: http-notify
 version: 1.0.0
 title: { en: "Messenger", ko: "메신저" }
-description: { en: "Posts to Slack, Teams, Dooray or anything else with an incoming webhook.", ko: "Slack, Teams, 두레이처럼 수신 웹훅이 있는 곳에 알립니다." }
+description:
+  {
+    en: "Posts to Slack, Teams, Dooray or anything else with an incoming webhook.",
+    ko: "Slack, Teams, 두레이처럼 수신 웹훅이 있는 곳에 알립니다.",
+  }
 run: [node, main.mjs]
 
 notifiers:
   - id: post
     title: { en: "Message to a channel", ko: "채널에 메시지" }
-    description: { en: "Says when someone has to decide, or when a run failed or finished", ko: "결정할 일이 생기거나, 실행이 실패하거나 끝나면 알립니다" }
+    description:
+      {
+        en: "Says when someone has to decide, or when a run failed or finished",
+        ko: "결정할 일이 생기거나, 실행이 실패하거나 끝나면 알립니다",
+      }
     config:
-      url:   { type: secret, title: { en: "Webhook address", ko: "웹훅 주소" }, help: { en: "The name of the saved secret that holds the address", ko: "주소를 저장한 비밀값의 이름" }, required: true }
+      url:
+        {
+          type: secret,
+          title: { en: "Webhook address", ko: "웹훅 주소" },
+          help: { en: "The name of the saved secret that holds the address", ko: "주소를 저장한 비밀값의 이름" },
+          required: true,
+        }
       field: { type: string, title: { en: "Name of the text field", ko: "글을 담는 항목 이름" }, default: text }
 
 permissions:

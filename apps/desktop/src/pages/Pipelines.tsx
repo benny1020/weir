@@ -7,6 +7,7 @@ import { pickWord, t } from "../lib/words";
 import { openUrl } from "../lib/core";
 import { Icon } from "../ui/icons";
 import { PipelineMap, triggerWord } from "../ui/Map";
+import { ByWords } from "../ui/ByWords";
 import { Button, Dialog, Empty, Labelled, Loading, Switch } from "../ui/parts";
 
 export function PipelinesPage() {
@@ -242,6 +243,8 @@ function New({ taken, onClose }: { taken: string[]; onClose: () => void }) {
                 </span>
               </button>
             ))}
+            <span className="grow" />
+            <ByWords />
           </div>
           {x && (
             <div className="grow col" style={{ gap: 14 }}>

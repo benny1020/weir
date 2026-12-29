@@ -65,51 +65,50 @@ pub(super) fn other(e: impl std::fmt::Display) -> Trouble {
     Trouble::Other(e.to_string())
 }
 
-/// The tools only say it in words.
+const SIGN_IN: [&str; 8] = [
+    "failed to authenticate",
+    "invalid api key",
+    "incorrect api key",
+    "not logged in",
+    "please run /login",
+    "authentication_error",
+    "401 unauthorized",
+    "codex login",
+];
+const GONE: [&str; 5] = [
+    "no conversation found",
+    "no rollout found",
+    "thread not found",
+    "session not found",
+    // A conversation from another account, after the way to the model was changed.
+    "invalid_encrypted_content",
+];
+const NO_MODEL: [&str; 5] = ["not supported", "does not exist", "not found", "may not have access", "not available"];
+const QUOTA: [&str; 5] =
+    ["usage limit", "hit your limit", "insufficient_quota", "quota exceeded", "credit balance is too low"];
+const TOO_LONG: [&str; 3] = ["prompt is too long", "context_length_exceeded", "exceeds the context window"];
+const BUDGET: [&str; 2] = ["max_budget", "maximum budget"];
+
+/// The tools only say it in words. `scripts/tools` checks what they really say.
 pub(super) fn classify(message: &str, status: Option<i64>) -> Trouble {
     let m = message.to_lowercase();
-    if matches!(status, Some(401 | 403))
-        || [
-            "failed to authenticate",
-            "invalid api key",
-            "not logged in",
-            "please run /login",
-            "authentication_error",
-            "401 unauthorized",
-            "codex login",
-        ]
-        .iter()
-        .any(|x| m.contains(x))
-    {
-        return Trouble::SignIn(brief(message, 300));
+    let says = |words: &[&str]| words.iter().any(|w| m.contains(w));
+    let short = || brief(message, 300);
+    if matches!(status, Some(401 | 403)) || says(&SIGN_IN) {
+        Trouble::SignIn(short())
+    } else if says(&GONE) {
+        Trouble::SessionGone
+    } else if says(&["model_not_found"]) || (m.contains("model") && says(&NO_MODEL)) {
+        Trouble::Model(short())
+    } else if says(&QUOTA) {
+        Trouble::Quota(short())
+    } else if says(&TOO_LONG) {
+        Trouble::TooLong(short())
+    } else if says(&BUDGET) {
+        Trouble::Budget
+    } else {
+        Trouble::Other(brief(message, 1500))
     }
-    if m.contains("no conversation found")
-        || m.contains("no rollout found")
-        || m.contains("thread not found")
-        || m.contains("session not found")
-        // A conversation from another account, after the way to the model was changed.
-        || m.contains("invalid_encrypted_content")
-    {
-        return Trouble::SessionGone;
-    }
-    if m.contains("model_not_found")
-        || (m.contains("model")
-            && ["not supported", "does not exist", "not found", "may not have access", "not available"]
-                .iter()
-                .any(|x| m.contains(x)))
-    {
-        return Trouble::Model(brief(message, 300));
-    }
-    if m.contains("usage limit") || m.contains("hit your limit") || m.contains("insufficient_quota") {
-        return Trouble::Quota(brief(message, 300));
-    }
-    if ["prompt is too long", "context_length_exceeded", "exceeds the context window"].iter().any(|x| m.contains(x)) {
-        return Trouble::TooLong(brief(message, 300));
-    }
-    if m.contains("max_budget") || m.contains("maximum budget") {
-        return Trouble::Budget;
-    }
-    Trouble::Other(brief(message, 1500))
 }
 
 #[cfg(test)]
@@ -129,6 +128,9 @@ mod tests {
         assert_eq!(classify("No conversation found with session ID: x", None), Trouble::SessionGone);
         let used = "You\u{2019}ve hit your usage limit. Upgrade to Pro or try again at 11:44 AM.";
         assert!(matches!(classify(used, None), Trouble::Quota(m) if m.contains("11:44 AM")));
+        for words in ["Credit balance is too low", "Quota exceeded. Check your plan and billing details."] {
+            assert!(matches!(classify(words, None), Trouble::Quota(_)), "{words}")
+        }
         assert!(matches!(classify("Prompt is too long", None), Trouble::TooLong(_)));
         assert_eq!(classify("error_max_budget_usd ", None), Trouble::Budget);
         assert!(matches!(classify("boom", None), Trouble::Other(_)));

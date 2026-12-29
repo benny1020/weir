@@ -1979,3 +1979,47 @@ input[type="radio"] {
   gap: 8px;
   padding: 0 0 12px 42px;
 }
+
+/* Settings that are rarely needed, folded away with a line on what they say. */
+.more > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 0;
+  cursor: pointer;
+  list-style: none;
+}
+.more > summary::-webkit-details-marker {
+  display: none;
+}
+.more > summary::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: solid var(--ink3);
+  border-width: 0 1.75px 1.75px 0;
+  transform: translateY(-2px) rotate(-45deg);
+  transition: transform 0.15s;
+}
+.more[open] > summary::before {
+  transform: translateY(-3px) rotate(45deg);
+}
+.more > summary b {
+  flex: none;
+  font-weight: 600;
+}
+.chip.pressable {
+  height: 28px;
+  padding: 0 11px;
+}
+.beside {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 18px;
+  width: 264px;
+  padding: 18px;
+  border-left: 1px solid var(--line);
+  background: var(--raise);
+}

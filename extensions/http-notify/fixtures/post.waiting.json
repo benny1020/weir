@@ -1,1 +1,4 @@
-{ "params": { "event": { "kind": "waiting", "title": "Add a reason", "pipeline": "Development" } }, "expect": { "would_send": "Waiting for you: Add a reason (Development)" } }
+{
+  "params": { "event": { "kind": "waiting", "title": "Add a reason", "pipeline": "Development" } },
+  "expect": { "would_send": "Waiting for you: Add a reason (Development)" }
+}

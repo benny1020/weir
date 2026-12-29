@@ -41,6 +41,9 @@ export function Again({
     out = steps
       .slice(i)
       .filter((s) => view.outside.includes(s.id) && ["done", "unclear"].includes(stepStatus(view, s))),
+    wait = view.wait?.kind === "failed" && !view.wait.payload.need && !view.wait.payload.broke ? view.wait : undefined,
+    // Who turned the work down, when that was a later step. Its reasons go back as well.
+    no = how === "start" ? undefined : steps.slice(i + 1).find((s) => s.id === wait?.step),
     names = (list: Step[]) => list.map((s) => s.name || s.id).join(", "),
     agent = steps[i]?.use === "core/agent",
     undone = steps[i]?.writes === "code" && ["failed", "stopped", "unclear"].includes(stepStatus(view, steps[i]));
@@ -91,6 +94,14 @@ export function Again({
       </Labelled>
       <Labelled label={t("이번에는 무엇을 다르게 할까요?", "What should be different this time?")}>
         <textarea rows={start ? 7 : 3} value={note} onChange={(e) => setNote(e.target.value)} />
+        {no && (
+          <small>
+            {t(
+              `"${no.name || no.id}"에서 나온 지적은 함께 전달됩니다. 덧붙일 말만 적으세요.`,
+              `What "${no.name || no.id}" found goes back with it, so add only what is missing.`,
+            )}
+          </small>
+        )}
       </Labelled>
       <div className="col" style={{ gap: 8 }} role="radiogroup" aria-label={t("돌아가는 방법", "How to go back")}>
         {ways.map(([k, name, help]) => (
@@ -116,7 +127,10 @@ export function Again({
                 `이미 밖에 반영된 일은 되돌리지 않습니다: ${names(out)}`,
                 `What already happened outside is not undone: ${names(out)}`,
               )}{" "}
-              {t("이미 병합했다면 새 업무로 시작하는 편이 안전합니다.", "If it was merged, new work is the safer way.")}
+              {t(
+                "병합까지 됐다면 최신 코드에서 이어 고치고 PR을 새로 만듭니다.",
+                "If it was merged, it goes on from the newest code with a new pull request.",
+              )}
             </>
           )}
         </div>

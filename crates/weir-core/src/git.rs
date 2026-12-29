@@ -128,6 +128,33 @@ pub fn reset(dir: &Path, sha: &str) -> Result<()> {
     git(dir, &["clean", "-fdq"]).map(drop)
 }
 
+/// Whether all of `work` is in `base` already, however it got there: merged, squashed or picked.
+pub fn contains(repo: &Path, base: &str, work: &str) -> bool {
+    let both = git(repo, &["merge-tree", "--write-tree", base, work]).ok();
+    let tree = git(repo, &["rev-parse", &format!("{base}^{{tree}}")]).ok();
+    tree.is_some() && both.as_deref().and_then(|t| t.lines().next()) == tree.as_deref()
+}
+
+/// Brings `other` into what is checked out, but only when the two do not go together. Then they are committed with
+/// the marks of the conflict in them, for an agent to resolve. Returns the files they are in.
+pub fn merge_conflict(dir: &Path, other: &str, message: &str) -> Result<Vec<String>> {
+    let _ = git(dir, &["merge", "--no-commit", "--no-ff", "--quiet", other]);
+    let files = git(dir, &["diff", "--name-only", "--diff-filter=U"])?;
+    if files.is_empty() {
+        // GitHub merges those without help.
+        git(dir, &["reset", "--hard", "--quiet"])?;
+        return Ok(vec![]);
+    }
+    commit_all(dir, message)?;
+    Ok(files.lines().map(String::from).collect())
+}
+
+/// Files in a checkout that still have the marks of a conflict in them.
+pub fn unresolved(dir: &Path) -> Vec<String> {
+    let found = git(dir, &["grep", "-l", "--untracked", "-E", "^(<<<<<<<|>>>>>>>) "]).unwrap_or_default();
+    found.lines().map(String::from).collect()
+}
+
 /// Commit everything. Returns the new head, or the old one when nothing changed.
 pub fn commit_all(dir: &Path, message: &str) -> Result<String> {
     git(dir, &["add", "-A"])?;

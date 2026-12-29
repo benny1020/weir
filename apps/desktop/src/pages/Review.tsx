@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { call, go, refresh, useAction, useCore, useKept, useTick } from "../lib/core";
-import { stepStatus, tellWhatStays, waitWord } from "../lib/standing";
+import { stepStatus, tellAboutCode, waitWord } from "../lib/standing";
 import type { Artifact, Json, RunView, Wait } from "../lib/types";
 import { ago, t } from "../lib/words";
 import { Icon } from "../ui/icons";
@@ -175,7 +175,7 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
     answering = view.messages.some((m) => m.status === "pending" && m.step === p.chat_with);
   const decide = (decision: Json) =>
     run(async () => {
-      tellWhatStays(await call("waits.decide", { id: wait.id, decision }));
+      tellAboutCode(await call("waits.decide", { id: wait.id, decision }));
       setDialog("");
       refresh("waits.", "runs.", "overview");
     });
@@ -815,12 +815,12 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
     [busy, run] = useAction();
   const decide = (decision: Json) =>
     run(async () => {
-      tellWhatStays(await call("waits.decide", { id: wait.id, decision }));
+      tellAboutCode(await call("waits.decide", { id: wait.id, decision }));
       refresh("waits.", "runs.", "overview");
     });
   const name = step.name || step.id,
     // The step whose work was turned down.
-    maker = view.pipeline.steps.find((s) => s.id === step.on_fail?.back_to);
+    maker = p.broke ? undefined : view.pipeline.steps.find((s) => s.id === step.on_fail?.back_to);
   const title = {
     question: t(`${name}: 답이 필요합니다`, `${name} needs an answer`),
     failed: t(`${name}에서 멈췄습니다`, `Stuck at ${name}`),
@@ -936,10 +936,17 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
                 <>
                   <Labelled
                     label={t("정해 줄 것이나 전할 말", "What you decide, or want to say")}
-                    help={t(
-                      "뒤의 모든 에이전트가 사람의 결정으로 따릅니다.",
-                      "Every later agent follows it as a person's decision.",
-                    )}
+                    help={
+                      maker
+                        ? t(
+                            "위의 내용은 돌려보낼 때 함께 전달되니 덧붙일 말만 적으세요. 뒤의 모든 에이전트가 사람의 결정으로 따릅니다.",
+                            "What is said above goes back with it, so add only what is missing. Every later agent follows it as a person's decision.",
+                          )
+                        : t(
+                            "뒤의 모든 에이전트가 사람의 결정으로 따릅니다.",
+                            "Every later agent follows it as a person's decision.",
+                          )
+                    }
                   >
                     <textarea
                       rows={3}

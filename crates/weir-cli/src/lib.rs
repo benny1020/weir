@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use weir_core::engine::{Core, Options};
 use weir_core::secrets::{Keychain, Memory, Secrets};
+use weir_core::ws::Workspace;
 use weir_core::{ext, scaffold};
 
 mod serve;
@@ -20,7 +21,7 @@ const HELP: &str = "weir: pipelines of agents that people supervise
                                   make an extension that already works
   weir ext check <folder>         run its example inputs and check the contract
   weir ext install <folder>       copy it into Weir
-  weir check <file.yml>           check a pipeline file and say what is wrong where
+  weir check [file.yml]           check a pipeline or an agent, or all of them, and say what is wrong where
   weir run <pipeline> <request>   put work in the queue
   weir export <pipeline> [--all]  write it to a file, with its agents and rules
   weir import <file> <name>       bring one in as a draft
@@ -66,11 +67,16 @@ fn secrets(data: &Path) -> Arc<dyn Secrets> {
     Arc::new(Keychain { index: data.join("secrets.json") })
 }
 
+fn settings_folder(a: &Args) -> Result<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
+    Ok(a.flags.get("home").map_or_else(|| home.join("Weir"), PathBuf::from))
+}
+
 fn open(a: &Args) -> Result<Arc<Core>> {
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
     let data = a.flags.get("data").map_or_else(|| home.join("Library/Application Support/Weir"), PathBuf::from);
     Core::open(Options {
-        home: a.flags.get("home").map_or_else(|| home.join("Weir"), PathBuf::from),
+        home: settings_folder(a)?,
         secrets: secrets(&data),
         data,
         demo: std::env::var("WEIR_DEMO_SCRIPT")
@@ -101,6 +107,41 @@ pub async fn main() -> i32 {
     }
 }
 
+/// One file, or all of them when none is named. Says what is wrong and where, and whether it can be used like that.
+/// It only reads files: opening the records would make this the program that moves the runs.
+fn check(ws: &Workspace, file: Option<&Path>) -> Result<bool> {
+    let agent = |name: String, text: &str| (name, ws.agent_issues(text));
+    let pipeline = |name: String, text: &str| (name, ws.resolve(text).1);
+    let all = match file {
+        Some(f) => {
+            let (text, name) = (std::fs::read_to_string(f)?, f.display().to_string());
+            let kind = f.canonicalize()?.ancestors().nth(2).and_then(|d| d.file_name()?.to_str().map(String::from));
+            vec![if kind.as_deref() == Some("agents") { agent(name, &text) } else { pipeline(name, &text) }]
+        }
+        None => {
+            let agents = ws.agents().into_iter().map(|(id, versions)| {
+                let v = versions.last().copied().unwrap_or(1);
+                let name = format!("agents/{id}/{v}.yml");
+                agent(name.clone(), &std::fs::read_to_string(ws.home.join(&name)).unwrap_or_default())
+            });
+            let pipelines = ws
+                .pipelines()
+                .into_iter()
+                .map(|id| pipeline(format!("pipelines/{id}.yml"), &ws.pipeline_text(&id).unwrap_or_default()));
+            agents.chain(pipelines).collect()
+        }
+    };
+    for (name, issues) in &all {
+        for i in issues {
+            let line = i.line.map_or(String::new(), |l| format!(", line {l}"));
+            println!("{} {name}{line}: {}", if i.error { "error" } else { "note " }, i.message)
+        }
+    }
+    let wrong = all.iter().flat_map(|(_, i)| i).filter(|i| i.error).count();
+    println!("{} checked, {wrong} to correct", all.len());
+    Ok(wrong == 0)
+}
+
 async fn go() -> Result<bool> {
     let a = Args::read();
     match a.words.first().map(String::as_str) {
@@ -129,22 +170,7 @@ async fn go() -> Result<bool> {
             }
             o => bail!("there is no `weir ext {o}`\n\n{HELP}"),
         },
-        Some("check") => {
-            let text = std::fs::read_to_string(a.word(1, "the file")?)?;
-            let (_, issues) = open(&a)?.ws.resolve(&text);
-            for i in &issues {
-                println!(
-                    "{} {}{}",
-                    if i.error { "error" } else { "note " },
-                    i.line.map_or(String::new(), |l| format!("line {l}: ")),
-                    i.message
-                )
-            }
-            if issues.is_empty() {
-                println!("No problems found")
-            }
-            return Ok(!issues.iter().any(|i| i.error));
-        }
+        Some("check") => return check(&Workspace { home: settings_folder(&a)? }, a.words.get(1).map(Path::new)),
         Some("run") => {
             let core = open(&a)?;
             let r = core

@@ -17,16 +17,22 @@ test("a harness is set in the form, saved as a new version and moved into the pi
     await p.reload();
     await w.go("/agents/developer");
 
-    const harness = p.locator('section[aria-label="하네스"]');
+    // What matters is in sight. The rest is one press away, and a line says what differs from the defaults.
+    const harness = p.getByRole("region", { name: "하네스" });
+    assert.equal(await harness.getByRole("button", { name: "테스트" }).getAttribute("aria-pressed"), "true");
+    assert.equal(await p.getByLabel("바꿀 수 있는 파일 수").count(), 0);
+    await harness.getByRole("button", { name: "다른 명령" }).click();
+    await harness.getByRole("button", { name: "린트" }).click();
+    await p.getByText("세부 설정").click();
+    await p.getByText("추론 높음, 1500줄까지").waitFor();
     const type = async (label, value) => {
-      await harness.getByLabel(label).fill(value);
-      await harness.getByLabel(label).blur();
+      await p.getByLabel(label).fill(value);
+      await p.getByLabel(label).blur();
     };
     await type("이 경로만 바꿀 수 있음", "src/**\ntest/**");
     await type("바꿀 수 있는 파일 수", "12");
     await type("시작하기 전에 돌릴 명령", "npm ci");
-    await harness.getByRole("button", { name: "다른 명령" }).click();
-    await harness.getByRole("button", { name: "위험" }).click();
+    await p.getByRole("button", { name: "위험", exact: true }).click();
     await p.getByRole("radio", { name: "매우 높음" }).or(b("매우 높음")).first().click();
     await b(/v2 저장/).click();
 
@@ -45,7 +51,10 @@ test("a harness is set in the form, saved as a new version and moved into the pi
     assert.deepEqual(agent.harness.before, ["npm ci"]);
     assert.equal(agent.harness.max_files, 12);
     assert.equal(agent.harness.max_rounds, 3, "what was not touched stays");
-    assert.ok(agent.harness.checks.some((c) => c.run === "./scripts/check.sh"));
+    assert.deepEqual(
+      agent.harness.checks.map((c) => c.run),
+      ["${{ repository.commands.test }}", "./scripts/check.sh"],
+    );
     assert.ok(agent.harness.require.includes("risks"));
     assert.equal((await call("agents.get", { id: "developer", version: 1 })).agent.effort, "high");
     assert.deepEqual(w.problems, []);
@@ -69,12 +78,13 @@ test("a new agent gets its own context, tools and MCP server", async () => {
     await p.getByLabel("이름", { exact: true }).last().fill("Glossary");
     await p.getByLabel("내용").fill("An order is never called a purchase.");
     await b("넣기", { exact: true }).click();
+    await p.getByText("세부 설정").click();
     await b("연결", { exact: true }).click();
     await p.getByLabel("이름", { exact: true }).last().fill("jira");
     await p.getByLabel("명령이나 주소").fill("npx -y @company/jira-mcp");
     await p.getByRole("button", { name: "연결", exact: true }).last().click();
-    await p.getByLabel("쓸 수 있는 도구").fill("get_issue");
-    await p.getByLabel("쓸 수 있는 도구").blur();
+    await p.getByLabel(/^쓸 수 있는 도구/).fill("get_issue");
+    await p.getByLabel(/^쓸 수 있는 도구/).blur();
     await b(/v2 저장/).click();
     const { agent } = await until("it is saved", () => call("agents.get", { id: "a11y-reviewer", version: 2 }));
     assert.equal(agent.context[0].text, "An order is never called a purchase.");
@@ -82,6 +92,7 @@ test("a new agent gets its own context, tools and MCP server", async () => {
 
     // The words are in what it will be told.
     await b("저장됨").waitFor();
+    await p.getByText("실제로 전달될 내용").click();
     await p.getByRole("button", { name: /^Glossary/ }).click();
     await p.getByText("An order is never called a purchase.").first().waitFor();
     assert.deepEqual(w.problems, []);

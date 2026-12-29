@@ -567,10 +567,10 @@ impl Core {
             // Nothing has changed, so it stays what it was.
             self.db.exec("UPDATE runs SET status = ?2 WHERE id = ?1", params![run, was["status"].as_str()])?;
         }
-        let stays = r?;
+        let done = r?;
         self.drive(run);
         self.changed(run);
-        Ok(json!({"run": run, "stays": stays}))
+        Ok(done)
     }
 
     /// The commit where nothing of the later steps is left: where the first of them began, as far as that is still in
@@ -596,14 +596,18 @@ impl Core {
         })
     }
 
-    /// Whether code of the step is still there although it was to be taken back.
-    fn go_back(&self, run: i64, from: &str, note: &str, how: Redo) -> Result<bool> {
+    /// `stays`: code of the step is still there although it was to be taken back. `merged`: all of it was in the base
+    /// branch already, so it goes on from there.
+    fn go_back(&self, run: i64, from: &str, note: &str, how: Redo) -> Result<Value> {
         let (r, snap, mut st) = self.run(run)?;
         let i = snap.pipeline.steps.iter().position(|s| s.id == from).context("no such step")?;
         let i = if how == Redo::Start { 0 } else { i };
         let (front, after_it) = snap.pipeline.steps.split_at(i);
         let mut stays = false;
-        if snap.repository.is_some() {
+        let merged = self.merged(&r, &snap)?;
+        if let Some(newest) = &merged {
+            self.renew(&r, &snap, newest)?
+        } else if snap.repository.is_some() {
             self.prepare_tree(&r, &snap, how == Redo::Start)?;
             let (r, ..) = self.run(run)?;
             if let Some(w) = r["worktree"].as_str() {
@@ -619,6 +623,11 @@ impl Core {
                 };
                 if let Some(sha) = sha {
                     git::reset(w.as_ref(), &sha)?
+                }
+                // The base may have been brought in later than that.
+                if let Some(b) = r["base_sha"].as_str().filter(|b| !git::holds(w.as_ref(), b)) {
+                    let fork = git::git(w.as_ref(), &["merge-base", "HEAD", b])?;
+                    self.db.exec("UPDATE runs SET base_sha = ?2 WHERE id = ?1", params![run, fork])?;
                 }
             }
         }
@@ -643,6 +652,16 @@ impl Core {
             st.choices.clear()
         }
         let step = &snap.pipeline.steps[i];
+        // Whoever turned the work down has said why. A person who sends it back does not have to repeat it.
+        let no = self.current_wait(run)?.filter(|w| {
+            let p = &w["payload"];
+            w["kind"] == "failed" && p["need"].is_null() && p["broke"] != true && w["step"] != step.id.as_str()
+        });
+        if let (Some(w), true) = (no, how != Redo::Start) {
+            let who = snap.pipeline.steps.iter().find(|s| w["step"] == s.id.as_str()).map_or("", |s| s.title());
+            let why = format!("{who} ({}):\n{}", text(&w["step"]), text(&w["payload"]["message"]));
+            st.feedback.entry(step.id.clone()).or_default().push(why)
+        }
         st.resume.clear();
         if how == Redo::OnTop {
             // Reviewers of later steps start afresh. Only who does the work remembers it.
@@ -694,7 +713,7 @@ impl Core {
                 .map(drop)
                 .map_err(Into::into)
         })?;
-        Ok(stays)
+        Ok(json!({"run": run, "stays": stays, "merged": merged.is_some()}))
     }
 
     pub fn open_waits(&self) -> Result<Vec<Value>> {

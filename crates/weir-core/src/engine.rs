@@ -160,6 +160,10 @@ impl Core {
         tokio::spawn(write_logs(Arc::downgrade(&core), rx));
         if core.leads() {
             core.recover()?;
+            // This program may be a newer one, or have moved since.
+            if core.ws.home.join("weir.yml").exists() {
+                let _ = core.write_guide().and_then(|_| core.install_bundled());
+            }
         }
         let c = Arc::downgrade(&core);
         tokio::spawn(async move {
@@ -465,6 +469,10 @@ impl Core {
                     if self.unclear(id, step)? {
                         return self.ask_whether_it_went(&run, step);
                     }
+                    if step.writes_code() && step.is_agent() && self.keep_up(&run, &snap, step, &mut st)? {
+                        self.db.tx(|t| save_state(t, id, &st))?;
+                        continue;
+                    }
                     let sr = self.begin(&run, step)?;
                     self.say(json!({"type": "run", "run": id}));
                     let out = self.perform(&run, &snap, &st, step, &ctx, sr, token).await?;
@@ -474,6 +482,36 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// Other people went on while this run was at work. When code is written again and theirs does not go together with
+    /// it, their newest is brought in and the agent is told where to look. An agent cannot do that by itself.
+    fn keep_up(&self, run: &Value, snap: &Snapshot, step: &Step, st: &mut State) -> Result<bool> {
+        let id = run["id"].as_i64().unwrap();
+        let (Some(repo), Some(w), Some(base)) = (&snap.repository, run["worktree"].as_str(), run["base_sha"].as_str())
+        else {
+            return Ok(false);
+        };
+        let before = self.db.row(
+            "SELECT 1 AS yes FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status != 'skipped' LIMIT 1",
+            params![id, step.id],
+        )?;
+        let Ok(newest) = git::base(&crate::sandbox::expand(&repo.path), &repo.base) else { return Ok(false) };
+        if before.is_none() || newest == base || git::holds(w.as_ref(), &newest) {
+            return Ok(false);
+        }
+        let files = git::merge_conflict(w.as_ref(), &newest, &format!("Merge {} into weir run {id}", repo.base))?;
+        if files.is_empty() {
+            return Ok(false);
+        }
+        self.db.exec("UPDATE runs SET base_sha = ?2 WHERE id = ?1", params![id, newest])?;
+        st.feedback.entry(step.id.clone()).or_default().push(format!(
+            "`{}` has moved on, and it conflicts with this change. Both are merged now, with the marks of the conflict \
+             (`<<<<<<<`, `=======`, `>>>>>>>`) in these files. Resolve them so that what both sides wanted holds:\n- {}",
+            repo.base,
+            files.join("\n- ")
+        ));
+        Ok(true)
     }
 
     /// Whether this step was cut off while it was changing something outside, and nobody has said yet how that went.
@@ -534,7 +572,48 @@ impl Core {
                 None => bail!("the work of this run is gone from the repository. Start it over, or as new work"),
             },
         };
-        git::add_worktree(&path, &dir, &branch, &from).map_err(|e| {
+        self.check_out(id, &path, &dir, &branch, &from, &base)
+    }
+
+    /// The newest base branch, when all that this run has done is in it. It goes on from there: its own branch would
+    /// conflict with the very same changes.
+    pub(crate) fn merged(&self, run: &Value, snap: &Snapshot) -> Result<Option<String>> {
+        let (Some(repo), Some(base)) = (&snap.repository, run["base_sha"].as_str()) else { return Ok(None) };
+        let path = crate::sandbox::expand(&repo.path);
+        let (Some(work), Ok(newest)) = (self.work_left(run, &path)?, git::base(&path, &repo.base)) else {
+            return Ok(None);
+        };
+        if work == base || newest == base {
+            return Ok(None);
+        }
+        // Somebody may have changed the same lines since. Then the step that merged it knows better.
+        let said = self.db.row(
+            "SELECT 1 AS yes FROM step_runs m WHERE run_id = ?1 AND json_extract(output, '$.merged') = 1 AND NOT \
+             EXISTS (SELECT 1 FROM step_runs c WHERE c.run_id = m.run_id AND c.id > m.id AND c.start_sha != c.end_sha)",
+            [run["id"].as_i64()],
+        )?;
+        Ok((said.is_some() || git::contains(&path, &newest, &work)).then_some(newest))
+    }
+
+    /// Starts the branch of a run again from another commit.
+    pub(crate) fn renew(&self, run: &Value, snap: &Snapshot, from: &str) -> Result<()> {
+        let Some(repo) = &snap.repository else { return Ok(()) };
+        let (id, path) = (run["id"].as_i64().unwrap(), crate::sandbox::expand(&repo.path));
+        let dir = self.data.join("trees").join(id.to_string());
+        git::remove_worktree(&path, &dir);
+        self.check_out(id, &path, &dir, &git::branch(id, run["title"].as_str().unwrap_or("")), from, from)
+    }
+
+    fn check_out(
+        &self,
+        id: i64,
+        repo: &std::path::Path,
+        dir: &std::path::Path,
+        branch: &str,
+        from: &str,
+        base: &str,
+    ) -> Result<()> {
+        git::add_worktree(repo, dir, branch, from).map_err(|e| {
             if format!("{e:#}").contains("already") {
                 return anyhow::anyhow!(
                     "the branch `{branch}` is open in another folder. Switch that folder to another branch first"
@@ -1305,7 +1384,7 @@ impl Core {
                     if let Some(a) = artifact {
                         add_artifact(t, id, &step.id, &a, "agent")?;
                     }
-                    let more = failed_step(t, id, snap, step, idx, &mut st, m, &mut told)?;
+                    let more = failed_step(t, id, snap, step, idx, &mut st, No::Said(m), &mut told)?;
                     // Not an error but a reviewer's "no". Having heard it often enough, a person may overrule it.
                     let said_no: i64 = t.query_row(
                         "SELECT count(*) FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status = 'failed' \
@@ -1325,7 +1404,8 @@ impl Core {
                         save_state(t, id, &st)?;
                         return Ok(true);
                     }
-                    failed_step(t, id, snap, step, idx, &mut st, m, &mut told)
+                    let no = if step.is_agent() { No::Broke(m) } else { No::Said(m) };
+                    failed_step(t, id, snap, step, idx, &mut st, no, &mut told)
                 }
             }
         })?;
@@ -1455,6 +1535,14 @@ pub(crate) fn stale(t: &Transaction, run: i64, steps: &[Step]) -> Result<()> {
     Ok(())
 }
 
+/// Why a step has not passed.
+enum No {
+    /// It has looked at the work and turned it down.
+    Said(String),
+    /// Its agent has not come to an answer.
+    Broke(String),
+}
+
 #[allow(clippy::too_many_arguments)]
 fn failed_step(
     t: &Transaction,
@@ -1463,10 +1551,18 @@ fn failed_step(
     step: &Step,
     idx: usize,
     st: &mut State,
-    message: String,
+    no: No,
     told: &mut Option<(i64, &str)>,
 ) -> Result<bool> {
-    let f = step.on_fail.clone().unwrap_or(OnFail { back_to: None, max: 0, then: Then::Ask });
+    let mut f = step.on_fail.clone().unwrap_or(OnFail { back_to: None, max: 0, then: Then::Ask });
+    let (message, broke) = match no {
+        No::Said(m) => (m, false),
+        // Nobody else can help that, so only this step is done again.
+        No::Broke(m) => {
+            f.back_to = None;
+            (m, true)
+        }
+    };
     let used = st.loops.entry(step.id.clone()).or_default();
     if *used < f.max {
         *used += 1;
@@ -1505,7 +1601,11 @@ fn failed_step(
             id,
             step,
             "failed",
-            json!({"message": message, "tries": st.loops.get(&step.id).copied().unwrap_or(0) + 1}),
+            json!({
+                "message": message,
+                "tries": st.loops.get(&step.id).copied().unwrap_or(0) + 1,
+                "broke": broke,
+            }),
             None,
         )?,
         "failed",

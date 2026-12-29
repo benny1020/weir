@@ -89,3 +89,8 @@ test("an issue has the same id however often it is edited", () => {
   });
   assert.deepEqual(seen, [[["a/b#3", "first"]], [["a/b#3", "edited"]]]);
 });
+test("a pull request that conflicts is not waited for", () => {
+  const list = { ...checks([]), "pr list": [{ ...PR, mergeStateStatus: "DIRTY" }] };
+  assert.match(ask("run:checks", list).error.message, /conflicts with/);
+  assert.match(ask("run:merge", list, { run: { approved: "aaa", base: "main" } }).error.message, /conflicts with main/);
+});

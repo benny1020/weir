@@ -181,3 +181,101 @@ steps:
     l.through(id).await;
     assert_eq!(l.on_branch(id), "src/api1.txt src/api2.txt src/order.txt src/page2.txt src/page4.txt");
 }
+
+const DEV: &str = r#"
+version: 1
+name: Dev
+repository: shop
+steps:
+  - { id: dev, name: Build, use: core/agent, writes: code, agents: [developer@1] }
+  - { id: test, use: core/command, with: { run: "true" } }
+"#;
+fn order(text: &str) -> Value {
+    writes(json!({"src/order.txt": text}))
+}
+impl Lab {
+    /// What other people do on the base branch meanwhile.
+    fn others(&self, file: &str, text: &str) {
+        write(self.repo().join(file), text);
+        weir_core::git::commit_all(&self.repo(), "Others").unwrap();
+    }
+    fn last_told(&self, id: i64) -> String {
+        let all = self.core.db.rows("SELECT prompt FROM agent_runs WHERE run_id = ?1 ORDER BY id", [id]).unwrap();
+        all.last().unwrap()["prompt"].as_str().unwrap().into()
+    }
+}
+
+/// "Squash and merge" puts the change into the base branch as a commit that the run does not know.
+#[tokio::test]
+async fn work_that_was_merged_goes_on_from_the_newest_base() {
+    for how in [Redo::OnTop, Redo::Before, Redo::Start] {
+        let l = Lab::new(DEV, json!({"dev": [order("cancel(reason)\n"), order("cancel(reason, who)\n")]})).await;
+        let id = l.start("Reason");
+        l.until(id, "done").await;
+        let branch = l.run(id)["branch"].as_str().unwrap().to_string();
+        git(&l.repo(), &["merge", "--squash", "--quiet", &branch]).unwrap();
+        weir_core::git::commit_all(&l.repo(), "Squashed").unwrap();
+        l.others("src/new.txt", "from others\n");
+
+        let r = l.core.restart(id, "dev", "And who", how).await.unwrap();
+        assert_eq!(r["merged"], true);
+        l.until(id, "done").await;
+        // Only the new change is on it, on top of everything that is there now.
+        git(&l.repo(), &["merge-base", "--is-ancestor", "main", &branch]).unwrap();
+        assert_eq!(git(&l.repo(), &["diff", "--name-only", "main", &branch]).unwrap(), "src/order.txt");
+        git(&l.repo(), &["merge", "--quiet", &branch]).unwrap();
+        assert_eq!(git(&l.repo(), &["show", "main:src/order.txt"]).unwrap(), "cancel(reason, who)");
+    }
+}
+
+/// Somebody else changed the same line. The agent cannot merge by itself, so it gets both sides to put together.
+#[tokio::test]
+async fn a_conflict_with_the_base_is_brought_in_for_the_agent() {
+    let script = json!({"dev": [order("cancel(reason)\n"), order("cancel(reason, later)\n")]});
+    let l = Lab::new(DEV, script).await;
+    let id = l.start("Reason");
+    l.until(id, "done").await;
+    // What does not touch the same place is left to GitHub.
+    l.others("src/new.txt", "from others\n");
+    l.others("src/order.txt", "cancel(later)\n");
+    let r = l.core.restart(id, "dev", "Theirs too", Redo::OnTop).await.unwrap();
+    assert_eq!(r["merged"], false);
+    l.until(id, "done").await;
+    let told = l.last_told(id);
+    assert!(told.contains("it conflicts with this change") && told.contains("- src/order.txt"), "{told}");
+    assert!(told.contains("Theirs too"));
+    let branch = l.run(id)["branch"].as_str().unwrap().to_string();
+    assert_eq!(git(&l.repo(), &["diff", "--name-only", "main", &branch]).unwrap(), "src/order.txt");
+    git(&l.repo(), &["merge", "--quiet", &branch]).unwrap();
+    assert_eq!(git(&l.repo(), &["show", "main:src/order.txt"]).unwrap(), "cancel(reason, later)");
+}
+
+#[tokio::test]
+async fn an_agent_is_not_done_while_a_conflict_is_left() {
+    let script = json!({"dev": [order("cancel(reason)\n"), adds("src/else.txt")]});
+    let l = Lab::new(DEV, script).await;
+    let id = l.start("Reason");
+    l.until(id, "done").await;
+    l.others("src/order.txt", "cancel(later)\n");
+    l.core.restart(id, "dev", "", Redo::OnTop).await.unwrap();
+    let w = l.asked(id, "failed").await;
+    let why = w["payload"]["message"].as_str().unwrap();
+    assert!(why.contains("Resolve the marks of the conflict in: src/order.txt"), "{why}");
+}
+
+/// Taking a step back to before the base was brought in leaves nothing of either behind.
+#[tokio::test]
+async fn a_step_is_taken_back_to_before_the_base_was_brought_in() {
+    let script = json!({"dev": [order("cancel(reason)\n"), order("cancel(reason, later)\n"), adds("src/fresh.txt")]});
+    let l = Lab::new(DEV, script).await;
+    let id = l.start("Reason");
+    l.until(id, "done").await;
+    l.others("src/order.txt", "cancel(later)\n");
+    l.core.restart(id, "dev", "", Redo::OnTop).await.unwrap();
+    l.until(id, "done").await;
+    l.core.restart(id, "dev", "", Redo::Before).await.unwrap();
+    l.until(id, "done").await;
+    let r = l.run(id);
+    let (branch, base) = (r["branch"].as_str().unwrap(), r["base_sha"].as_str().unwrap());
+    assert_eq!(git(&l.repo(), &["diff", "--name-only", base, branch]).unwrap(), "src/fresh.txt");
+}

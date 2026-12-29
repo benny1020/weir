@@ -229,14 +229,20 @@ const films = {
     await wait(w, 700);
     await film("harness", w, async () => {
       const { page: p } = w;
-      const box = p.locator(`section[aria-label="${say("하네스", "Harness")}"]`);
-      await box.evaluate((e) => e.scrollIntoView({ behavior: "smooth" }));
-      await wait(w, 900);
-      await w.press(box.getByLabel(say("이 경로만 바꿀 수 있음", "May change only these paths")));
-      await w.write("src/**");
-      await w.press(box.getByLabel(say("바꿀 수 있는 파일 수", "Files it may change")));
+      const box = p.getByRole("region", { name: say("하네스", "Harness") });
+      await wait(w, 700);
+      await w.press(box.getByRole("button", { name: say("빌드", "Build") }));
+      await wait(w, 500);
+      await w.press(box.getByLabel(say("건드리면 안 되는 경로", "Paths it may not touch")));
+      await p.keyboard.press("Meta+ArrowDown");
+      await w.write("\nmigrations/**");
+      await w.press(p.getByText(say("세부 설정", "More settings")));
+      await wait(w, 400);
+      const files = p.getByLabel(say("바꿀 수 있는 파일 수", "Files it may change"));
+      await files.evaluate((e) => e.scrollIntoView({ behavior: "smooth", block: "center" }));
+      await wait(w, 700);
+      await w.press(files);
       await w.write("12");
-      await w.press(box.getByRole("button", { name: say("위험", "Risks") }));
       await wait(w, 900);
       await w.go("/runs/1/build");
       await wait(w, 700);

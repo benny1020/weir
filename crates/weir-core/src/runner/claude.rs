@@ -9,6 +9,9 @@ use super::text::{brief, loose_json, so_far, text_of, tool_line};
 use super::trouble::{classify, other};
 use super::{AgentJob, Done, Note, Trouble};
 
+/// How often a sign-in or a key may be refused before a person is told.
+const REFUSED: i64 = 2;
+
 #[derive(Default)]
 pub(super) struct ClaudeCode {
     tree: String,
@@ -125,6 +128,16 @@ impl Cli for ClaudeCode {
             on(Note::Session(s.into()))
         }
         match said["type"].as_str().unwrap_or("") {
+            "system" if said["subtype"] == "api_retry" => {
+                let (status, tries) = (said["error_status"].as_i64(), said["attempt"].as_i64().unwrap_or(0));
+                let why = format!("{} {}", status.unwrap_or(0), text_of(&said["error"]).replace('_', " "));
+                on(Note::Log(format!("The model could not be reached ({}). Trying again.", why.trim())));
+                // It goes on for minutes. A sign-in that has only run out is renewed after the first try.
+                if tries > REFUSED && matches!(status, Some(401 | 403)) {
+                    self.outcome = Some(Err(classify(&why, status)));
+                    return true;
+                }
+            }
             // The answer is the input of a tool, so its text arrives as pieces of JSON.
             "stream_event" => {
                 let (e, at) = (&said["event"], said["event"]["index"].as_i64());

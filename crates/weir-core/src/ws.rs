@@ -377,6 +377,14 @@ impl Workspace {
         })
     }
 
+    /// What is wrong with the file of an agent.
+    pub fn agent_issues(&self, text: &str) -> Vec<Issue> {
+        match check::parse::<Agent>(text) {
+            Ok(a) => check::check_agent(&a, &self.settings().unwrap_or_default().connections, &self.known()),
+            Err(issue) => vec![issue],
+        }
+    }
+
     /// Ties a pipeline for any repository to the one that this piece of work is for.
     pub fn bind(&self, snap: &mut Snapshot, repository: &str) -> Result<()> {
         let repo = self.repository(repository)?;

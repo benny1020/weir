@@ -167,7 +167,7 @@ export const Lines = ({
 }) => (
   <Text
     area
-    rows={2}
+    rows={Math.min(8, Math.max(2, value.length))}
     {...rest}
     value={value.join("\n")}
     onSave={(v) =>
