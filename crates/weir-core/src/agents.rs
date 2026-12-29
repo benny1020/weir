@@ -87,78 +87,102 @@ pub fn is_test(path: &str) -> bool {
         || name.ends_with("tests.java")
         || name.ends_with("test.kt")
 }
+/// The name of a file in small letters, and the folders above it. Some tools read `Makefile`, `makefile` and others.
+fn named(path: &str) -> (String, Vec<String>) {
+    let mut parts: Vec<String> = path.to_lowercase().split('/').map(String::from).collect();
+    (parts.pop().unwrap_or_default(), parts)
+}
 /// Files that say which code of others comes in, and how it is built. A line in them can bring in a whole program.
 pub fn brings_in(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    matches!(
-        name,
-        "package-lock.json"
-            | "npm-shrinkwrap.json"
-            | "yarn.lock"
-            | "pnpm-lock.yaml"
-            | "pnpm-workspace.yaml"
-            | "bun.lock"
-            | "bun.lockb"
-            | ".npmrc"
-            | ".yarnrc.yml"
-            | "Cargo.lock"
-            | "build.rs"
-            | "go.mod"
-            | "go.sum"
-            | "uv.lock"
-            | "poetry.lock"
-            | "setup.py"
-            | "Pipfile"
-            | "Pipfile.lock"
-            | "Gemfile"
-            | "Gemfile.lock"
-            | "settings.gradle"
-            | "settings.gradle.kts"
-            | "gradle.properties"
-            | "gradle.lockfile"
-            | "gradle-wrapper.properties"
-            | "gradlew"
-            | "libs.versions.toml"
-            | "maven-wrapper.properties"
-            | "mvnw"
-            | "build.sbt"
-            | "Package.swift"
-            | "Package.resolved"
-            | "Podfile"
-            | "Podfile.lock"
-            | "composer.json"
-            | "composer.lock"
-            | "pubspec.yaml"
-            | "pubspec.lock"
-            | "Directory.Packages.props"
-            | "packages.lock.json"
-            | "CMakeLists.txt"
-    ) || name.starts_with("Dockerfile")
+    const NAMES: [&str; 47] = [
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "pnpm-workspace.yaml",
+        "bun.lock",
+        "bun.lockb",
+        ".npmrc",
+        ".yarnrc.yml",
+        "deno.json",
+        "deno.jsonc",
+        "deno.lock",
+        "cargo.lock",
+        "build.rs",
+        "rust-toolchain",
+        "rust-toolchain.toml",
+        "go.mod",
+        "go.sum",
+        "uv.lock",
+        "poetry.lock",
+        "setup.py",
+        "pipfile",
+        "pipfile.lock",
+        "gemfile",
+        "gemfile.lock",
+        "gradle.properties",
+        "gradle.lockfile",
+        "gradle-wrapper.properties",
+        "gradlew",
+        "gradlew.bat",
+        "libs.versions.toml",
+        "mvnw",
+        "mvnw.cmd",
+        "package.swift",
+        "package.resolved",
+        "podfile",
+        "podfile.lock",
+        "composer.json",
+        "composer.lock",
+        "pubspec.yaml",
+        "pubspec.lock",
+        "mix.exs",
+        "mix.lock",
+        "directory.packages.props",
+        "directory.build.props",
+        "packages.lock.json",
+        "cmakelists.txt",
+    ];
+    let (name, above) = named(path);
+    NAMES.contains(&name.as_str())
+        || ["dockerfile", "containerfile", "docker-compose", "compose."].iter().any(|m| name.starts_with(m))
         || (name.starts_with("requirements") && name.ends_with(".txt"))
-        || [".csproj", ".gemspec", ".gradle", ".gradle.kts"].iter().any(|end| name.ends_with(end))
-        || path.split('/').any(|d| d == "buildSrc")
+        || [".csproj", ".gemspec", ".gradle", ".gradle.kts", ".sbt", ".cmake"].iter().any(|end| name.ends_with(end))
+        || above.iter().any(|d| ["buildsrc", ".mvn"].contains(&d.as_str()))
 }
 /// Files that decide what the checks do.
 pub fn steers_checks(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    matches!(
-        name,
-        "package.json"
-            | "Makefile"
-            | "justfile"
-            | "pytest.ini"
-            | "pyproject.toml"
-            | "tox.ini"
-            | "setup.cfg"
-            | "build.gradle"
-            | "build.gradle.kts"
-            | "pom.xml"
-            | "Cargo.toml"
-            | "tsconfig.json"
-            | ".eslintrc"
-            | ".eslintrc.json"
-            | ".eslintrc.js"
-    ) || ["jest.config.", "vitest.config.", "eslint.config.", "playwright.config."].iter().any(|m| name.starts_with(m))
+    const NAMES: [&str; 22] = [
+        "package.json",
+        "makefile",
+        "gnumakefile",
+        "justfile",
+        "taskfile.yml",
+        "taskfile.yaml",
+        "rakefile",
+        "jenkinsfile",
+        "azure-pipelines.yml",
+        "bitbucket-pipelines.yml",
+        "pytest.ini",
+        "conftest.py",
+        "noxfile.py",
+        "pyproject.toml",
+        "tox.ini",
+        "setup.cfg",
+        "build.gradle",
+        "build.gradle.kts",
+        "pom.xml",
+        "cargo.toml",
+        "tsconfig.json",
+        ".pre-commit-config.yaml",
+    ];
+    let (name, above) = named(path);
+    NAMES.contains(&name.as_str())
+        // `vite.config.ts`, `jest.config.js`, `eslint.config.mjs`: code that runs before any test does.
+        || name.contains(".config.")
+        || name.starts_with(".eslintrc")
+        || name.ends_with(".mk")
+        || above.iter().any(|d| [".circleci", ".github", ".husky", ".cargo"].contains(&d.as_str()))
 }
 
 impl Core {

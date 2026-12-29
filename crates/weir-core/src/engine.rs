@@ -726,9 +726,11 @@ impl Core {
         let chosen = self.ws.settings().map(|s| expand(&s.trees)).unwrap_or_default();
         if self.apart(&chosen) { chosen } else { self.data.join("trees") }
     }
-    /// Whether a folder can be for checkouts alone: not around, and not in, what is somebody's or Weir's own.
+    /// Whether a folder can be for checkouts alone: not around, and not in, what is Weir's own or holds programs. All of
+    /// it is closed to every run.
     pub(crate) fn apart(&self, dir: &Path) -> bool {
-        let own = [&self.ws.home, &self.data];
+        let mut own = crate::sandbox::programs();
+        own.extend([self.ws.home.clone(), self.data.clone()]);
         dir == self.data.join("trees")
             || dir.is_absolute()
                 && !expand("~/").starts_with(dir)
@@ -902,7 +904,15 @@ impl Core {
         let small = !files.is_empty() && few && hit.is_empty() && binary.is_empty() && run["source"] == "manual";
         // A small change to one of these can do a lot: what the checks do, whose code comes in, what a test expects.
         // New lines in a test are not among them.
-        let steers = files.iter().any(|f| steers_checks(f) || brings_in(f))
+        // A script can be called anything. So those that a command names count, and every other script of a shell.
+        let commands = snap.repository.iter().flat_map(|r| r.commands.values().map(String::as_str));
+        let runs = snap.pipeline.steps.iter().filter_map(|s| s.with.get("run").and_then(Value::as_str));
+        let called: Vec<&str> = commands.chain(runs).flat_map(|c| c.split([' ', '\n', ';', '"', '\'', '='])).collect();
+        let script = |f: &str| {
+            [".sh", ".bash", ".zsh"].iter().any(|end| f.ends_with(end))
+                || called.iter().any(|c| c.strip_prefix("./").unwrap_or(c) == f)
+        };
+        let steers = files.iter().any(|f| steers_checks(f) || brings_in(f) || script(f))
             || real.iter().any(|c| c.removed > 0 && is_test(&c.path));
         let risk = if !hit.is_empty() || !binary.is_empty() || lines > 800 {
             "high"

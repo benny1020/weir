@@ -153,12 +153,21 @@ async fn a_small_change_with_a_large_effect_is_looked_at() {
         ("gradle/libs.versions.toml", "x\n", true),
         ("requirements-dev.txt", "x\n", true),
         ("Dockerfile", "x\n", true),
+        ("GNUmakefile", "x\n", true),
+        ("web/vite.config.ts", "x\n", true),
+        (".cargo/config.toml", "x\n", true),
+        // A script that some other script calls, and one that only a command of the repository gives away.
+        ("scripts/more.sh", "x\n", true),
+        ("tools/verify", "x\n", true),
     ] {
         let l = Lab::with(RISK, json!({"dev": [writes(json!({file: now}))]}), |h| {
             let repo = h.parent().unwrap().join("repo");
             std::fs::create_dir_all(repo.join("tests")).unwrap();
             std::fs::write(repo.join("tests/order.test.js"), "one\ntwo\n").unwrap();
             weir_core::git::commit_all(&repo, "a test").unwrap();
+            let shop = h.join("repositories/shop.yml");
+            let text = std::fs::read_to_string(&shop).unwrap();
+            std::fs::write(shop, text.replace("test: sh check.sh", "test: \"CI=1 ./tools/verify --all\"")).unwrap();
         })
         .await;
         let id = l.start("x");

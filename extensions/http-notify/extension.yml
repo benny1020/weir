@@ -4,8 +4,8 @@ version: 1.0.1
 title: { en: "Messenger", ko: "메신저" }
 description:
   {
-    en: "Posts to Slack, Teams, Dooray or anything else with an incoming webhook.",
-    ko: "Slack, Teams, 두레이처럼 수신 웹훅이 있는 곳에 알립니다.",
+    en: "Posts to Slack, Teams, Mattermost or anything else with an incoming webhook.",
+    ko: "Slack, Teams, Mattermost처럼 수신 웹훅이 있는 곳에 알립니다.",
   }
 run: [node, main.mjs]
 

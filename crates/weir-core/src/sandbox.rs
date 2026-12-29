@@ -340,7 +340,7 @@ fn real(p: &Path) -> PathBuf {
 }
 /// Every folder that programs are started from. Weir runs `git` and `gh` outside the sandbox, so nothing
 /// inside it may put another `git` there.
-fn programs() -> Vec<PathBuf> {
+pub(crate) fn programs() -> Vec<PathBuf> {
     crate::proc::path_var().split(':').map(|d| real(Path::new(d))).collect()
 }
 /// A path as a Seatbelt string, or nothing if it could end the string.

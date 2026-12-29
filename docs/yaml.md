@@ -151,7 +151,7 @@ A name such as `github/token` belongs to the extension `github`, and nothing els
 | `event.*` | What the trigger sent. Marked as material when it reaches an agent |
 | `run.id`, `run.title`, `run.branch`, `run.triggered` | This run |
 | `change.small` | Three files or fewer (`small_files` in `weir.yml`), 200 lines or fewer, no protected path, no file whose lines cannot be counted, started by hand |
-| `change.risk` | `low`, `medium` or `high`. However few files there are, it is not `low` when one of them brings in code of others or says how to build (`package.json`, lock files, `build.gradle`, `Dockerfile` and the like), or when lines are taken out of a test that was there. With `seats: risk`, work that a trigger started always gets a person |
+| `change.risk` | `low`, `medium` or `high`. However few files there are, it is not `low` when one of them brings in code of others or says how to build (`package.json`, lock files, `build.gradle`, `Dockerfile` and the like), when a script that a command calls is changed, or when lines are taken out of a test that was there. It goes by size and the names of files, and does not read what is in them. With `seats: risk`, work that a trigger started always gets a person |
 | `change.files`, `change.lines`, `change.protected` | From the investigator's list at first, and from the real diff once code is written |
 | `repository.commands.*`, `repository.host` | The commands of the repository, and the extension for its code host (empty without one) |
 

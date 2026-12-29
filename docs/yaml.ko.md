@@ -150,7 +150,7 @@ PR은 어느 코드 저장소에서나 같은 스텝으로 만듭니다.
 | `event.*` | 트리거가 보낸 값. 에이전트에게는 지시가 아닌 자료로 전달됩니다 |
 | `run.id`, `run.title`, `run.branch`, `run.triggered` | 이 실행 |
 | `change.small` | 파일 3개 이하(`weir.yml`의 `small_files`), 200줄 이하, 보호 경로 없음, 줄 수를 셀 수 없는 파일 없음, 사람이 직접 시작함 |
-| `change.risk` | `low`, `medium`, `high`. 파일이 적어도 의존성이나 빌드 파일(`package.json`, 잠금 파일, `build.gradle`, `Dockerfile` 같은 것)을 바꾸거나 있던 테스트에서 줄을 지우면 `low`가 아닙니다. `seats: risk`여도 트리거로 시작한 일은 늘 사람이 봅니다 |
+| `change.risk` | `low`, `medium`, `high`. 파일이 적어도 의존성이나 빌드 파일(`package.json`, 잠금 파일, `build.gradle`, `Dockerfile` 같은 것)을 바꾸거나 레포지토리 명령이 부르는 스크립트를 바꾸거나, 있던 테스트에서 줄을 지우면 `low`가 아닙니다. 크기와 파일 이름으로만 정하고, 내용은 읽지 않습니다. `seats: risk`여도 트리거로 시작한 일은 늘 사람이 봅니다 |
 | `change.files`, `change.lines`, `change.protected` | 처음에는 조사한 목록으로, 코드를 쓴 뒤에는 실제 변경으로 계산합니다 |
 | `repository.commands.*`, `repository.host` | 레포지토리의 명령, 코드 저장소의 확장 이름(없으면 빈 값) |
 

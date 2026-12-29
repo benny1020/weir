@@ -81,6 +81,7 @@ async fn runs_work_in_the_folder_that_somebody_has_chosen() {
         (own(&core.ws.home), "for the checkouts alone"),
         ("~/".into(), "for the checkouts alone"),
         ("/".into(), "for the checkouts alone"),
+        ("/usr".into(), "for the checkouts alone"),
     ] {
         let said = save(bad.clone()).await.unwrap_err().to_string();
         assert!(said.contains(why), "{bad}: {said}");
