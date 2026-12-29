@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { keep, call, forget, go, pickFolder, refresh, toast, useAction, useCore, useKept } from "../lib/core";
 import { explain } from "../lib/said";
 import type { Hosts, Json, RunRow } from "../lib/types";
@@ -110,15 +110,31 @@ function Edit({
     [busy, run] = useAction(),
     r: Json = { ...start, ...edits },
     set = (k: string, v: Json) => setEdits({ ...edits, [k]: v });
+  const connection = useRef<(() => Promise<void>) | null>(null);
   const { data: runs } = useCore<RunRow[]>(fresh ? null : "runs.list", { repository: id, limit: 6 }),
     { data: pipes } = useCore<Json[]>("pipelines.list"),
     mine = pipes?.filter((p) => p.repository === id) ?? [],
     // Those of the repository itself come first, then the ones that work in any.
     ready = [...mine, ...(pipes ?? []).filter((p) => p.repository === "any")].find((p) => p.number);
   const others = [
-    ["lint", t("린트", "Lint"), t("있으면 하네스가 함께 돌립니다", "Harnesses run it too when there is one")],
-    ["build", t("빌드", "Build"), t("빌드가 깨지는지 볼 때", "To see whether it still builds")],
-    ["install", t("설치", "Install"), t("파이프라인에서 따로 부를 때", "For a pipeline that calls it on its own")],
+    [
+      "lint",
+      t("린트", "Lint"),
+      "npm run lint",
+      t("적어 두면 하네스가 함께 돌립니다.", "Harnesses also run it if it is set."),
+    ],
+    [
+      "build",
+      t("빌드", "Build"),
+      "npm run build",
+      t("빌드가 깨지는지 확인할 때 씁니다.", "To see whether it still builds."),
+    ],
+    [
+      "install",
+      t("설치", "Install"),
+      "npm ci",
+      t("파이프라인에서 설치만 따로 부를 때 씁니다.", "For a pipeline that calls it on its own."),
+    ],
   ] as const;
   const cmd = r.commands ?? {},
     setc = (k: string, v: string) => {
@@ -130,6 +146,8 @@ function Edit({
     changed = fresh || JSON.stringify(r) !== JSON.stringify(start);
   const save = () =>
     run(async () => {
+      // One button for the whole page: what was typed into the card of the host goes along.
+      await connection.current?.();
       await call("repositories.save", { id: name, repository: r });
       forget(draft);
       refresh();
@@ -222,10 +240,10 @@ function Edit({
                   </Labelled>
                 </div>
               </div>
-              <HostChoice hosts={hosts} value={r.host ?? ""} onChange={(v) => set("host", v)} />
+              <HostChoice hosts={hosts} value={r.host ?? ""} onChange={(v) => set("host", v)} unsaved={connection} />
             </section>
             <section className="sect">
-              <h3>{t("테스트 명령", "The command that tests it")}</h3>
+              <h3>{t("테스트 명령", "Test command")}</h3>
               <input
                 type="text"
                 className="mono"
@@ -251,20 +269,16 @@ function Edit({
                   </span>
                 </summary>
                 <div className="col" style={{ gap: 10, paddingTop: 10 }}>
-                  {others.map(([k, n, why]) => (
-                    <div key={k} className="row">
-                      <span className="sub" style={{ width: 62 }}>
-                        {n}
-                      </span>
+                  {others.map(([k, n, like, why]) => (
+                    <Labelled key={k} label={n} help={why}>
                       <input
                         type="text"
                         className="mono"
-                        aria-label={n}
                         value={cmd[k] ?? ""}
-                        placeholder={why}
+                        placeholder={like}
                         onChange={(e) => setc(k, e.target.value)}
                       />
-                    </div>
+                    </Labelled>
                   ))}
                 </div>
               </details>

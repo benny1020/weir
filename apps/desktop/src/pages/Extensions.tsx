@@ -550,7 +550,7 @@ function Make({ onClose, start }: { onClose: () => void; start: Kind }) {
           type="text"
           className="mono"
           value={name}
-          placeholder="deploy-event"
+          placeholder={{ host: "bitbucket", notifier: "teams" }[kind as string] ?? "deploy-event"}
           onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"))}
         />
       </Labelled>

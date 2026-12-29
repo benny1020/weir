@@ -1,21 +1,34 @@
+import { useState } from "react";
 import { useCore } from "../lib/core";
 import type { Extension, ExtensionList, Hosts } from "../lib/types";
 import { particle, t } from "../lib/words";
-import { Fill, isFilled } from "./Fill";
+import { Fill, hasSettings, isFilled, type Unsaved } from "./Fill";
 import { Labelled, Loading } from "./parts";
 
+/** What a host calls a change that somebody else is to look at. */
+const REQUEST: Record<string, [string, string]> = { gitlab: ["MR", "Merge requests"] };
+
 /** Where a repository sends its changes: found by its address, or chosen. */
-export function HostChoice({ hosts, value, onChange }: { hosts: Hosts; value: string; onChange: (v: string) => void }) {
+export function HostChoice({
+  hosts,
+  value,
+  onChange,
+  unsaved,
+}: {
+  hosts: Hosts;
+  value: string;
+  onChange: (v: string) => void;
+  unsaved: Unsaved;
+}) {
   const { data } = useCore<ExtensionList>("extensions.list");
   if (!data) return <Loading />;
-  const title = (name?: string | null) => hosts.all.find((h) => h.name === name)?.title,
-    chosen = data.extensions.find((x) => x.name === (value || hosts.found));
+  const name = value || hosts.found,
+    title = (name?: string | null) => hosts.all.find((h) => h.name === name)?.title,
+    chosen = data.extensions.find((x) => x.name === name),
+    [ready, says] = where(hosts, value, name, title(name));
   return (
     <>
-      <Labelled
-        label={t("코드 저장소", "Code host")}
-        help={t("파이프라인의 PR 스텝이 여기로 갑니다.", "The pull request steps of a pipeline go here.")}
-      >
+      <Labelled label={t("코드 저장소", "Code host")}>
         <select value={value} onChange={(e) => onChange(e.target.value)}>
           <option value="">
             {hosts.found
@@ -30,37 +43,69 @@ export function HostChoice({ hosts, value, onChange }: { hosts: Hosts; value: st
           <option value="none">{t("쓰지 않음", "None")}</option>
         </select>
       </Labelled>
-      <p className="sub">{where(hosts, value, title(value || hosts.found))}</p>
-      {chosen && <Ready key={chosen.name} x={chosen} hosts={hosts} />}
+      <p className={ready ? "sub" : "note wait"}>{says}</p>
+      {chosen && hasSettings(chosen) && <Connection key={chosen.name} x={chosen} hosts={hosts} unsaved={unsaved} />}
     </>
   );
 }
 
-function where({ server, project }: Hosts, value: string, title?: string) {
-  if (value === "none") return t("PR 스텝은 건너뜁니다.", "The pull request steps are skipped.");
+/** Whether pull requests go anywhere, and where. */
+function where(
+  { server, project }: Hosts,
+  value: string,
+  name: string | null,
+  title: string | undefined,
+): [boolean, string] {
+  if (value === "none") return [true, t("PR 스텝은 건너뜁니다.", "The pull request steps are skipped.")];
   if (!server)
-    return t(
-      "원격 저장소(origin)가 없어 PR 스텝은 건너뜁니다.",
-      "There is no remote called origin, so the pull request steps are skipped.",
-    );
+    return [
+      false,
+      t(
+        "이 폴더에 원격 저장소(origin)가 없습니다. 연결하기 전에는 PR 스텝을 건너뜁니다.",
+        "This folder has no remote called origin. Until it has one, the pull request steps are skipped.",
+      ),
+    ];
   if (!title)
-    return t(
-      `${server}${particle(server, "이", "가")} 어떤 저장소인지 알 수 없습니다. 고르지 않으면 PR 스텝은 건너뜁니다.`,
-      `It is not known what ${server} is. The pull request steps are skipped until you choose.`,
-    );
-  return t(`${server}의 ${project}에 PR을 만듭니다.`, `Pull requests go to ${project} on ${server}.`);
+    return [
+      false,
+      t(
+        `${server}${particle(server, "이", "가")} GitHub인지 GitLab인지 알 수 없습니다. 위에서 골라 주세요. 고르기 전에는 PR 스텝을 건너뜁니다.`,
+        `We cannot tell whether ${server} is GitHub or GitLab. Choose above. Until then the pull request steps are skipped.`,
+      ),
+    ];
+  const [ko, en] = REQUEST[name ?? ""] ?? ["PR", "Pull requests"];
+  return [true, t(`${server}의 ${project}에 ${ko}을 만듭니다.`, `${en} go to ${project} on ${server}.`)];
 }
 
-/** What the extension still needs before it can open the first one. */
-function Ready({ x, hosts }: { x: Extension; hosts: Hosts }) {
-  const known = !x.settings.url || hosts.found === x.name;
-  if (known && isFilled(x)) return null;
+/** What the extension needs before it can open the first one, and one line once it has it. */
+function Connection({ x, hosts, unsaved }: { x: Extension; hosts: Hosts; unsaved: Unsaved }) {
+  const [edit, setEdit] = useState(false),
+    url = String(x.values.url ?? ""),
+    // An address that was only suggested is not the one of this server.
+    known = !x.settings.url || hosts.found === x.name;
+  if (known && isFilled(x) && !edit)
+    return (
+      <p className="row sub">
+        <i className="dot ok" />
+        <span className="cut">{t(`${x.title} 연결 저장됨: ${url}`, `${x.title} is set up: ${url}`)}</span>
+        <button type="button" className="link" onClick={() => setEdit(true)}>
+          {t("고치기", "Change")}
+        </button>
+      </p>
+    );
   return (
     <div className="card" style={{ padding: 16 }}>
       <Fill
+        key={JSON.stringify(x.values)}
         x={x}
         title={t(`${x.title} 연결`, `Connect ${x.title}`)}
+        help={t(
+          `한 번만 넣으면 이 ${x.title}을 쓰는 모든 레포지토리에 적용됩니다.`,
+          `Enter it once. Every repository on this ${x.title} uses it.`,
+        )}
+        button={t(`${x.title} 연결`, `Connect ${x.title}`)}
         at={known || !hosts.server ? undefined : `https://${hosts.server}`}
+        unsaved={unsaved}
       />
     </div>
   );

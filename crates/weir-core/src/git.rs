@@ -241,12 +241,16 @@ pub fn contains(repo: &Path, base: &str, work: &str) -> bool {
 }
 
 /// Brings `other` into what is checked out. Where the two do not go together, the marks of the conflict are committed
-/// with them, for an agent to resolve. Returns the files they are in.
-pub fn bring_in(dir: &Path, other: &str, message: &str) -> Result<Vec<String>> {
-    let _ = git(dir, &["merge", "--no-commit", "--no-ff", "--quiet", other]);
+/// with them, for an agent to resolve. Returns the files they are in, or nothing when Git would not begin to merge.
+pub fn bring_in(dir: &Path, other: &str, message: &str) -> Result<Option<Vec<String>>> {
+    let merged = git(dir, &["merge", "--no-commit", "--no-ff", "--quiet", other]);
     let files = git(dir, &["diff", "--name-only", "--diff-filter=U"])?;
+    if merged.is_err() && files.is_empty() {
+        git(dir, &["reset", "--hard", "--quiet"])?;
+        return Ok(None);
+    }
     commit_all(dir, message)?;
-    Ok(files.lines().map(String::from).collect())
+    Ok(Some(files.lines().map(String::from).collect()))
 }
 
 /// Which of these files still have the marks of a conflict in them.
@@ -259,7 +263,9 @@ pub fn unresolved(dir: &Path, files: &[String]) -> Vec<String> {
 /// Commit everything. Returns the new head, or the old one when nothing changed.
 pub fn commit_all(dir: &Path, message: &str) -> Result<String> {
     git(dir, &["add", "-A"])?;
-    if git(dir, &["diff", "--cached", "--quiet"]).is_ok() {
+    // A merge is worth writing down also when both sides did the very same.
+    let merging = git(dir, &["rev-parse", "--quiet", "--verify", "MERGE_HEAD"]).is_ok();
+    if !merging && git(dir, &["diff", "--cached", "--quiet"]).is_ok() {
         return head(dir);
     }
     let who = git(dir, &["config", "user.email"]).unwrap_or_default();
@@ -591,6 +597,36 @@ mod tests {
             assert!(inside(d.path(), bad).is_none(), "{bad}");
         }
         assert!(inside(d.path(), "docs/plans/1.md").unwrap().ends_with("docs/plans/1.md"));
+    }
+
+    #[test]
+    fn what_others_did_is_brought_in_or_left_alone() {
+        let d = repo();
+        let start = head(d.path()).unwrap();
+        let at = |name: &str, text: &str| std::fs::write(d.path().join(name), text).unwrap();
+        let commit = |on: &str, from: &str, files: &[(&str, &str)]| {
+            git(d.path(), &["checkout", "-q", "-B", on, from]).unwrap();
+            files.iter().for_each(|(n, t)| at(n, t));
+            commit_all(d.path(), on).unwrap()
+        };
+        let theirs = commit("theirs", &start, &[("a.txt", "theirs\n"), ("b.txt", "new\n")]);
+        // The same lines on both sides.
+        commit("mine", &start, &[("a.txt", "mine\n")]);
+        assert_eq!(bring_in(d.path(), &theirs, "m").unwrap(), Some(vec!["a.txt".to_string()]));
+        assert!(holds(d.path(), &theirs));
+        // Other files.
+        commit("mine", &start, &[("c.txt", "mine\n")]);
+        assert_eq!(bring_in(d.path(), &theirs, "m").unwrap(), Some(vec![]));
+        assert!(holds(d.path(), &theirs) && d.path().join("b.txt").exists() && d.path().join("c.txt").exists());
+        // The very same change.
+        commit("mine", &start, &[("a.txt", "theirs\n"), ("b.txt", "new\n")]);
+        assert_eq!(bring_in(d.path(), &theirs, "m").unwrap(), Some(vec![]));
+        assert!(holds(d.path(), &theirs), "it is still not based on what others did");
+        // Something lies in the way that Git does not know.
+        let mine = commit("mine", &start, &[("c.txt", "mine\n")]);
+        at("b.txt", "nobody has committed this\n");
+        assert_eq!(bring_in(d.path(), &theirs, "m").unwrap(), None);
+        assert_eq!(head(d.path()).unwrap(), mine);
     }
 
     #[test]

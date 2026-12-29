@@ -83,7 +83,8 @@ export async function http(url, { json, headers, ...options } = {}) {
   const method = options.method ?? (json === undefined ? "GET" : "POST");
   const here = ["localhost", "127.0.0.1", "[::1]"].includes(to.hostname);
   if (to.username || to.password) throw new Error("an address has no name and no password in it");
-  if (to.protocol !== "https:" && !here && !(trusted && to.origin === new URL(trusted).origin))
+  const chosen = trusted && to.origin === new URL(trusted).origin;
+  if (to.protocol !== "https:" && !(to.protocol === "http:" && (here || chosen)))
     throw new Error(`the address of ${to.host} has to start with https://`);
   if (example) return answered(example.http ?? {}, method, to);
   const body = json === undefined ? {} : { body: JSON.stringify(json) };

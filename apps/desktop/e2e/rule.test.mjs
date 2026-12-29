@@ -13,7 +13,10 @@ test("a finding becomes a rule that the next run follows", async () => {
     conclusion: "The list can be empty.",
     body: "",
     verdict: "fail",
-    findings: [{ text: FOUND, severity: "must", file: "a.txt", line: 1 }],
+    findings: [
+      { text: FOUND, severity: "must", file: "a.txt", line: 1 },
+      { text: "Nothing is refunded and nobody hears of it", severity: "should", file: "a.txt", line: 2 },
+    ],
   };
   const made = { result: { title: "Made", conclusion: "Made.", body: "Done.", verdict: "none" } };
   const w = await open({
@@ -50,16 +53,20 @@ steps:
     const dialog = p.getByRole("dialog");
     const keep = async (rule, who) => {
       await p.getByRole("button", { name: "규칙으로 남기기" }).first().click();
-      assert.equal(await dialog.getByLabel("앞으로 지킬 규칙").inputValue(), FOUND);
+      assert.ok((await dialog.getByLabel("앞으로 지킬 규칙").inputValue()).includes("refunded"));
       await dialog.getByLabel("앞으로 지킬 규칙").fill(rule);
       await dialog.getByRole("radio", { name: who }).check();
+      const agent = dialog.getByLabel("에이전트", { exact: true });
+      if (await agent.isVisible()) assert.match(await agent.innerText(), /maker \(만들기\)/);
       if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-rule.png` });
       await dialog.getByRole("button", { name: "규칙 저장" }).click();
       await dialog.getByText("규칙을 저장했습니다").waitFor();
     };
 
     await keep("Look at empty lists", /에이전트 하나/);
-    await dialog.getByRole("button", { name: "다시 배포" }).click();
+    await p.getByText("규칙으로 남김").waitFor();
+    await dialog.getByText("v1 → v2").waitFor();
+    await dialog.getByRole("button", { name: /다시 배포/ }).click();
     await dialog.waitFor({ state: "detached" });
     const maker = await call("agents.get", { id: "maker", version: 2 });
     assert.equal(maker.agent.instructions, "- Look at empty lists");
@@ -71,7 +78,7 @@ steps:
     await keep("Never refund nothing", /팀 전체/);
     if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-deploy.png` });
     await dialog.getByLabel("Twice").waitFor();
-    await dialog.getByRole("button", { name: "다시 배포" }).click();
+    await dialog.getByRole("button", { name: /다시 배포/ }).click();
     await dialog.waitFor({ state: "detached" });
 
     const second = await start();

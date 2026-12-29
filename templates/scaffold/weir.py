@@ -165,7 +165,8 @@ def http(url, json=None, method=None, headers=None):
     here = to.hostname in ("localhost", "127.0.0.1", "::1")
     if "@" in to.netloc:
         raise ValueError("an address has no name and no password in it")
-    if to.scheme != "https" and not here and not (_trusted and _origin(_trusted) == _origin(url)):
+    chosen = _trusted and _origin(_trusted) == _origin(url)
+    if to.scheme != "https" and not (to.scheme == "http" and (here or chosen)):
         raise ValueError(f"the address of {to.netloc} has to start with https://")
     if _example is not None:
         return _answered(method, to)

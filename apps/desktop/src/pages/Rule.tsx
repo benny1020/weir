@@ -1,17 +1,24 @@
 import { useState } from "react";
 import { call, go, refresh, toast, useAction, useCore, wrong } from "../lib/core";
 import { hasRule } from "../lib/edit";
-import { askRule, type For, type Said, type Saved, saveRule, useAsked } from "../lib/rule";
+import { askRule, type For, hasKept, type Said, type Saved, saveRule, useAsked, useIsKept } from "../lib/rule";
 import type { AgentInfo, Json, RunView } from "../lib/types";
 import { t } from "../lib/words";
+import { Icon } from "../ui/icons";
 import { Button, Dialog, Labelled } from "../ui/parts";
 
 /** Stands beside something that was said about the work. */
-export const AsRule = ({ text, run }: Said) => (
-  <button type="button" className="link as-rule" onClick={() => askRule({ text, run })}>
-    {t("규칙으로 남기기", "Make it a rule")}
-  </button>
-);
+export const AsRule = (said: Said) =>
+  useIsKept(said) ? (
+    <span className="as-rule row">
+      <Icon name="check" size={13} width={2.25} />
+      {t("규칙으로 남김", "Kept as a rule")}
+    </span>
+  ) : (
+    <button type="button" className="link as-rule" onClick={() => askRule(said)}>
+      {t("규칙으로 남기기", "Make it a rule")}
+    </button>
+  );
 
 export function RuleDialog() {
   const asked = useAsked(),
@@ -68,6 +75,7 @@ function Write({ said, onClose, onSaved }: { said: Said; onClose: () => void; on
     run(async () => {
       const where: For = to === "team" ? { kind: to } : { kind: to, id: to === "agent" ? agent : repository };
       const done = await saveRule(text, where);
+      hasKept(said);
       refresh();
       if (done.ready.length || done.open.length || done.fixed.length) return onSaved(done);
       toast(t("규칙으로 남겼습니다. 다음 실행부터 따릅니다.", "Kept as a rule. It holds from the next run on."));
@@ -78,8 +86,8 @@ function Write({ said, onClose, onSaved }: { said: Said; onClose: () => void; on
       <Labelled
         label={t("앞으로 지킬 규칙", "The rule from now on")}
         help={t(
-          "다른 일에도 맞게 다듬으세요. 이번 일에만 맞는 파일 이름이나 줄 번호는 빼는 편이 좋습니다.",
-          "Word it so that it fits other work too. File names and line numbers of this one are better left out.",
+          "'~합니다' 꼴의 규칙으로 고쳐 쓰세요. 이번 일에만 맞는 파일 이름이나 줄 번호는 빼는 편이 좋습니다.",
+          "Rewrite it as a rule: what to do, not what went wrong. File names and line numbers of this work are better left out.",
         )}
       >
         <textarea rows={4} autoFocus value={text} onChange={(e) => setText(e.target.value)} />
@@ -129,8 +137,10 @@ function Write({ said, onClose, onSaved }: { said: Said; onClose: () => void; on
 const agentsOf = (v: RunView) => {
   const all = v.pipeline.steps.flatMap((s) =>
     (s.agents ?? []).map((a) => {
-      const id = String(typeof a === "string" ? a : a.use).split("@")[0];
-      return { id, name: v.agents[id]?.name ?? id, codes: s.writes === "code" };
+      const use = String(typeof a === "string" ? a : a.use),
+        id = use.split("@")[0];
+      const name = `${v.agents[use]?.name ?? id} (${s.name || s.id})`;
+      return { id, name, codes: s.writes === "code" };
     }),
   );
   return [...new Map(all.map((a) => [a.id, a])).values()];
@@ -156,13 +166,20 @@ function Deploy({ saved, onClose }: { saved: Saved; onClose: () => void }) {
       onClose();
     });
   return (
-    <Dialog title={t("규칙을 저장했습니다", "The rule is saved")} onClose={onClose}>
+    <Dialog
+      title={
+        saved.ready.length
+          ? t("규칙을 저장했습니다. 지금 적용할까요?", "The rule is saved. Apply it now?")
+          : t("규칙을 저장했습니다", "The rule is saved")
+      }
+      onClose={onClose}
+    >
       {saved.ready.length > 0 && (
         <>
           <p>
             {t(
-              "배포한 파이프라인은 배포할 때의 규칙을 따릅니다. 지금 다시 배포하면 다음 실행부터 새 규칙을 따릅니다.",
-              "A deployed pipeline keeps to the rules it was deployed with. Deploy it again and it follows the new one from the next run on.",
+              "배포된 파이프라인은 다시 배포해야 새 규칙을 따릅니다. 진행 중인 실행은 그대로 끝납니다.",
+              "Deployed pipelines follow the new rule only after they are deployed again. Runs in progress finish as they are.",
             )}
           </p>
           <div className="col">
@@ -173,7 +190,10 @@ function Deploy({ saved, onClose }: { saved: Saved; onClose: () => void }) {
                   checked={on.includes(p.id)}
                   onChange={(e) => setOn(e.target.checked ? [...on, p.id] : on.filter((x) => x !== p.id))}
                 />
-                {p.name}
+                <span className="grow">{p.name}</span>
+                <span className="sub">
+                  v{p.number} → v{p.number + 1}
+                </span>
               </label>
             ))}
           </div>
@@ -198,7 +218,7 @@ function Deploy({ saved, onClose }: { saved: Saved; onClose: () => void }) {
       <div className="row">
         {saved.ready.length > 0 && (
           <Button kind="pri" busy={busy} disabled={!on.length} onClick={deploy}>
-            {t("다시 배포", "Deploy again")}
+            {t(`${on.length}개 다시 배포`, `Deploy ${on.length} again`)}
           </Button>
         )}
         <Button kind="ghost" onClick={onClose}>

@@ -550,7 +550,8 @@ impl Core {
         if before.is_none() || newest == base || git::holds(w.as_ref(), &newest) {
             return Ok(false);
         }
-        let files = git::bring_in(w.as_ref(), &newest, &format!("Merge {} into weir run {id}", repo.base))?;
+        let message = format!("Merge {} into weir run {id}", repo.base);
+        let Some(files) = git::bring_in(w.as_ref(), &newest, &message)? else { return Ok(false) };
         self.db.exec("UPDATE runs SET base_sha = ?2 WHERE id = ?1", params![id, newest])?;
         if files.is_empty() {
             return Ok(true);

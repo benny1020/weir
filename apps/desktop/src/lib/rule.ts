@@ -11,6 +11,21 @@ export interface Said {
 }
 let asked: Said | null = null;
 const subs = new Set<() => void>();
+/** What has been kept since the window opened, so that nobody has to remember which it was. */
+let kept = new Set<string>();
+const nameOf = (said: Said) => `${said.run.run.id} ${said.text}`;
+export const hasKept = (said: Said) => {
+  kept = new Set(kept).add(nameOf(said));
+  subs.forEach((f) => f());
+};
+export const useIsKept = (said: Said) =>
+  useSyncExternalStore(
+    (f) => {
+      subs.add(f);
+      return () => void subs.delete(f);
+    },
+    () => kept.has(nameOf(said)),
+  );
 /** Opens the dialog, from wherever something was said. */
 export const askRule = (said: Said | null) => {
   asked = said;
@@ -28,13 +43,19 @@ export const useAsked = () =>
 /** For whom a rule is: everybody, who works in one repository, or one agent. */
 export type For = { kind: "team" } | { kind: "repository"; id: string } | { kind: "agent"; id: string };
 
+export interface Deployed {
+  id: string;
+  name: string;
+  /** The version that is deployed now. */
+  number: number;
+}
 export interface Saved {
   /** Deployed pipelines that follow the rule once they are deployed again. */
-  ready: { id: string; name: string }[];
+  ready: Deployed[];
   /** Those with other changes that nobody has deployed yet, so a person has to look first. */
-  open: { id: string; name: string }[];
+  open: Deployed[];
   /** Those that have the agent from their team standard, where this new version is not. */
-  fixed: { id: string; name: string }[];
+  fixed: Deployed[];
 }
 
 /** Adds a rule. Runs that are going on keep to what they began with. */
@@ -65,11 +86,8 @@ export async function saveRule(rule: string, to: For): Promise<Saved> {
     fixed = before.filter((p) => users.has(p.id) && !changed.includes(p.id));
   }
   const clear = (p: Json) => !p.changed && !p.errors;
-  return {
-    ready: mine.filter(clear) as Saved["ready"],
-    open: mine.filter((p) => !clear(p)) as Saved["open"],
-    fixed: fixed as Saved["fixed"],
-  };
+  const as = (list: Json[]) => list as Deployed[];
+  return { ready: as(mine.filter(clear)), open: as(mine.filter((p) => !clear(p))), fixed: as(fixed) };
 }
 /** Something half written on the page of these rules would take it away again when that is saved. */
 function alsoIn(draft: string, rule: string) {

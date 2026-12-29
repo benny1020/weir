@@ -185,7 +185,7 @@ function Reasons({ v }: { v: RunView }) {
   if (!list.length) return null;
   return (
     <section className="sect">
-      <h3>{t("사람이 남긴 이유", "What people said")}</h3>
+      <h3>{t("사람이 남긴 이유", "Reasons people gave")}</h3>
       {list.map((x, i) => (
         <div key={i} className="row" style={{ alignItems: "flex-start", fontSize: 13.5 }}>
           <span className="grow" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
@@ -515,11 +515,15 @@ const AgentLine = ({ a, v }: { a: AgentRun; v: RunView }) => {
           {x?.name ?? a.agent}
         </b>
         <span className="sub">
-          {modelWord(a.model)}
-          {x?.runner === "demo" ? t(", 시연", ", demo") : ""}
-          {a.rounds && a.rounds.length > 1
-            ? t(`, 하네스에서 ${a.rounds.length - 1}번 고침`, `, sent back ${a.rounds.length - 1}× by its harness`)
-            : ""}
+          {[
+            modelWord(a.model),
+            x?.runner === "demo" && t("시연", "demo"),
+            a.rounds &&
+              a.rounds.length > 1 &&
+              t(`하네스에서 ${a.rounds.length - 1}번 고침`, `sent back ${a.rounds.length - 1}× by its harness`),
+          ]
+            .filter(Boolean)
+            .join(", ")}
         </span>
       </span>
       {a.status === "running" ? (

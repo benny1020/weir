@@ -55,7 +55,7 @@ export function noteOf(s: Step): string {
           : t("동시에", "At once")
         : "";
     default:
-      return s.use.split("@")[0];
+      return s.use.startsWith("host/") ? t("코드 저장소", "Code host") : s.use.split("@")[0];
   }
 }
 export const makeLayout = (
