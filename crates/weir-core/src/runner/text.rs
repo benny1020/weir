@@ -1,6 +1,10 @@
 //! Reading what the tools and the models write.
 
+use std::path::Path;
+
 use serde_json::Value;
+
+use crate::work::is_around;
 
 pub(super) fn brief(s: &str, n: usize) -> String {
     let s = s.trim();
@@ -16,8 +20,13 @@ pub(super) fn text_of(v: &Value) -> String {
         o => o.to_string(),
     }
 }
-pub(super) fn short<'a>(path: &'a str, tree: &str) -> &'a str {
-    path.strip_prefix(tree).map_or(path, |p| p.trim_start_matches('/'))
+/// A path as it is written in the checkout. Another repository of the same run lies beside it.
+pub(super) fn short(path: &str, tree: &str) -> String {
+    let (at, tree) = (Path::new(path), Path::new(tree));
+    let beside =
+        tree.parent().filter(|d| is_around(d)).and_then(|d| at.strip_prefix(d).ok()).map(|p| Path::new("..").join(p));
+    let own = at.strip_prefix(tree).ok().map(Path::to_path_buf);
+    own.or(beside).map_or(path.into(), |p| p.to_string_lossy().into_owned())
 }
 pub(super) fn shell_line(item: &Value) -> String {
     let all = item["command"].as_str().unwrap_or("");
@@ -33,8 +42,8 @@ pub(super) fn tool_line(name: &str, input: &Value, tree: &str) -> String {
         .iter()
         .find_map(|k| input[*k].as_str())
         .unwrap_or("");
-    let what = short(what, tree);
-    if name == "Bash" { format!("$ {}", brief(what, 200)) } else { format!("{name} {}", brief(what, 200)) }
+    let what = brief(&short(what, tree), 200);
+    if name == "Bash" { format!("$ {what}") } else { format!("{name} {what}") }
 }
 /// JSON from a model that may have wrapped it in a code fence.
 pub(super) fn loose_json(s: &str) -> Option<Value> {

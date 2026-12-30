@@ -1,7 +1,7 @@
 //! Runs and what is inside them.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
@@ -12,18 +12,19 @@ use super::P;
 use crate::engine::{Core, audit};
 use crate::expr::text;
 use crate::people::{Redo, me};
-use crate::sandbox::expand;
+use crate::prompt;
+use crate::reach::Way;
 use crate::store::after;
 use crate::triggers::{NewRun, queue};
+use crate::work::{self, Part, Work};
 use crate::ws::Snapshot;
-use crate::{git, prompt};
 
 impl Core {
     pub(super) fn list_runs(&self, p: &P) -> Result<Value> {
         let status = p.0["status"].as_array().filter(|s| !s.is_empty()).map(|s| json!(s).to_string());
         let find = p.o("find").map(|f| f.trim().replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
         let mut rows = self.db.rows(
-            "SELECT id, pipeline, number, title, status, source, repository, branch, test, error, cost_usd, tokens, \
+            "SELECT id, pipeline, number, title, status, source, repository, along, branch, test, error, cost_usd, tokens, \
              created_at, ended_at, state, json_extract(snapshot, '$.pipeline.name') AS name, \
              (SELECT json_group_array(json_object('id', json_extract(s.value, '$.id'), \
               'name', json_extract(s.value, '$.name'), 'use', json_extract(s.value, '$.use'))) \
@@ -31,7 +32,8 @@ impl Core {
              (SELECT count(*) FROM audit a WHERE a.run_id = runs.id AND a.what IN \
               ('changed the document', 'asked for a change', 'run again', 'start over')) AS changes \
              FROM runs WHERE (?1 IS NULL OR status IN (SELECT value FROM json_each(?1))) \
-             AND (?2 IS NULL OR repository = ?2) AND (?3 IS NULL OR pipeline = ?3) \
+             AND (?2 IS NULL OR repository = ?2 OR EXISTS (SELECT 1 FROM json_each(along) WHERE value = ?2)) \
+             AND (?3 IS NULL OR pipeline = ?3) \
              AND (?4 IS NULL OR title LIKE '%' || ?4 || '%' ESCAPE '\\' OR CAST(id AS TEXT) = ?4) \
              ORDER BY id DESC LIMIT ?5",
             params![
@@ -116,7 +118,8 @@ impl Core {
 
     pub(super) fn run_view(&self, id: i64) -> Result<Value> {
         let (mut run, snap, st) = self.run(id)?;
-        let change = if run["worktree"].as_str().is_some_and(|w| Path::new(w).exists()) || snap.repository.is_none() {
+        let work = Work::there(&run, &snap);
+        let change = if work.is_some_and(|w| w.is_there()) || snap.repository.is_none() {
             self.change(&run, &snap).unwrap_or(Value::Null)
         } else {
             Value::Null
@@ -167,6 +170,7 @@ impl Core {
             "pipeline": pipeline,
             "agents": agents,
             "repository": snap.repository,
+            "along": snap.along,
             "outside": outside,
             "steps": steps,
             "agent_runs": agent_runs,
@@ -186,30 +190,33 @@ impl Core {
     /// The changed files of a run, or the diff of one of them.
     pub(super) fn diff(&self, id: i64, path: Option<&str>) -> Result<Value> {
         let (run, snap, _) = self.run(id)?;
-        let base = run["base_sha"].as_str().context("this run has no code")?;
-        let tree = run["worktree"].as_str().map(PathBuf::from).filter(|w| w.exists());
-        let said = |look: git::Look| -> Result<Value> {
-            Ok(match path {
-                Some(f) => json!({"path": f, "diff": prompt::cut(&look.diff(base, Some(f))?, 600_000)}),
-                None => json!(look.changed(base)?),
-            })
-        };
-        if let Some(tree) = &tree {
-            return said(git::Look::at(tree)?);
-        }
+        let work = Work::there(&run, &snap).context("this run has no code")?;
+        let base = work::base(&run).context("this run has no code")?;
         // The checkout is gone once a run has ended, but its branch has every commit.
-        let repo = snap.repository.as_ref().map(|r| expand(&r.path)).context("no repository")?;
-        said(git::Look::of(&repo, format!("refs/heads/{}", text(&run["branch"]))))
+        let homes: Vec<PathBuf> = work.parts().iter().map(Part::home).collect();
+        let look = if work.is_there() { work.look()? } else { work.look_on(&homes, &text(&run["branch"])) };
+        Ok(match path {
+            Some(f) => json!({"path": f, "diff": prompt::cut(&look.diff(base, f)?, 600_000)}),
+            None => json!(look.changed(base)?),
+        })
     }
 
     pub(super) fn start(&self, p: &P) -> Result<Value> {
         let id = p.s("pipeline")?;
         let test = p.b("test");
-        let (mut snap, number) = self.snapshot_to_run(p, id, test)?;
-        if snap.pipeline.repository.as_deref() == Some(crate::ws::ANY) {
-            self.ws.bind(&mut snap, p.o("repository").context("say which repository this work is for")?)?
+        let (snap, number, brought) = self.to_run(p, id, test)?;
+        // They were not there when somebody looked at where the pipeline sends things.
+        let seen = |w: &Way| {
+            let same = |x: &Value| x["text"] == w.text.as_str() && x["to"].as_str() == w.to.as_deref();
+            p.0["agreed"].as_array().is_some_and(|all| all.iter().any(same))
+        };
+        if let Some(w) = brought.iter().find(|w| !seen(w)) {
+            bail!(
+                "with these repositories, `{}` goes to {} as well. Look at it before you start",
+                w.text,
+                w.to.as_deref().unwrap_or("another place")
+            )
         }
-        let snap = self.ws.at_host(snap)?;
         let request = p.s("request")?.trim();
         if request.is_empty() {
             bail!("say what should change")
@@ -237,6 +244,30 @@ impl Core {
         })?;
         self.say(json!({"type": "run", "run": run}));
         Ok(json!({"run": run}))
+    }
+
+    /// What a run would work with, and what it would get hold of only because of the repositories that go along.
+    fn to_run(&self, p: &P, id: &str, test: bool) -> Result<(Snapshot, i64, Vec<Way>)> {
+        let (deployed, number) = self.snapshot_to_run(p, id, test)?;
+        let mut snap = deployed.clone();
+        if snap.pipeline.repository.as_deref() == Some(crate::ws::ANY) {
+            self.ws.bind(&mut snap, p.o("repository").context("say which repository this work is for")?)?
+        }
+        let along: Vec<&str> = p.0["along"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if along.is_empty() {
+            return Ok((self.ws.at_host(snap)?, number, vec![]));
+        }
+        self.ws.bring_along(&mut snap, &along)?;
+        let snap = self.ws.at_host(snap)?;
+        let brought = self.brought(&snap, &deployed);
+        Ok((snap, number, brought))
+    }
+    /// Asked before the start: whether these repositories can go together, and what is new with them.
+    pub(super) fn look_ahead(&self, p: &P) -> Result<Value> {
+        Ok(match self.to_run(p, p.s("pipeline")?, false) {
+            Ok((.., brought)) => json!({"brought": brought}),
+            Err(why) => json!({"brought": [], "problem": format!("{why:#}")}),
+        })
     }
 
     /// A test run takes the text as it is now, a real run takes what was last deployed.
@@ -277,8 +308,8 @@ impl Core {
             bail!("stop the run first")
         }
         self.hush_all(id).await?;
-        if let (Some(r), Some(w)) = (&snap.repository, run["worktree"].as_str()) {
-            git::remove_worktree(&expand(&r.path), w.as_ref())
+        if let Some(work) = Work::there(&run, &snap) {
+            work.remove()
         }
         self.room(id).clear();
         self.db.exec("DELETE FROM runs WHERE id = ?1", [id])?;

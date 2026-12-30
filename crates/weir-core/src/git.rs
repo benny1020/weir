@@ -42,6 +42,10 @@ fn with_index(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<String>
     cmd.arg("-C").arg(dir);
     // The `.git` file in a checkout only points somewhere, and that somewhere can name programs to run.
     if let Ok(at) = std::fs::read_to_string(pin(dir)) {
+        // And a link in the place of a checkout would have the files of somebody else committed.
+        if dir.is_symlink() {
+            bail!("there is a link where the checkout {} was, so nothing is done in it", dir.display())
+        }
         cmd.arg(format!("--git-dir={}", at.trim())).arg("--work-tree").arg(dir);
     }
     if let Some(i) = index {
@@ -194,9 +198,16 @@ fn turns(repo: &Path) -> Arc<Mutex<()>> {
 
 /// Whether a checkout is one that is only looked at.
 pub fn on_no_branch(dir: &Path) -> bool {
-    std::fs::read_to_string(pin(dir))
-        .and_then(|d| std::fs::read_to_string(Path::new(d.trim()).join("HEAD")))
-        .is_ok_and(|h| !h.starts_with("ref:"))
+    on_branch(dir).is_some_and(|b| b.is_empty())
+}
+/// The branch of a checkout, with nothing in it for one that is only looked at.
+pub fn on_branch(dir: &Path) -> Option<String> {
+    // Without a pin nobody has worked in it: Weir was closed while it made it.
+    let at = std::fs::read_to_string(pin(dir)).or_else(|_| {
+        std::fs::read_to_string(dir.join(".git")).map(|t| t.trim_start_matches("gitdir:").trim().to_string())
+    });
+    let head = std::fs::read_to_string(Path::new(at.ok()?.trim()).join("HEAD")).ok()?;
+    Some(head.trim().strip_prefix("ref: refs/heads/").unwrap_or("").to_string())
 }
 
 /// What the folder of a checkout is called once nobody needs it.
@@ -223,6 +234,12 @@ pub fn sweep(trees: &Path) {
     for e in std::fs::read_dir(trees).into_iter().flatten().flatten() {
         // The folder can be one that somebody keeps other things in.
         let name = e.file_name().to_string_lossy().into_owned();
+        if crate::work::is_around(&e.path()) && !e.path().is_symlink() {
+            sweep(&e.path());
+            // It stays as long as there is something in it.
+            let _ = std::fs::remove_dir(e.path());
+            continue;
+        }
         if name.strip_prefix(GONE).is_some_and(|id| uuid::Uuid::try_parse(id).is_ok()) {
             let _ = std::fs::remove_dir_all(e.path());
         }
@@ -449,10 +466,6 @@ impl<'a> Look<'a> {
     }
 }
 
-pub fn changed(dir: &Path, from: &str) -> Result<Vec<Changed>> {
-    Look::at(dir)?.changed(from)
-}
-
 /// Undo what was done to one file since `from`.
 pub fn restore(dir: &Path, from: &str, path: &str) -> Result<()> {
     if git(dir, &["cat-file", "-e", &format!("{from}:{path}")]).is_ok() {
@@ -549,6 +562,10 @@ pub fn inside(root: &Path, rel: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn changed(dir: &Path, from: &str) -> Result<Vec<Changed>> {
+        Look::at(dir)?.changed(from)
+    }
 
     pub fn repo() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();

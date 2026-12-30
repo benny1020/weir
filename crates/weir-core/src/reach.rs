@@ -18,6 +18,8 @@ pub enum What {
     Command,
     Address,
     Network,
+    /// A place in the home folder that is open for one repository, and with it for whatever is changed together with it.
+    File,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -34,6 +36,12 @@ pub struct Way {
     /// An extension gets what its manifest asks for, and the person has said yes to that when installing it.
     #[serde(skip)]
     settled: bool,
+}
+impl Way {
+    /// One that nobody has seen yet.
+    pub fn new(kind: What, text: &str, to: Option<String>, step: Option<&str>) -> Self {
+        Way { step: step.map(Into::into), agent: None, kind, text: text.into(), to, new: true, settled: false }
+    }
 }
 
 /// What has to be looked up to know it.
