@@ -448,6 +448,7 @@ export const KO: Record<string, string> = {
     "작업 폴더 {}가 있던 자리에 링크가 있어서 아무것도 하지 않았습니다",
   "this step goes from one repository to the next, so try it again. It does nothing twice":
     "레포지토리마다 차례로 하는 스텝이라 다시 해야 합니다. 이미 끝난 것은 두 번 하지 않습니다",
+  "the repository is gone": "레포지토리를 찾을 수 없습니다",
   "no such file in this run": "이 실행에 그런 파일이 없습니다",
   "a commit of this run is not known": "이 실행의 커밋을 알 수 없습니다",
   "`{}` is at a code host and `{}` is at none, so they cannot go together. Choose one in the settings of `{}`":

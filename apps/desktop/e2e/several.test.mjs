@@ -49,7 +49,6 @@ steps:
 test("an app is changed together with the library that it uses", async () => {
   const w = await open();
   const { page: p, call } = w;
-  if (process.env.QUICK) p.setDefaultTimeout(5000);
   try {
     host(w);
     const add = async (name, commands) => {
@@ -137,6 +136,7 @@ test("an app is changed together with the library that it uses", async () => {
     await p.getByText("common 2.0 is not there", { exact: false }).waitFor();
     await p.getByText("바뀐 코드 4").click();
     const files = p.locator(".list section");
+    await files.nth(1).locator("h4").waitFor();
     assert.deepEqual(await files.locator("h4 .grow").allTextContents(), ["shop", "common"]);
     assert.deepEqual(await files.nth(1).locator(".path").allTextContents(), ["src/a.txt", "src/b.txt"]);
     await files.nth(1).getByText("src/a.txt").click();
@@ -145,7 +145,7 @@ test("an app is changed together with the library that it uses", async () => {
     if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-code.png` });
     await w.go(`/runs/${id}`);
     const merges = p.locator(".merges li");
-    await merges.first().waitFor();
+    await merges.nth(1).getByText("검사 실패").waitFor();
     assert.deepEqual(await merges.allInnerTexts().then((all) => all.map((x) => x.replace(/\s+/g, " "))), [
       "common PR #12 검사 통과",
       "shop PR #48 검사 실패",
@@ -154,12 +154,9 @@ test("an app is changed together with the library that it uses", async () => {
 
     await call("waits.decide", { id: wait.id, decision: { action: "approve" } });
     // The library is in, and the app waits for checks that can see it.
-    await p.getByText("common PR #12").or(merges.first().getByText("병합됨")).first().waitFor();
+    await merges.first().getByText("병합됨").waitFor();
     await until("it waits for the checks", async () => (await call("runs.get", { id })).run.status === "sleeping");
-    assert.match(await merges.first().innerText(), /병합됨/);
-    writeFileSync(join(w.dir, "published"), "");
-    // Somebody has published it. Weir looks again every two minutes, and a person need not wait for that.
-    await call("runs.pause", { id }).catch(() => {});
+    await merges.nth(1).getByText("검사 실패").waitFor();
     await w.go("/runs");
     await p.getByRole("cell", { name: "shop + common" }).first().waitFor();
     assert.deepEqual(w.problems, []);

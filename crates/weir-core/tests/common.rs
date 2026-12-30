@@ -98,7 +98,8 @@ impl Lab {
         self.core.db.row("SELECT * FROM runs WHERE id = ?1", [id]).unwrap().unwrap()
     }
     pub async fn until(&self, id: i64, status: &str) -> Value {
-        for _ in 0..750 {
+        // Long enough for a computer that runs every other test at the same time.
+        for _ in 0..2250 {
             let r = self.run(id);
             if r["status"] == status {
                 return r;

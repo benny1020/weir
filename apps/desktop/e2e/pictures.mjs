@@ -1,7 +1,7 @@
 // Draws the pictures in the README from the real window and the demo.
 //   npm run build && node e2e/pictures.mjs [name …] [--en]
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import gifenc from "gifenc";
 import { PNG } from "pngjs";
@@ -318,6 +318,151 @@ const films = {
       await w.write(say("상품 일부만 환불할 수 있게 해 주세요", "Let people refund part of an order"));
       await w.point(w.button(say("시작", "Start"), { exact: true }));
       await wait(w, 700);
+    });
+    await w.close();
+  },
+  /** An app and the library that it uses, from the start to the merge of both. */
+  async several() {
+    const w = await start({ fast: true });
+    const file = (name, text) => {
+      mkdirSync(join(w.dir, name, ".."), { recursive: true });
+      writeFileSync(join(w.dir, name), text);
+    };
+    // Agents and a code host that have their answers ready, so that nothing is asked for and nothing is sent.
+    const steps = readFileSync(new URL("../../../crates/weir-core/src/host.yml", import.meta.url), "utf8");
+    const x = (kind) => `home/extensions/${kind}/9.0.0/`;
+    file(
+      `${x("github")}extension.yml`,
+      `api: 1\nname: github\nversion: 9.0.0\nrun: [node, main.mjs]\nprovides: [host]\n\nsteps:${steps.split("\nsteps:")[1]}`,
+    );
+    file(
+      `${x("studio")}extension.yml`,
+      "api: 1\nname: studio\nversion: 9.0.0\nrun: [node, main.mjs]\nrunners:\n  - { id: run }\n",
+    );
+    const answer = (body) => `import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const line = await new Promise((r) => createInterface({ input: process.stdin }).once("line", r));
+const { id, method, params } = JSON.parse(line);
+const say = (result) => (console.log(JSON.stringify({ id, result })), process.exit(0));
+${body}`;
+    file(
+      `${x("github")}main.mjs`,
+      answer(`const app = !params.run.dir.endsWith("/common"),
+  about = { number: app ? 48 : 12, url: "https://github.com/acme/" + (app ? "shop/pull/48" : "common/pull/12") };
+await new Promise((r) => setTimeout(r, 500));
+const merged = ${JSON.stringify(join(w.dir, "merged"))};
+if (method === "run:checks" && app && !existsSync(merged)) {
+  console.log(JSON.stringify({ id, error: { message: "These checks failed:\\n- build: common has no GiftWrap yet" } }));
+  process.exit(0);
+}
+if (method === "run:merge") appendFileSync(merged, "1");
+say({ output: method === "run:checks" ? { passed: 3 } : method === "run:merge" ? { ...about, merged: true } : about });`),
+    );
+    const change = {
+      title: say("선물 포장", "Gift wrapping"),
+      conclusion: say(
+        "공통 모듈에 포장 종류를 더하고, 주문에서 고를 수 있게 했습니다.",
+        "The library knows the kinds of wrapping, and an order can have one.",
+      ),
+      body: say(
+        "`common`에 `GiftWrap`을 더하고 `shop`의 주문이 그것을 받습니다. 포장을 고르지 않은 주문은 전과 같습니다.",
+        "`common` has a new `GiftWrap`, and an order in `shop` takes it. Orders without one stay as they were.",
+      ),
+      verdict: "pass",
+    };
+    file(
+      `${x("studio")}main.mjs`,
+      answer(`await new Promise((r) => setTimeout(r, 1300));
+if (params.write) {
+  writeFileSync(params.dir + "/src/order.ts", 'import { GiftWrap } from "../../common/src/wrap";\\n\\nexport interface Order {\\n  items: Item[];\\n  wrap?: GiftWrap;\\n}\\n');
+  writeFileSync(params.along[0] + "/src/wrap.ts", 'export type GiftWrap = "paper" | "box";\\n\\nexport const price = (w?: GiftWrap) => (w === "box" ? 3000 : w ? 1000 : 0);\\n');
+}
+say({ result: ${JSON.stringify(change)} });`),
+    );
+    for (const [id, name, color] of [
+      ["builder", say("개발자", "Developer"), "#B54708"],
+      ["critic", say("리뷰어", "Reviewer"), "#6938EF"],
+    ])
+      file(`home/agents/${id}/1.yml`, `name: ${name}\nrunner: studio/run\nmodel: claude-opus-5-6\ncolor: "${color}"\n`);
+    for (const [name, code] of [
+      ["shop", "export interface Order {\n  items: Item[];\n}\n"],
+      ["common", "export const money = (n: number) => n.toLocaleString();\n"],
+    ]) {
+      file(`${name}/src/${name === "shop" ? "order" : "money"}.ts`, code);
+      const git = (...args) =>
+        execFileSync("git", [
+          "-C",
+          join(w.dir, name),
+          "-c",
+          "user.name=sora",
+          "-c",
+          "user.email=sora@example.com",
+          ...args,
+        ]);
+      git("init", "-q", "-b", "main");
+      git("add", "-A");
+      git("commit", "-q", "-m", "first");
+      const repository = {
+        name,
+        path: join(w.dir, name),
+        base: "main",
+        commands: { test: "sleep 0.6" },
+        host: "github",
+      };
+      await w.call("repositories.save", { id: name, repository });
+    }
+    const when = 'when: "${{ repository.host }}"';
+    const text = `version: 1
+name: ${say("개발", "Development")}
+repository: any
+triggers: [{ use: core/manual }]
+steps:
+  - { id: build, name: ${say("개발", "Build")}, use: core/agent, writes: code, agents: [{ use: builder@1 }] }
+  - { id: test, name: ${say("테스트", "Tests")}, use: core/command, with: { run: "\${{ repository.commands.test }}" } }
+  - { id: review, name: ${say("리뷰", "Review")}, use: core/agent, agents: [{ use: critic@1 }] }
+  - { id: pr, name: PR, use: host/pr@1, ${when} }
+  - { id: checks, name: ${say("CI 검사", "CI")}, use: host/checks@1, ${when} }
+  - { id: ok, name: ${say("최종 승인", "Final approval")}, use: core/approval, undo_window: 0, show: [build] }
+  - { id: merge, name: ${say("병합", "Merge")}, use: host/merge@1, ${when} }
+`;
+    await w.call("pipelines.create", { id: "both", text });
+    await w.call("pipelines.deploy", { id: "both" });
+    await w.page.reload();
+    await w.go("/start/both");
+    await wait(w, 900);
+    await film("several", w, async () => {
+      const { page: p } = w;
+      const pick = async (box, id) => {
+        await w.point(box);
+        await box.selectOption(id);
+      };
+      await w.press(p.getByLabel(say("무엇이 바뀌면 좋겠나요?", "What should change?")));
+      await w.write(say("주문에 선물 포장을 더해 주세요", "Add gift wrapping to orders"));
+      await pick(p.getByLabel(say("어느 레포지토리에서 할까요?", "In which repository?")), "shop");
+      await wait(w, 300);
+      await w.press(w.button(say("같이 고칠 레포지토리", "Another repository to change with it")));
+      await pick(p.locator(".along select"), "common");
+      await wait(w, 1500);
+      await w.press(w.button(say("시작", "Start"), { exact: true }));
+      const asked = await waiting(w);
+      await wait(w, 1300);
+      await w.press(w.button(say("결정하기", "Decide")));
+      await p.locator(".not-yet").waitFor();
+      await wait(w, 1500);
+      await w.press(
+        p
+          .getByRole("tab", { name: say(/^바뀐 코드/, /^Code/) })
+          .or(p.getByText(say(/^바뀐 코드 \d/, /^Code \d/)))
+          .first(),
+      );
+      await wait(w, 1700);
+      await w.press(w.button(say("승인하고 common부터 병합", "Approve and merge common first")));
+      await w.go(`/runs/${asked.run_id}`);
+      await until(
+        "both are merged",
+        async () => (await w.call("runs.get", { id: asked.run_id })).run.status === "done",
+      );
+      await wait(w, 1200);
     });
     await w.close();
   },
