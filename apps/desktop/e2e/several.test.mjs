@@ -90,7 +90,7 @@ test("an app is changed together with the library that it uses", async () => {
       "design",
     ]);
     // One that is not chosen yet is in nobody's way.
-    assert.ok(await w.button("시작", { exact: true }).isEnabled());
+    await until("it can start", () => w.button("시작", { exact: true }).isEnabled());
     await rows.first().selectOption("common");
     await p.getByText("common에 test 명령이 없습니다. 더해야 시작할 수 있습니다.").waitFor();
     assert.ok(await w.button("시작", { exact: true }).isDisabled());
@@ -102,7 +102,7 @@ test("an app is changed together with the library that it uses", async () => {
     await p.evaluate(() => window.dispatchEvent(new Event("focus")));
     await w.go("/start/both");
     // What was chosen is still there.
-    assert.equal(await rows.first().inputValue(), "common");
+    await until("it is still chosen", async () => (await rows.first().inputValue()) === "common");
     await p.getByText("common, shop 순서로 병합합니다.", { exact: false }).waitFor();
 
     // A second one, and the order in which they are merged.

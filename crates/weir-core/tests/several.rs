@@ -118,6 +118,17 @@ impl Two {
     }
 }
 
+/// A run is over a moment before its checkouts are.
+async fn gone(dir: &Path) {
+    for _ in 0..1000 {
+        if !dir.exists() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await
+    }
+    panic!("{} is still there", dir.display())
+}
+
 /// The app takes what is new in the library, and both change in one step.
 fn both() -> Value {
     writes(json!({"src/order.txt": "uses the new one, for a reason\n", "../common/src/lib.txt": "new\n"}))
@@ -183,7 +194,7 @@ async fn an_app_and_its_library_are_changed_and_merged_in_order() {
     assert_eq!(done["output"]["url"], "https://github/repo/7");
 
     // Nothing is left of the checkouts, and nobody has touched the folders of the person.
-    assert!(!at.parent().unwrap().exists());
+    gone(at.parent().unwrap()).await;
     assert_eq!(std::fs::read_to_string(l.library().join("src/lib.txt")).unwrap(), "old\n");
     // What changed can still be read, file by file.
     let files = l.core.call("runs.diff", json!({"id": id})).await.unwrap();
@@ -302,6 +313,7 @@ async fn a_finished_run_can_be_talked_about_with_both_repositories() {
     .await;
     let id = l.begin(json!({})).await.unwrap();
     let at = PathBuf::from(l.until(id, "done").await["worktree"].as_str().unwrap());
+    gone(at.parent().unwrap()).await;
     let m = l.say(id, "dev", "Why?", None).unwrap();
     assert_eq!(l.answer(m).await["body"], "Yes");
     assert_eq!(std::fs::read_to_string(at.join("../common/src/lib.txt")).unwrap(), "new\n");
