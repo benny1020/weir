@@ -8,6 +8,8 @@ import type { AgentInfo, Json, RunView } from "./types";
 export interface Said {
   text: string;
   run: RunView;
+  /** The repository it is about, when the run changes others as well. */
+  repository?: { id: string; name: string };
 }
 let asked: Said | null = null;
 const subs = new Set<() => void>();

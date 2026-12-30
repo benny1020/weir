@@ -20,6 +20,7 @@ use crate::people::{me, said};
 use crate::prompt::{self, cut};
 use crate::runner::{Done, Note, Trouble, chat_schema};
 use crate::store::now;
+use crate::work::{self, Part, Work};
 use crate::ws::Snapshot;
 
 /// How long the checkout of an ended run stays after the last answer.
@@ -281,8 +282,10 @@ impl Core {
             self.db.exec("UPDATE agent_runs SET session = ?2 WHERE id = ?1", params![ar, d.session])?;
         }
         // Only while the approval is still open. After that the checkout belongs to the next step.
-        if let (Some(_), Some(_), Some(w)) = (&approval, self.approval_of(&snap, to)?, run["worktree"].as_str()) {
-            git::reset(w.as_ref(), &git::head(w.as_ref())?)?
+        if let (Some(_), Some(_), Some(work)) =
+            (&approval, self.approval_of(&snap, to)?, Work::there(&run, &snap).filter(|_| code == Code::Here))
+        {
+            work.reset(&work.head()?)?
         }
         Ok(Answer {
             reply: text(&d.result["reply"]),
@@ -345,18 +348,16 @@ impl Core {
         Ok(out)
     }
 
-    /// The folder of a finished run is gone. For a conversation it is put back in the same place, on no branch.
+    /// The folders of a finished run are gone. For a conversation they are put back in the same place, on no branch.
     async fn open_look(&self, run: &mut Value, snap: &Snapshot) -> Code {
-        let Some(repo) = &snap.repository else { return Code::None };
-        let Some(dir) = run["worktree"].as_str().map(std::path::PathBuf::from) else { return Code::None };
+        let Some(work) = Work::there(run, snap) else { return Code::None };
         let _one = self.looks.lock().await;
-        if dir.join(".git").exists() {
-            return Code::Here;
-        }
-        let path = crate::sandbox::expand(&repo.path);
-        let left = self.work_left(run, &path).unwrap_or_default();
-        let sha = left.or_else(|| git::find(&path, &text(&run["base_sha"])));
-        if sha.is_some_and(|sha| git::add_look(&path, &dir, &sha).is_ok()) {
+        let put_back = |p: &Part| {
+            let left = self.work_left(run, p).unwrap_or_default();
+            let sha = left.or_else(|| git::find(&p.home(), p.at(work::base(run)?).ok()?));
+            sha.is_some_and(|sha| git::add_look(&p.home(), &p.dir, &sha).is_ok()).then_some(())
+        };
+        if work.parts().iter().all(|p| p.is_there() || put_back(p).is_some()) {
             return Code::Here;
         }
         run["worktree"] = Value::Null;
@@ -383,14 +384,14 @@ impl Core {
     }
     fn close_look(&self, run: i64) {
         let Ok((r, snap, _)) = self.run(run) else { return };
-        if let (Some(repo), Some(w), true) = (&snap.repository, r["worktree"].as_str(), r["status"] == "done") {
-            git::remove_worktree(&crate::sandbox::expand(&repo.path), w.as_ref())
+        if let (Some(work), true) = (Work::there(&r, &snap), r["status"] == "done") {
+            work.remove()
         }
     }
     /// What a crash left behind.
     pub(crate) fn close_lost_looks(&self) {
         for e in self.tree_roots().iter().flat_map(std::fs::read_dir).flatten().flatten() {
-            if let Some(run) = e.file_name().to_str().and_then(|n| n.parse().ok()) {
+            if let Some(run) = e.file_name().to_str().and_then(work::run_of) {
                 self.close_look(run)
             }
         }

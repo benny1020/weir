@@ -100,7 +100,9 @@ export interface Runner {
       model: string;
       effort: string;
       dir: string;
-      /** Whether it may change files in `dir`. */
+      /** Checkouts of other repositories that the run changes, beside `dir`. */
+      along: string[];
+      /** Whether it may change files in `dir` and in those. */
       write: boolean;
       resume: string | null;
     },

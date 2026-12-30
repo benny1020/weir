@@ -959,6 +959,7 @@ input[type="radio"] {
   background: none;
   color: var(--ink);
 }
+.node.st-open .state,
 .node.st-waiting .state {
   background: var(--human);
 }
@@ -1051,6 +1052,9 @@ input[type="radio"] {
   box-shadow:
     0 0 0 2px var(--human),
     0 0 28px rgba(245, 165, 36, 0.5);
+}
+.node.st-open {
+  box-shadow: 0 0 0 2px var(--human);
 }
 .node.st-stopped {
   box-shadow: 0 0 0 2px var(--ink3);
@@ -2424,6 +2428,65 @@ input[aria-invalid="true"] {
 }
 .path {
   overflow-wrap: anywhere;
+}
+/* The repository a file is in, when a run changes more than one. */
+.path .chip.in {
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+.list h4.of {
+  margin: 0;
+  padding: 10px 9px 5px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.list section + section h4.of {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+}
+/* What an approval has to know, whichever tab is open. */
+.not-yet {
+  margin: 10px 14px;
+}
+.not-yet p {
+  margin: 0;
+}
+.not-yet .more {
+  margin-top: 6px;
+}
+.not-yet .md {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+/* Pull requests, numbered by when they are merged. */
+.merges {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: merge;
+}
+.merges li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  counter-increment: merge;
+}
+.merges li::before {
+  content: counter(merge);
+  width: 1.2em;
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+.field .set {
+  color: var(--ink);
+  font-weight: 500;
+}
+.along {
+  gap: 9px;
 }
 .at-file {
   margin-left: 6px;

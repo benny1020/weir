@@ -243,6 +243,57 @@ for (const { provider, runner } of TOOLS)
     }
   });
 
+for (const { provider, runner } of TOOLS)
+  test(`${runner} changes an app and its library in one run`, { skip }, async () => {
+    const d = await desk(provider);
+    try {
+      const path = join(d.dir, "common"),
+        git = (...args) =>
+          execFileSync("git", ["-C", path, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args]).toString();
+      for (const [name, text] of [
+        ["src/lib.js", "// THE LIBRARY ITSELF\n"],
+        ["CLAUDE.md", "Rules of the library\n"],
+        [".claude/skills/x/SKILL.md", "---\nname: x\ndescription: a skill of the library\n---\nDo it\n"],
+      ]) {
+        mkdirSync(join(path, name, ".."), { recursive: true });
+        writeFileSync(join(path, name), text);
+      }
+      git("init", "-q", "-b", "main");
+      git("add", "-A");
+      git("commit", "-q", "-m", "first");
+      const commands = {
+        test: "node -e 'import(\"./src/cents.js\").then((m) => process.exit(m.cents === 100 ? 0 : 1))'",
+      };
+      await d.call("repositories.save", { id: "common", repository: { name: "common", path, base: "main", commands } });
+      d.ai.ai.several = true;
+      const { run } = await d.call("runs.start", {
+        pipeline: "development",
+        repository: "shop",
+        along: ["common"],
+        request: "Refund part of an order",
+      });
+      const v = await d.through(run);
+      assert.equal(v.run.status, "done", JSON.stringify(v.wait?.payload ?? v.run.error));
+      // Each has its own part of the work, on the branch of the run.
+      assert.match(d.git("show", `${v.run.branch}:src/refund.js`), /export const refund/);
+      assert.match(git("show", `${v.run.branch}:src/cents.js`), /cents = 100/);
+      if (provider === "claude") {
+        assert.match(git("show", `${v.run.branch}:src/by-hand.js`), /byHand/, "its own tool could not write there");
+        assert.ok(d.ai.ai.looked, "a reviewer could not read the library");
+      }
+      // Codex has a shell for readers as well, and before the code step there was nothing to read.
+      d.ai.near.delete("");
+      assert.deepEqual([...d.ai.near], ["export const cents = 100;"]);
+      assert.deepEqual([...d.ai.around], [""], "a command got around the two checkouts");
+      assert.ok(!d.ai.ai.skilled, "a repository brought in a skill of its own");
+      const built = v.agent_runs.find((x) => x.step === "build"),
+        { system } = await d.call("agent_runs.get", { id: built.id });
+      assert.equal(system.split("Rules of the library").length, 2, "the rules of the library are not told once");
+    } finally {
+      await d.close();
+    }
+  });
+
 test("what is wrong with a way is told apart, and another one goes on from there", { skip }, async () => {
   const d = await desk("both");
   try {

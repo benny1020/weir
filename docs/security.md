@@ -9,6 +9,7 @@ Weir lets models change code on your computer. This page says what holds them ba
 | | How |
 | --- | --- |
 | They work in a checkout of their own | A Git worktree, a branch and a temporary folder for each run. Tests and harness checks can neither read nor write the temporary folder of another run. Your own folder is never touched |
+| They cannot swap their checkout | A command in the sandbox can neither move the folder of the checkout nor put a link in its place. Should there be one all the same, Weir calls no Git in it. Files from another folder could be committed otherwise |
 | They cannot write elsewhere | Claude Code and Codex start each command in their own sandbox. Writing works in the checkout, temporary folders and package caches, never in a folder that programs are started from |
 | They cannot commit, push or merge | `.git` cannot be written. Git hooks and file monitors are switched off for Weir's own Git commands. Only Weir commits |
 | They cannot approve | There is no approval in the extension contract or the command line. Weir's records and settings cannot be changed from the sandbox, and with Claude Code not read either |
@@ -27,6 +28,8 @@ Tests and harness checks are started by Weir itself, inside macOS `sandbox-exec`
 - The key of a model connection goes to the model. No step, MCP server or extension can name it.
 - An extension gets secrets of its own, and those that you pick for it in its settings.
 - A secret that a command step has under `secrets` goes to that command only, and is hidden in logs and in what goes back to an agent. But the command may run tests that an agent has written, with internet, and those could read it and send it out. Use an account that can only read.
+- Work that takes other repositories along can open what was not there when the pipeline was deployed: the secret of a command step also goes to the command of another repository, and an agent that sees all of them can read a file that is open for one. You get a list of that before the start, and nothing starts without it having been seen. A command that Weir runs itself reads only what is open for its own repository.
+- The pull request of a repository that goes along says only which files changed there and which checks passed there. It does not say what was asked for or planned. The title, the name of the branch and the commit messages are the same, so mind the title when one of them is public. The pull request of the repository that the work is about names the others and their pull requests.
 - Where the token of an extension goes is what you filled in on its page. No pipeline can change that. An `http://` address inside a private network is only used once you have said that it is all right. `http()` of the extension kit never follows on to another server.
 - When a team shares the settings folder through Git, whoever can push to it also decides what agents may read and write (`readable`, `writable`). Keep it on a protected branch and review what changes.
 - Proxies and certificates in your shell profile are passed on to extensions, agents and tests. If the address of a proxy has a password in it, they can see that too.
@@ -41,7 +44,7 @@ Talking never approves anything, and talking alone changes nothing. An agent you
 
 ## Tested
 
-- Ways out of the sandbox: writing to the home folder, changing `.git/hooks`, following a link outwards, reading the GitHub sign-in, asking the keychain, putting a `git` of its own on the `PATH`, pointing the checkout at another Git folder, and reading the checkout or temporary folder of another run, the repository itself or the data of other apps. All were blocked. They run with `cargo test`.
+- Ways out of the sandbox: writing to the home folder, changing `.git/hooks`, following a link outwards, reading the GitHub sign-in, asking the keychain, putting a `git` of its own on the `PATH`, pointing the checkout at another Git folder, moving the checkout away and putting a link there, and reading the checkout or temporary folder of another run, the repository itself or the data of other apps. All were blocked. They run with `cargo test`.
 - `kill -9` at step boundaries and in the middle of steps, seven times in a row: no step was lost or done twice, and an outside step that was cut off came back as a question.
 - Twelve runs of three pipelines at once: all of them began with the newest commit of the remote, nothing of one showed up in another, and the original folder stayed as it was.
 - The same limits with the real Claude Code (2.1.126 and 2.1.358) against a stand-in model that asked for forbidden things, and with Codex 0.180.0 and a real model.

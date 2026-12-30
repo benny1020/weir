@@ -385,7 +385,7 @@ const Scene = memo(function Scene({
     const from = e.from ? status[e.from] : "done",
       to = status[e.to];
     if (to === "running" || to === "sleeping") return "wire now";
-    return (from === "done" || from === "skipped") && to && to !== "later" ? "wire past" : "wire";
+    return ["done", "open", "skipped"].includes(from) && to && to !== "later" ? "wire past" : "wire";
   };
   return (
     <>
@@ -473,6 +473,7 @@ const statusIcon: Record<string, ReactNode> = {
   done: <Icon name="check" size={12} width={3} />,
   running: <span className="spin" />,
   sleeping: <Icon name="clock" size={13} width={2.25} />,
+  open: <Icon name="alert" size={12} width={2.25} />,
   waiting: <Icon name="hand" size={12} width={2.25} />,
   failed: <Icon name="x" size={12} width={3} />,
   unclear: <Icon name="alert" size={12} width={2.25} />,
@@ -501,6 +502,7 @@ const NodeBox = memo(function NodeBox({
   const word =
       {
         done: t("끝남", "done"),
+        open: t("다시 검사할 것이 있음", "something is checked again"),
         running: t("일하는 중", "working"),
         sleeping: t("정한 시간을 기다림", "waiting for the set time"),
         waiting: t("사람을 기다림", "waiting for a person"),
@@ -509,7 +511,11 @@ const NodeBox = memo(function NodeBox({
         stopped: t("여기서 멈춤", "stopped here"),
         skipped: t("건너뜀", "left out"),
       }[status] ?? "",
-    said = { unclear: t("확인 필요", "Check"), stopped: t("멈춤", "Stopped") }[status];
+    said = {
+      open: t("다시 검사", "Again later"),
+      unclear: t("확인 필요", "Check"),
+      stopped: t("멈춤", "Stopped"),
+    }[status];
   return (
     <div
       className={`node ${n.kind} ${on ? "on" : ""} ${status ? `st-${status}` : ""}`}

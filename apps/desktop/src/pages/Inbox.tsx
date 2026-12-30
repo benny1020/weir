@@ -1,6 +1,7 @@
 import { go, startDemo, useAction, useCore, useTick } from "../lib/core";
+import { together } from "../lib/places";
 import type { RunRow, Wait } from "../lib/types";
-import { rowSteps, waitWord } from "../lib/standing";
+import { isOver, rowSteps, waitWord } from "../lib/standing";
 import { ago, statusKind, statusWord, t } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { Button, Empty, Loading } from "../ui/parts";
@@ -41,7 +42,11 @@ export function InboxPage() {
                   </span>
                 </span>
                 <span className="sub" style={{ textAlign: "right" }}>
-                  {w.repository && <span style={{ display: "block" }}>{w.repository}</span>}
+                  {w.repository && (
+                    <span style={{ display: "block" }} title={[w.repository, ...(w.along ?? [])].join(", ")}>
+                      {together(w.repository, w.along)}
+                    </span>
+                  )}
                   {w.due_at ? (
                     <span style={{ color: late ? "var(--red-ink)" : undefined }}>{ago(w.due_at)}</span>
                   ) : (
@@ -119,7 +124,7 @@ export function InboxPage() {
 /** One piece of work: what it is, how far it has come, and since when. */
 function Work({ r }: { r: RunRow }) {
   const steps = rowSteps(r),
-    at = steps.find((s) => !["done", "skipped", "later"].includes(s.state)),
+    at = steps.find((s) => !isOver(s.state) && !["skipped", "later"].includes(s.state)),
     going = NOW.includes(r.status);
   return (
     <button type="button" className="item" onClick={() => go("runs", r.id)}>
@@ -128,7 +133,7 @@ function Work({ r }: { r: RunRow }) {
           {r.title}
         </b>
         <span className="sub cut" style={{ display: "block" }}>
-          {[r.repository, r.name].filter(Boolean).join(", ")}
+          {[together(r.repository, r.along), r.name].filter(Boolean).join(", ")}
         </span>
       </span>
       <span className="far">

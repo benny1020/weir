@@ -34,7 +34,7 @@ test("work starts in any repository with a pipeline that is already there", asyn
     await p.reload();
     const ways = p.getByRole("radiogroup", { name: "어떤 방식으로 할까요?" });
     // Each says what it is for, and how often it asks.
-    assert.ok(await ways.getByRole("radio", { name: /^개발 .*사람 승인 2번/ }).isChecked());
+    await ways.getByRole("radio", { name: /^개발 .*사람 승인 2번/, checked: true }).waitFor();
     await ways.getByRole("radio", { name: /^Claude Code 팀 방식 .*작은 변경은 승인 없이 병합/ }).waitFor();
     assert.equal(await p.getByText("사람 승인 없이", { exact: false }).count(), 0);
     const repository = p.getByLabel("어느 레포지토리에서 할까요?");
@@ -51,7 +51,7 @@ test("work starts in any repository with a pipeline that is already there", asyn
     await w.button("레포지토리에 test 명령을 더해야 합니다").click();
     await p.waitForURL(/#\/repositories\/shop/);
     await w.go("/start");
-    assert.ok(await ways.getByRole("radio", { name: /^Anthropic/ }).isChecked());
+    await ways.getByRole("radio", { name: /^Anthropic/, checked: true }).waitFor();
     assert.equal(await p.getByLabel("무엇이 바뀌면 좋겠나요?").inputValue(), "부분 환불을 추가해 주세요");
     await repository.selectOption("bank");
     await p.getByText("이 레포지토리에 test 명령이 없습니다.").waitFor({ state: "detached" });

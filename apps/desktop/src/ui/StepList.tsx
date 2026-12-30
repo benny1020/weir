@@ -6,7 +6,19 @@ import { Icon } from "./icons";
 import { KIND_COLOR, KIND_ICON, noteOf } from "./Map";
 
 /** A pipeline to read from top to bottom, for a place where its map would be too small. */
-export function StepList({ steps, crew }: { steps: Step[]; crew: (use: string) => Crew }) {
+export function StepList({
+  steps,
+  crew,
+  several,
+}: {
+  steps: Step[];
+  crew: (use: string) => Crew;
+  /** The work is in more than one repository. */
+  several?: boolean;
+}) {
+  // A command that asks for one of the repository, and what is done at its host.
+  const each = (s: Step) =>
+    s.use.startsWith("host/") || (s.use === "core/command" && /\brepository\./.test(String(s.with?.run ?? "")));
   return (
     <ol className="flow">
       {steps.map((s, i) => {
@@ -24,6 +36,7 @@ export function StepList({ steps, crew }: { steps: Step[]; crew: (use: string) =
                 <b>{s.name || s.id}</b>
                 <span className="sub">
                   {who || noteOf(s)}
+                  {several && each(s) && t(", 레포지토리마다", ", in each repository")}
                   {back &&
                     t(
                       `, 통과하지 못하면 ${back.name || back.id}부터 다시`,

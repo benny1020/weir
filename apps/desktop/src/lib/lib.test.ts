@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { hear } from "./agui";
 import { addStep, clean, hasRule, removeStep, setPath, setStep, slug, withRule } from "./edit";
 import { layout, lines } from "./map";
-import type { Step } from "./types";
+import { partsOf, placeOf, repositoryAt, together } from "./places";
+import type { RunView, Step } from "./types";
 
 const TEXT = `# our team's way
 version: 1
@@ -185,4 +186,62 @@ it("knows a rule that is there already", () => {
   const rules = withRule("Be kind.\n- First", "Over\ntwo lines");
   for (const known of ["Be kind.", "First", " Over\ntwo lines"]) expect(hasRule(rules, known)).toBe(true);
   for (const other of ["Second", "", " "]) expect(hasRule(rules, other)).toBe(false);
+});
+
+describe("repositories that are changed together", () => {
+  const v = {
+    run: { repository: "shop" },
+    repository: { name: "Shop" },
+    along: [
+      { id: "common", folder: "common-lib", repository: { name: "Common" } },
+      { id: "design", folder: "design", repository: { name: "Design" } },
+    ],
+    pipeline: { steps: [{ id: "pr" }, { id: "checks" }, { id: "merge" }] },
+    steps: [
+      { step: "pr", status: "done", stale: 1, output: { all: [{ repository: "design", url: "https://old" }] } },
+      {
+        step: "pr",
+        status: "done",
+        stale: 0,
+        output: {
+          all: [
+            { repository: "common", url: "https://a", number: 1 },
+            { repository: "shop", url: "https://b" },
+          ],
+        },
+      },
+      {
+        step: "checks",
+        status: "done",
+        stale: 0,
+        output: {
+          all: [
+            { repository: "common", passed: 2 },
+            { repository: "shop", failed: "too old" },
+          ],
+        },
+      },
+    ],
+    parts: { merge: [{ repository: "common", merged: true }] },
+  } as unknown as RunView;
+
+  it("says where a file is, and what a list shows", () => {
+    expect(placeOf("../common-lib/src/a.ts")).toEqual({ folder: "common-lib", rest: "src/a.ts" });
+    expect(placeOf("src/a.ts")).toEqual({ folder: "", rest: "src/a.ts" });
+    expect(repositoryAt(v, "common-lib")).toEqual({ id: "common", name: "Common" });
+    expect(repositoryAt(v, "")).toEqual({ id: "shop", name: "Shop" });
+    expect([together("shop"), together("shop", ["a"]), together("shop", ["a", "b"])]).toEqual([
+      "shop",
+      "shop + a",
+      "shop +2",
+    ]);
+  });
+  it("lists the pull requests in the order of merging, with the newest that is known of each", () => {
+    const [common, design, shop] = partsOf(v);
+    expect([common.name, common.merged, common.url]).toEqual(["Common", true, "https://a"]);
+    // One where nothing has changed stays in the list. It would be odd if it vanished.
+    expect([design.name, design.url]).toEqual(["Design", undefined]);
+    expect([shop.name, shop.failed]).toEqual(["Shop", "too old"]);
+    expect(partsOf({ ...v, along: [] })).toEqual([]);
+  });
 });

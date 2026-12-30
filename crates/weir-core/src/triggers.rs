@@ -41,9 +41,10 @@ pub fn queue(t: &Transaction, n: &NewRun) -> Result<i64> {
         bail!("give the work a title or a request")
     }
     let st = State { event: n.event.clone(), ..Default::default() };
+    let along: Vec<&String> = n.snap.along.iter().map(|a| &a.id).collect();
     t.execute(
         "INSERT INTO runs(pipeline, number, title, status, source, inputs, state, snapshot, repository, test, \
-         created_at) VALUES(?1, ?2, ?3, 'queued', ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+         created_at, along) VALUES(?1, ?2, ?3, 'queued', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             n.snap.id,
             n.number,
@@ -54,7 +55,8 @@ pub fn queue(t: &Transaction, n: &NewRun) -> Result<i64> {
             serde_json::to_string(n.snap)?,
             n.snap.repository_id,
             n.test,
-            now()
+            now(),
+            (!along.is_empty()).then(|| json!(along).to_string())
         ],
     )?;
     Ok(t.last_insert_rowid())

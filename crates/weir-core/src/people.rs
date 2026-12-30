@@ -4,7 +4,6 @@
 //! approval names the exact versions and commit that were on screen, and is
 //! refused when either has moved.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
@@ -18,6 +17,7 @@ use crate::expr::{self, text};
 use crate::git;
 use crate::model::*;
 use crate::store::{after, now, row};
+use crate::work::{self, Part, Work, inner};
 use crate::ws::Snapshot;
 
 pub fn me() -> String {
@@ -84,10 +84,11 @@ impl Core {
     ) -> Result<bool> {
         let id = run["id"].as_i64().unwrap();
         let change = self.change(run, snap)?;
+        let later = self.not_yet(id, snap)?;
         let free = match step.seats {
             Some(Seats::Count(0)) => true,
-            // Work that came from outside always gets a person, however small it is.
-            Some(Seats::Risk) => change["risk"] == "low" && run["source"] == "manual",
+            // Work that came from outside always gets a person, however small it is. So does a check that has not passed.
+            Some(Seats::Risk) => change["risk"] == "low" && run["source"] == "manual" && later.is_empty(),
             _ => false,
         };
         if free {
@@ -132,14 +133,15 @@ impl Core {
             })
             .collect();
         let mut look = vec![];
-        if let (Some(w), Some(b)) = (run["worktree"].as_str(), run["base_sha"].as_str()) {
-            let guard = git::globs(&self.protected(snap))?;
-            for c in git::changed(w.as_ref(), b)? {
+        let work = Work::there(run, snap);
+        if let (Some(work), Some(b)) = (&work, work::base(run)) {
+            let guard = self.guard(snap)?;
+            for c in work.changed(b)? {
                 let why = if guard.is_match(&c.path) {
                     "protected"
-                } else if is_test(&c.path) && c.kind != "add" {
+                } else if is_test(inner(&c.path)) && c.kind != "add" {
                     "test"
-                } else if steers_checks(&c.path) {
+                } else if steers_checks(inner(&c.path)) {
                     "checks"
                 } else if c.binary {
                     "binary"
@@ -158,7 +160,7 @@ impl Core {
             .iter()
             .map(|a| json!({"step": a["step"], "version": a["version"], "title": a["data"]["title"]}))
             .collect();
-        let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
+        let sha = work.and_then(|w| w.head().ok());
         let payload = json!({
             "artifacts": artifacts,
             "sha": sha,
@@ -167,6 +169,7 @@ impl Core {
             "undo": undo,
             "change": change,
             "overruled": self.overruled(id, snap)?,
+            "later": later,
             "chat_with": step.chat_with,
             "next": ahead.first().map(|s| s.title()),
         });
@@ -230,7 +233,7 @@ impl Core {
                 {
                     bail!("the document on screen is not the newest one")
                 }
-                let sha = run["worktree"].as_str().and_then(|t| git::head(t.as_ref()).ok());
+                let sha = Work::there(&run, &snap).and_then(|w| w.head().ok());
                 if p["sha"] != json!(sha) {
                     bail!("the code changed after it was shown. Look at it again first")
                 }
@@ -365,9 +368,13 @@ impl Core {
             ("failed" | "unclear", "skip") => {
                 let why = d["note"].as_str().unwrap_or("").trim();
                 let overrule = w["payload"]["overrule"] == 1;
-                let open = self.conflicts(&run, &st);
+                let open = self.conflicts(&run, &snap, &st);
                 if step.writes_code() && !open.is_empty() {
                     bail!("the marks of a conflict are still in {}, so this step cannot be skipped", open.join(", "))
+                }
+                // One yes cannot say how far it got in each of them.
+                if w["kind"] == "unclear" && !snap.along.is_empty() && self.of_host(&snap, &step.uses) {
+                    bail!("this step goes from one repository to the next, so try it again. It does nothing twice")
                 }
                 if step.lock && w["kind"] == "failed" && !overrule {
                     bail!("the team standard requires this step, so it cannot be skipped")
@@ -584,7 +591,13 @@ impl Core {
 
     /// The commit where nothing of the later steps is left: where the first of them began, as far as that is still in
     /// the checkout. What a step in front of them has changed since then is kept, except for those that `caught` up.
-    fn began(&self, run: i64, (front, back): (&[Step], &[Step]), caught: &[String], w: &Path) -> Result<Began> {
+    fn began(
+        &self,
+        run: i64,
+        (front, back): (&[Step], &[Step]),
+        caught: &[String],
+        holds: &dyn Fn(&str) -> bool,
+    ) -> Result<Began> {
         let runs = self.db.rows(
             "SELECT step, start_sha, end_sha, stale FROM step_runs WHERE run_id = ?1 AND start_sha IS NOT NULL \
              ORDER BY id",
@@ -597,11 +610,9 @@ impl Core {
         let (before, since) = runs.split_at(kept);
         let mut starts = since.iter().filter(|r| is(r, back)).filter_map(|r| r["start_sha"].as_str());
         Ok(Began {
-            sha: starts.find(|sha| git::holds(w, sha)).map(str::to_string),
+            sha: starts.find(|sha| holds(sha)).map(str::to_string),
             // The step in front was changed on top of what these had done, so that cannot be taken out from under it.
-            stays: before
-                .iter()
-                .any(|r| is(r, back) && changed(r) && r["end_sha"].as_str().is_some_and(|sha| git::holds(w, sha))),
+            stays: before.iter().any(|r| is(r, back) && changed(r) && r["end_sha"].as_str().is_some_and(holds)),
         })
     }
 
@@ -613,29 +624,54 @@ impl Core {
         let i = if how == Redo::Start { 0 } else { i };
         let (front, after_it) = snap.pipeline.steps.split_at(i);
         let mut stays = false;
-        let merged = self.merged(&r, &snap)?;
-        if let Some(newest) = &merged {
-            self.renew(&r, &snap, newest)?
-        } else if snap.repository.is_some() {
-            self.prepare_tree(&r, &snap, how == Redo::Start)?;
-            let (r, ..) = self.run(run)?;
-            if let Some(w) = r["worktree"].as_str() {
+        // What was merged already, for whoever goes on: that repository starts again from its newest state.
+        let mut merged: Vec<String> = vec![];
+        let mut whole = false;
+        if let Some(work) = self.place(&r, &snap) {
+            let mut new: Vec<&Part> = vec![];
+            for p in work.parts() {
+                if let Some(newest) = self.merged(&r, p)? {
+                    self.renew(&self.run(run)?.0, &work, p, &newest)?;
+                    let place = if work.several() { format!(" in `{}`", p.repo.name) } else { String::new() };
+                    merged.push(format!(
+                        "What this run did{place} was merged into `{}`, and it goes on from the newest state of that \
+                         branch. Look at the files before you change them: others may have changed or reverted parts \
+                         of it since.",
+                        p.repo.base
+                    ));
+                    new.push(p)
+                }
+            }
+            whole = new.len() == work.parts().len();
+            if !whole {
+                self.prepare_tree(&self.run(run)?.0, &snap, how == Redo::Start)?;
+                let (r, ..) = self.run(run)?;
+                let work = Work::there(&r, &snap).context("the repository is gone")?;
+                let base = work::base(&r).unwrap_or("").to_string();
+                let is_new = |p: &Part| new.iter().any(|n| n.front == p.front);
+                let holds = |all: &str| {
+                    let old = |p: &&Part| !is_new(p);
+                    work.parts().iter().filter(old).all(|p| p.at(all).is_ok_and(|sha| git::holds(&p.dir, sha)))
+                };
                 let sha = match how {
                     // Only what a stopped step left lying about goes.
-                    Redo::OnTop => Some(git::head(w.as_ref())?),
+                    Redo::OnTop => Some(work.head()?),
                     Redo::Before => {
-                        let b = self.began(run, (front, after_it), &st.caught, w.as_ref())?;
+                        let b = self.began(run, (front, after_it), &st.caught, &holds)?;
                         stays = b.stays;
                         b.sha
                     }
-                    Redo::Start => r["base_sha"].as_str().map(str::to_string),
+                    Redo::Start => Some(base.clone()),
                 };
                 if let Some(sha) = sha {
-                    git::reset(w.as_ref(), &sha)?
+                    work.reset(&work.each(|p| if is_new(p) { git::head(&p.dir) } else { Ok(p.at(&sha)?.into()) })?)?
                 }
                 // The base may have been brought in later than that.
-                if let Some(b) = r["base_sha"].as_str().filter(|b| !git::holds(w.as_ref(), b)) {
-                    let fork = git::git(w.as_ref(), &["merge-base", "HEAD", b])?;
+                let fork = work.each(|p| match p.at(&base)? {
+                    b if git::holds(&p.dir, b) => Ok(b.into()),
+                    b => git::git(&p.dir, &["merge-base", "HEAD", b]),
+                })?;
+                if fork != base {
                     self.db.exec("UPDATE runs SET base_sha = ?2 WHERE id = ?1", params![run, fork])?;
                 }
             }
@@ -656,12 +692,13 @@ impl Core {
         st.choices.retain(|c| !ids.contains(&c["step"].as_str().unwrap_or("")));
         for s in after_it {
             st.feedback.remove(&s.id);
+            st.parts.remove(&s.id);
         }
         if how == Redo::Start {
             st.choices.clear()
         }
         let step = &snap.pipeline.steps[i];
-        st.marked = self.conflicts(&self.run(run)?.0, &st);
+        st.marked = self.conflicts(&self.run(run)?.0, &snap, &st);
         if how != Redo::OnTop {
             let last = self.db.row("SELECT max(id) AS id FROM agent_runs WHERE run_id = ?1", [run])?;
             st.anew = last.and_then(|l| l["id"].as_i64()).unwrap_or(0)
@@ -676,12 +713,8 @@ impl Core {
             let why = who.map(|s| crate::prompt::sent_back(s, &text(&w["payload"]["message"])));
             st.feedback.entry(step.id.clone()).or_default().extend(why)
         }
-        if let (Some(_), Some(repo)) = (&merged, &snap.repository) {
-            st.feedback.entry(step.id.clone()).or_default().push(format!(
-                "What this run did was merged into `{}`, and it goes on from the newest state of that branch. Look at \
-                 the files before you change them: others may have changed or reverted parts of it since.",
-                repo.base
-            ))
+        if !merged.is_empty() {
+            st.feedback.entry(step.id.clone()).or_default().extend(merged)
         }
         st.resume.clear();
         if how == Redo::OnTop {
@@ -734,13 +767,13 @@ impl Core {
                 .map(drop)
                 .map_err(Into::into)
         })?;
-        Ok(json!({"run": run, "stays": stays, "merged": merged.is_some()}))
+        Ok(json!({"run": run, "stays": stays, "merged": whole}))
     }
 
     pub fn open_waits(&self) -> Result<Vec<Value>> {
         self.db.rows(
             "SELECT w.id, w.run_id, w.step, w.kind, w.status, w.payload, w.created_at, w.due_at, w.effective_at, \
-             r.title, r.pipeline, r.repository, r.test FROM waits w JOIN runs r ON r.id = w.run_id \
+             r.title, r.pipeline, r.repository, r.along, r.test FROM waits w JOIN runs r ON r.id = w.run_id \
              WHERE w.status IN ('open', 'approved') ORDER BY coalesce(w.due_at, '9999'), w.id",
             [],
         )

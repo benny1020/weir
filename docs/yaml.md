@@ -141,6 +141,20 @@ The address of `origin` says whether the extension `github` or `gitlab` does the
 
 A name such as `github/token` belongs to the extension `github`, and nothing else can use it. The keys of model connections cannot be used here at all. The first time a pipeline sends a secret somewhere, a person has to agree when it is deployed.
 
+### With several repositories
+
+Somebody can add repositories to change with it when the work starts. The same pipeline then runs like this, and there is nothing to write in the YAML.
+
+| Step | Where |
+| --- | --- |
+| `core/agent` | Sees all of them. A file of the repository that the work is about is `src/x`, one of another is `../common/src/x` |
+| A command that reads `repository.` (`${{ repository.commands.test }}`) | Once in each repository with its own values, in the order of merging. The same goes for `before` and `checks` of a harness |
+| A command written out (`npm test`) | Only in the repository that the work is about |
+| `host/pr`, `host/checks`, `host/merge` | For each repository that has changed. The output is that of the repository that the work is about, and `output.all` has all of them |
+| `save_as` | In the repository that the work is about |
+
+`allow_paths`, `deny_paths` and `protected` are matched inside each repository. `repository.*` and `run.sha` below are those of the repository that the work is about, and `change.*` counts all of them. When two or more change together, `change.small` is always false and the risk is never `low`.
+
 ## Values
 
 `${{ }}` holds paths, texts, numbers, `== != < > <= >= && || !` and `contains(a, b)`. It cannot call code or read files.

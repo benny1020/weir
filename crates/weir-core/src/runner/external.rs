@@ -17,6 +17,7 @@ pub(super) async fn run(job: AgentJob<'_>, x: &Extension) -> Result<Done, Troubl
         "model": job.access.model(&job.agent.model),
         "effort": job.agent.effort,
         "dir": job.walls.tree,
+        "along": job.walls.along,
         "write": job.write,
         "resume": job.resume,
         "settings": job.settings,

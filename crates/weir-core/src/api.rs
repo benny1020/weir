@@ -62,6 +62,7 @@ impl Core {
             "runs.stats" => self.run_stats(&p),
             "runs.get" => self.run_view(p.n("id")?),
             "runs.start" => self.start(&p),
+            "runs.ahead" => self.look_ahead(&p),
             "runs.stop" => self.stop(p.n("id")?).await.map(done),
             "runs.pause" => self.pause(p.n("id")?).await.map(done),
             "runs.resume" => self.resume(p.n("id")?).map(done),

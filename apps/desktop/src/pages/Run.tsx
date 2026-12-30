@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { call, go, openUrl, refresh, useAction, useCore, useTick } from "../lib/core";
 import { stepStatus, tellAboutCode } from "../lib/standing";
+import { namesOf, partsOf, together } from "../lib/places";
 import type { Json, RunView, Step } from "../lib/types";
 import { clock, span, statusKind, statusWord, t } from "../lib/words";
 import { PipelineMap } from "../ui/Map";
@@ -70,7 +71,9 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
       refresh("runs.", "waits.", "overview");
     });
   const line = steps.map((s) => ({ id: s.id, name: s.name, state: status[s.id] }));
-  const pr = v.steps.map((s) => s.output?.url).find((u) => typeof u === "string" && u.startsWith("https://"));
+  const pr = v.steps.map((s) => s.output?.url).find((u) => typeof u === "string" && u.startsWith("https://")),
+    // With several repositories it is not clear which one is meant.
+    whose = partsOf(v).find((p) => p.url === pr);
   // Where it can go on from: the steps it has come to, up to the last one.
   const able = steps.filter((s) => s.use !== "core/approval" && status[s.id] !== "later" && status[s.id] !== "skipped");
   const ended = ["done", "failed", "rejected", "stopped"].includes(r.status);
@@ -93,7 +96,7 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
             {!!r.test && <span className="chip">{t("시험 실행", "Test run")}</span>}
           </div>
           <div className="sub cut">
-            {v.repository && `${v.repository.name}, `}
+            {v.repository && `${together(v.repository.name, namesOf(v))}, `}
             <a
               href={`#/history/${encodeURIComponent(v.pipeline.id)}`}
               title={t("이 파이프라인의 이력", "The history of this pipeline")}
@@ -119,7 +122,11 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
         {pr && (
           // A step says where it is, so say where the press leads.
           <Button icon="ext" title={pr} onClick={() => openUrl(pr)}>
-            {new URL(pr).hostname === "github.com" ? "PR" : `PR (${new URL(pr).hostname})`}
+            {whose
+              ? `${whose.name} PR${whose.number ? ` #${whose.number}` : ""}`
+              : new URL(pr).hostname === "github.com"
+                ? "PR"
+                : `PR (${new URL(pr).hostname})`}
           </Button>
         )}
         {r.status === "running" && (
@@ -163,7 +170,7 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
         </span>
       </div>
       {mode === "code" ? (
-        <CodeView run={id} total={{ lines: `${v.change?.lines ?? ""}${r.status}` }} />
+        <CodeView v={v} total={{ lines: `${v.change?.lines ?? ""}${r.status}` }} />
       ) : (
         <div className={`split ${wide && talk ? "wide" : ""}`}>
           {mode === "map" ? (

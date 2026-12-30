@@ -233,6 +233,7 @@ weir ext new our-git --kind host --lang js
 - **`pr`**: `push(run)`으로 브랜치를 올리고 PR을 엽니다. 이미 있으면 고칩니다. `number`와 `url`을 돌려줍니다.
 - **`checks`**: 다 통과할 때까지 `Wait`를, 통과하면 `passed`를 돌려줍니다. 실패하면 무엇이 왜 실패했는지 `throw`하세요. 그 글이 지시가 아닌 자료로 코드를 쓴 스텝에 전달됩니다.
 - **`merge`**: `run.approved ?? run.sha`, 바로 그 커밋만, `run.base`로 가는 PR에서만 병합합니다. 사람이 승인한 뒤에 커밋이 더 올라왔으면 거절하고, 이미 다른 커밋으로 병합돼 있으면 오류를 내야 합니다.
+- 한 실행이 여러 레포지토리를 고치면, 바뀐 레포지토리마다 한 번씩 따로 부릅니다. `run.dir`, `run.base`, `run.sha`, `run.approved`가 그 레포지토리의 것입니다. 끝난 것은 다시 부르지 않지만, 도중에 앱이 꺼졌을 수 있으니 `pr`과 `merge`는 두 번 불려도 괜찮아야 합니다.
 - 레포지토리는 `origin` 주소를 보고 찾습니다. `settings.url`과 서버가 같거나, 서버 이름의 한 부분이 확장 이름이면(`gitlab.example.com`의 `gitlab`) 그 확장입니다. 둘 이상 맞으면 사람이 고릅니다. 레포지토리 화면에서 직접 고를 수도 있습니다.
 
 기준이 되는 규격은 [`host.yml`](../crates/weir-core/src/host.yml) 하나입니다.
@@ -284,4 +285,4 @@ weir ext new our-git --kind host --lang js
 
 - 비밀값은 `permissions.secrets`에 적은 것만 전달하지만, 인터넷과 명령은 **알려 줄 뿐 막지 못합니다.** 믿을 수 있는 확장만 설치하세요.
 - 밖에서 Weir를 부르는 웹훅은 아직 없습니다. 노트북은 밖에서 닿지 않으므로 `poll`로 만드세요.
-- `runners`는 시험 단계라 규격이 바뀔 수 있습니다.
+- `runners`는 시험 단계라 규격이 바뀔 수 있습니다. 여러 레포지토리를 고치는 실행이면 `along`에 `dir` 옆의 다른 복사본들이 있습니다.

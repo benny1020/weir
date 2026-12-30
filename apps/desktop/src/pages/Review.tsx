@@ -1,9 +1,11 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { call, go, refresh, useAction, useCore, useKept, useTick } from "../lib/core";
-import { stepStatus, tellAboutCode, waitWord } from "../lib/standing";
+import { isOver, stepStatus, tellAboutCode, waitWord } from "../lib/standing";
 import type { Artifact, Json, RunView, Wait } from "../lib/types";
 import { said } from "../lib/said";
+import { namesOf, partsOf, placeOf, repositoryAt, together } from "../lib/places";
 import { ago, particle, t } from "../lib/words";
+import { Changes } from "../ui/Changes";
 import { Icon } from "../ui/icons";
 import { PipelineMap } from "../ui/Map";
 import { Button, Dialog, Diff, Empty, Labelled, Loading, Markdown, Menu, Path, Tabs } from "../ui/parts";
@@ -111,7 +113,9 @@ function Head({ view, children, sub }: { view: RunView; children?: ReactNode; su
       <Button kind="ghost" icon="undo" name={t("내 할 일로", "Back to your list")} onClick={() => go("inbox")} />
       <div className="grow" style={{ minWidth: 180 }}>
         <h1 className="cut">{view.run.title}</h1>
-        <div className="sub cut">{sub ?? [view.repository?.name, view.pipeline.name].filter(Boolean).join(", ")}</div>
+        <div className="sub cut">
+          {sub ?? [together(view.repository?.name, namesOf(view)), view.pipeline.name].filter(Boolean).join(", ")}
+        </div>
       </div>
       <button
         type="button"
@@ -126,8 +130,10 @@ function Head({ view, children, sub }: { view: RunView; children?: ReactNode; su
               <i
                 key={s.id}
                 className={
-                  x === "done"
-                    ? "done"
+                  isOver(x)
+                    ? x === "open"
+                      ? "human"
+                      : "done"
                     : x === "waiting"
                       ? "human"
                       : x === "running" || x === "sleeping"
@@ -190,6 +196,11 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
     });
   const approve = () =>
     decide({ action: "approve", choices: picked, viewed, versions: p.artifacts.map((a: Json) => [a.step, a.version]) });
+  // What is merged before the repository whose checks have not passed.
+  const before = partsOf(view)
+    .filter((x) => x.url && !p.later?.some((o: Json) => o.name === x.name))
+    .map((x) => x.name)
+    .join(", ");
   const label = answering
     ? t("답을 기다리는 중", "Waiting for the answer")
     : open
@@ -199,9 +210,11 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
             `꼭 볼 파일 ${unseen.length}개 남음`,
             `${unseen.length} file${unseen.length > 1 ? "s" : ""} left to look at`,
           )
-        : p.next
-          ? t("승인", "Approve")
-          : t("승인하고 마치기", "Approve and finish");
+        : p.later?.length
+          ? t(`승인하고 ${before}부터 병합`, `Approve and merge ${before} first`)
+          : p.next
+            ? t("승인", "Approve")
+            : t("승인하고 마치기", "Approve and finish");
   /** Goes to the next thing that keeps this from being approved. */
   const missing = () => {
     if (!open) return setTab("code");
@@ -291,11 +304,26 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
               </span>
             )}
           </div>
+          {p.later?.map((o: Json) => (
+            <div key={o.name} className="note wait not-yet">
+              <b>{t(`${o.name}의 검사가 아직 통과하지 못했습니다`, `The checks of ${o.name} have not passed yet`)}</b>
+              <p>
+                {t(
+                  `${before}의 변경이 병합돼야 통과하는 것일 수 있습니다. 승인하면 ${before}부터 바로 병합하고, ${o.name}의 병합은 검사가 통과할 때까지 기다립니다. 실제 문제라면 앞 스텝으로 돌려보내세요.`,
+                  `They may pass only once the change in ${before} is merged. If you approve, ${before} is merged at once, and ${o.name} after its checks pass. If the failure is real, send it back.`,
+                )}
+              </p>
+              <details className="more">
+                <summary>{t("무엇이 실패했나", "What failed")}</summary>
+                <Markdown text={said(o.said ?? "")} />
+              </details>
+            </div>
+          ))}
           {tab === "code" ? (
             <CodeView
               key={at}
               start={at}
-              run={r.id}
+              v={view}
               must={p.must_view}
               viewed={viewed}
               onView={(f) => setViewed((seen) => (seen.includes(f) ? seen : [...seen, f]))}
@@ -339,6 +367,12 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
                       }
                       onPick={p.chat_with ? setQuote : undefined}
                     >
+                      {shown === main && partsOf(view).length > 0 && (
+                        <section className="sect">
+                          <h3>{t("PR (병합 순서)", "Pull requests (merge order)")}</h3>
+                          <Changes v={view} />
+                        </section>
+                      )}
                       {shown === main &&
                         p.overruled?.map((o: Json) => (
                           <details key={o.step} className="note wait">
@@ -357,7 +391,12 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
                           <Icon name="eye" size={16} />
                           <span className="grow">
                             {t("승인하기 전에 꼭 볼 파일이 있습니다: ", "Look at these before you approve: ")}
-                            <span className="mono">{unseen.map((m: Json) => m.path).join(", ")}</span>
+                            {unseen.map((m: Json, i: number) => (
+                              <Fragment key={m.path}>
+                                {i > 0 && ", "}
+                                <Path of={m.path} />
+                              </Fragment>
+                            ))}
                           </span>
                           <Button small onClick={() => setTab("code")}>
                             {t("보기", "Look")}
@@ -502,7 +541,9 @@ export function Document({
                 className="row"
                 style={{ padding: "8px 13px", borderTop: i ? "1px solid var(--line)" : 0 }}
               >
-                <span className="mono cut">{f.path}</span>
+                <span className="cut">
+                  <Path of={f.path} />
+                </span>
                 <span className="sub grow cut">{f.why}</span>
                 <span className={`chip ${f.change === "add" ? "ok" : f.change === "delete" ? "bad" : ""}`}>
                   {f.change === "add"
@@ -665,7 +706,7 @@ export function Reviews({
                   </button>
                 )}
               </span>
-              <AsRule text={f.text} run={run} />
+              <AsRule text={f.text} run={run} repository={repositoryAt(run, placeOf(f.file ?? "").folder)} />
             </div>
           ))}
         </div>
@@ -738,14 +779,14 @@ export function lineDiff(a: string[], b: string[]): { k: " " | "+" | "-"; s: str
 }
 
 export function CodeView({
-  run,
+  v,
   must = [],
   viewed = [],
   onView,
   total,
   start = "",
 }: {
-  run: number;
+  v: RunView;
   /** The file to begin with. */
   start?: string;
   must?: Json[];
@@ -753,15 +794,20 @@ export function CodeView({
   onView?: (f: string) => void;
   total?: Json;
 }) {
-  const { data: files } = useCore<Json[]>("runs.diff", { id: run, sha: total?.lines });
+  const run = v.run.id as number,
+    { data: files } = useCore<Json[]>("runs.diff", { id: run, sha: total?.lines });
   const [file, setFile] = useState(start);
-  const list = useMemo(
-    () =>
-      [...(files ?? [])].sort(
-        (a, b) => Number(must.some((m) => m.path === b.path)) - Number(must.some((m) => m.path === a.path)),
-      ),
-    [files, must],
-  );
+  // Each repository on its own, and in it what has to be looked at first.
+  const groups = useMemo(() => {
+    const first = (f: Json) => Number(!must.some((m) => m.path === f.path)),
+      of = (folder: string) =>
+        (files ?? []).filter((f) => placeOf(f.path).folder === folder).sort((a, b) => first(a) - first(b));
+    return ["", ...(v.along ?? []).map((a) => a.folder)]
+      .map((folder) => ({ name: repositoryAt(v, folder)?.name ?? folder, files: of(folder) }))
+      .filter((g) => g.files.length);
+  }, [files, must, v.along]);
+  const list = groups.flatMap((g) => g.files),
+    several = !!v.along?.length;
   const now = list.some((f) => f.path === file) ? file : (list[0]?.path ?? "");
   const { data } = useCore<Json>(now ? "runs.diff" : null, { id: run, path: now, sha: total?.lines });
   useEffect(() => {
@@ -780,39 +826,54 @@ export function CodeView({
         className="scroll list"
         style={{ width: 250, flex: "none", borderRight: "1px solid var(--line)", padding: 8 }}
       >
-        {list.map((f) => {
-          const m = must.find((x) => x.path === f.path),
-            seen = viewed.includes(f.path);
-          return (
-            <button
-              type="button"
-              key={f.path}
-              className="item"
-              aria-current={f.path === now}
-              style={{ padding: "7px 9px", alignItems: "flex-start" }}
-              onClick={() => setFile(f.path)}
-            >
-              <span className="grow">
-                <Path of={f.path} />
-                <span className="row" style={{ marginTop: 3, gap: 6 }}>
-                  {m && (
-                    <span className={`chip ${seen ? "ok" : "wait"}`}>
-                      {seen ? t("봤음", "Seen") : (why[m.why] ?? m.why)}
-                    </span>
-                  )}
-                  <span className="sub">
-                    <span style={{ color: "var(--green-ink)" }}>+{f.added}</span>{" "}
-                    <span style={{ color: "var(--red-ink)" }}>-{f.removed}</span>
-                  </span>
+        {groups.map((g) => (
+          <section key={g.name}>
+            {several && (
+              <h4 className="of row">
+                <span className="grow cut">{g.name}</span>
+                <span className="sub">
+                  <span style={{ color: "var(--green-ink)" }}>+{g.files.reduce((n, f) => n + f.added, 0)}</span>{" "}
+                  <span style={{ color: "var(--red-ink)" }}>-{g.files.reduce((n, f) => n + f.removed, 0)}</span>
                 </span>
-              </span>
-            </button>
-          );
-        })}
+              </h4>
+            )}
+            {g.files.map((f) => {
+              const m = must.find((x) => x.path === f.path),
+                seen = viewed.includes(f.path);
+              return (
+                <button
+                  type="button"
+                  key={f.path}
+                  className="item"
+                  aria-current={f.path === now}
+                  style={{ padding: "7px 9px", alignItems: "flex-start" }}
+                  onClick={() => setFile(f.path)}
+                >
+                  <span className="grow">
+                    <Path of={f.path} bare />
+                    <span className="row" style={{ marginTop: 3, gap: 6 }}>
+                      {m && (
+                        <span className={`chip ${seen ? "ok" : "wait"}`}>
+                          {seen ? t("봤음", "Seen") : (why[m.why] ?? m.why)}
+                        </span>
+                      )}
+                      <span className="sub">
+                        <span style={{ color: "var(--green-ink)" }}>+{f.added}</span>{" "}
+                        <span style={{ color: "var(--red-ink)" }}>-{f.removed}</span>
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </section>
+        ))}
       </div>
       <div className="grow" style={{ display: "flex", flexDirection: "column" }}>
         <div className="row" style={{ padding: "9px 16px", borderBottom: "1px solid var(--line)" }}>
-          <span className="mono cut grow">{now}</span>
+          <span className="cut grow">
+            <Path of={now} />
+          </span>
         </div>
         <div className="scroll grow" style={{ padding: "8px 0" }}>
           {data ? <Diff text={data.diff} /> : <Loading />}
@@ -1014,12 +1075,22 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
                       "It was cut off while it was sending something, and waits so that nothing is sent twice. Please check whether it went through.",
                     )}
                   </p>
+                  {p.each && (
+                    <p className="sub">
+                      {t(
+                        "레포지토리마다 차례로 하는 스텝입니다. 다시 하면 이미 끝난 레포지토리는 건너뜁니다.",
+                        "This step goes from one repository to the next. Done again, it leaves out those that are finished.",
+                      )}
+                    </p>
+                  )}
                   <div className="row wrap">
-                    <Button kind="pri" busy={busy} onClick={() => decide({ action: "skip" })}>
-                      {t("됐습니다, 다음으로", "It went through, go on")}
-                    </Button>
-                    <Button busy={busy} onClick={() => decide({ action: "retry" })}>
-                      {t("안 됐습니다, 다시 하기", "It did not, do it again")}
+                    {!p.each && (
+                      <Button kind="pri" busy={busy} onClick={() => decide({ action: "skip" })}>
+                        {t("됐습니다, 다음으로", "It went through, go on")}
+                      </Button>
+                    )}
+                    <Button kind={p.each ? "pri" : undefined} busy={busy} onClick={() => decide({ action: "retry" })}>
+                      {p.each ? t("다시 하기", "Do it again") : t("안 됐습니다, 다시 하기", "It did not, do it again")}
                     </Button>
                   </div>
                 </>
@@ -1145,7 +1216,7 @@ function Other({ view, wait }: { view: RunView; wait: Wait }) {
       {file && (
         <Dialog huge title={t("바뀐 코드", "The code")} onClose={() => setFile("")}>
           <div style={{ height: "68vh", display: "flex", margin: "0 -18px -18px" }}>
-            <CodeView run={view.run.id} start={file} total={view.change} />
+            <CodeView v={view} start={file} total={view.change} />
           </div>
         </Dialog>
       )}

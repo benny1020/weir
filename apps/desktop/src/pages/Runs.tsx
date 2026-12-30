@@ -1,6 +1,7 @@
 import { useDeferredValue, useRef } from "react";
 import { go, useCore, useKept, useTick } from "../lib/core";
-import { rowSteps } from "../lib/standing";
+import { isOver, rowSteps } from "../lib/standing";
+import { together } from "../lib/places";
 import type { RunRow, Tally } from "../lib/types";
 import { ago, money, span, statusKind, statusWord, t } from "../lib/words";
 import { Button, Empty, Loading, Seg } from "../ui/parts";
@@ -211,7 +212,7 @@ export function RunsPage({ pipeline }: { pipeline?: string }) {
 
 function Row({ r, own, open }: { r: RunRow; own: boolean; open: () => void }) {
   const steps = rowSteps(r),
-    now = steps.find((s) => !["done", "skipped", "later"].includes(s.state));
+    now = steps.find((s) => !isOver(s.state) && !["skipped", "later"].includes(s.state));
   return (
     <tr
       tabIndex={0}
@@ -229,7 +230,9 @@ function Row({ r, own, open }: { r: RunRow; own: boolean; open: () => void }) {
           {r.test ? t(", 시험 실행", ", test run") : ""}
         </span>
       </td>
-      <td className="cut">{own ? (r.number ? `v${r.number}` : t("시험", "test")) : r.repository}</td>
+      <td className="cut" title={r.along?.length ? [r.repository, ...r.along].join(", ") : undefined}>
+        {own ? (r.number ? `v${r.number}` : t("시험", "test")) : together(r.repository, r.along)}
+      </td>
       <td>
         <StepsLine steps={steps} />
         {now && (

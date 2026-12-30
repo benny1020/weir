@@ -94,7 +94,8 @@ impl Cli for Codex {
                 format!("permissions.weir.network={{enabled={online}}}"),
             ])
         } else {
-            let roots = job.walls.open_folders().into_iter().chain(job.walls.room.iter().map(Room::path));
+            let along = job.walls.along.iter().filter(|_| job.write).cloned();
+            let roots = job.walls.open_folders().into_iter().chain(job.walls.room.iter().map(Room::path)).chain(along);
             let roots: Vec<String> = roots.map(|p| p.to_string_lossy().into_owned()).collect();
             set.extend([
                 format!("sandbox_mode={}", if job.write { "\"workspace-write\"" } else { "\"read-only\"" }),

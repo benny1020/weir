@@ -15,6 +15,7 @@ use crate::ext::{Extension, split};
 use crate::host;
 use crate::model::*;
 use crate::reach::{self, Way};
+use crate::work::folder;
 
 #[derive(Clone)]
 pub struct Workspace {
@@ -36,6 +37,20 @@ pub struct Snapshot {
     pub ext: BTreeMap<String, String>,
     pub yaml: String,
     /// The extension for the host of the repository, found when the run began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The repositories that are changed together with it, in the order in which they are merged before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub along: Vec<Along>,
+}
+
+/// A repository that a run changes besides the one that it is about.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Along {
+    pub id: String,
+    /// The name of its checkout, beside the first one.
+    pub folder: String,
+    pub repository: Repository,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
 }
@@ -476,12 +491,30 @@ impl Workspace {
             ext,
             yaml: text.into(),
             host: None,
+            along: vec![],
         })
     }
 
     /// Ties the steps for a host to the extension of the one that the repository is at, for the run that begins.
     pub fn at_host(&self, mut snap: Snapshot) -> Result<Snapshot> {
-        let Some(x) = snap.repository.as_ref().and_then(|r| self.host_of(r)) else { return Ok(snap) };
+        let own = snap.repository.as_ref().and_then(|r| self.host_of(r));
+        let asked = snap.pipeline.steps.iter().any(|s| host::step(&s.uses).is_some());
+        for a in &mut snap.along {
+            a.host = self.host_of(&a.repository).map(|x| x.manifest.name);
+            // Nobody would notice that a change was never opened.
+            if asked && a.host.is_some() != own.is_some() {
+                let (with, without) = (&a.id, &snap.repository_id);
+                let (with, without) = if a.host.is_some() { (with, without) } else { (without, with) };
+                bail!(
+                    "`{with}` is at a code host and `{without}` is at none, so they cannot go together. Choose one in the \
+                     settings of `{without}`"
+                )
+            }
+            if let Some(name) = a.host.as_ref().filter(|name| asked && !snap.ext.contains_key(*name)) {
+                bail!("this pipeline was deployed without the extension `{name}`. Deploy it again")
+            }
+        }
+        let Some(x) = own else { return Ok(snap) };
         let name = &x.manifest.name;
         for s in snap.pipeline.steps.iter_mut().filter(|s| host::step(&s.uses).is_some()) {
             let Some(version) = snap.ext.get(name) else {
@@ -517,6 +550,44 @@ impl Workspace {
         snap.repository_id = repository.into();
         snap.repository = Some(repo);
         Ok(())
+    }
+
+    /// Adds the repositories that are changed together with the one that the work is about.
+    pub fn bring_along(&self, snap: &mut Snapshot, ids: &[&str]) -> Result<()> {
+        let first =
+            snap.repository.as_ref().context("this pipeline has no repository, so none can go along with it")?;
+        let store = |r: &Repository| {
+            let ask = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+            crate::git::git(&crate::sandbox::expand(&r.path), &ask)
+        };
+        let mut there = vec![(snap.repository_id.clone(), folder(first), store(first)?)];
+        for id in ids {
+            let repository = self.repository(id)?;
+            let (name, own) = (folder(&repository), store(&repository)?);
+            // One branch can be checked out only once, so they cannot be two names for the same thing.
+            if let Some((other, ..)) = there.iter().find(|(_, _, s)| *s == own) {
+                bail!("`{id}` and `{other}` are the same repository")
+            }
+            if let Some((other, ..)) = there.iter().find(|(_, n, _)| n.eq_ignore_ascii_case(&name)) {
+                bail!("the folders of `{id}` and `{other}` have the same name, so they cannot lie side by side")
+            }
+            if let Some(i) = lacks(&snap.pipeline, &repository, id).into_iter().find(|i| i.error) {
+                bail!("{}", i.message)
+            }
+            for f in repository.context.iter().filter_map(|c| c.file.as_deref()) {
+                if let Some(t) = self.doc(f) {
+                    snap.docs.insert(f.to_string(), t);
+                }
+            }
+            there.push((id.to_string(), name.clone(), own));
+            snap.along.push(Along { id: id.to_string(), folder: name, repository, host: None })
+        }
+        // What Weir keeps beside a checkout has the same name with one of these at its end.
+        let taken = |n: &str| n.is_empty() || n == ".git" || n.ends_with(".gitdir") || n.ends_with(".given");
+        match there.iter().find(|(_, n, _)| there.len() > 1 && (taken(n) || n.contains(['"', '\\', '\n']))) {
+            Some((id, ..)) => bail!("the folder of `{id}` has a name that cannot be used here. Rename it first"),
+            None => Ok(()),
+        }
     }
 }
 

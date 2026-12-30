@@ -160,13 +160,13 @@ impl Core {
             snap.repository = Some(self.ws.repository(r)?)
         }
         let saved = self.secrets.names();
-        let mut names: Vec<String> = self
-            .ws
-            .reach_of(&snap)
-            .into_iter()
-            .filter(|w| w.kind == What::Secret && !saved.contains(&w.text))
-            .map(|w| w.text)
-            .collect();
+        let mut ways = self.ws.reach_of(&snap);
+        for r in p.0["along"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            snap.repository = Some(self.ws.repository(r)?);
+            ways.extend(self.ws.reach_of(&snap))
+        }
+        let mut names: Vec<String> =
+            ways.into_iter().filter(|w| w.kind == What::Secret && !saved.contains(&w.text)).map(|w| w.text).collect();
         names.sort();
         names.dedup();
         Ok(json!(names))

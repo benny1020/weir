@@ -89,6 +89,10 @@ INSERT INTO spent(at, access, run_id, usd) SELECT c.at, \
     WHERE c.usd > 0 ORDER BY c.at;
 CREATE INDEX spent_access ON spent(access, at);
 ",
+    // The repositories that a run changes besides the one that it is about.
+    "
+ALTER TABLE runs ADD COLUMN along TEXT;
+",
 ];
 
 pub struct Store(Mutex<Connection>);
@@ -143,9 +147,9 @@ impl Store {
 }
 
 /// Columns that hold JSON come back as JSON.
-const JSON: [&str; 15] = [
+const JSON: [&str; 16] = [
     "snapshot", "inputs", "state", "output", "result", "rounds", "data", "payload", "decision", "proposal", "cursor",
-    "detail", "extra", "parts", "steps",
+    "detail", "extra", "parts", "steps", "along",
 ];
 
 pub fn rows(c: &Connection, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Value>> {

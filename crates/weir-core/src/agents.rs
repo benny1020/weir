@@ -22,8 +22,11 @@ use crate::prompt::{self, Part};
 use crate::runner::{self, AgentJob, Note, Trouble};
 use crate::sandbox::leaked;
 use crate::store::now;
-use crate::ws::Snapshot;
+use crate::work::{self, Work, inner};
+use crate::ws::{Along, Snapshot};
 
+/// One step of one run, with everything it needs.
+#[derive(Clone, Copy)]
 pub(crate) struct Scene<'a> {
     pub run: &'a Value,
     pub snap: &'a Snapshot,
@@ -32,6 +35,15 @@ pub(crate) struct Scene<'a> {
     pub ctx: &'a Value,
     pub sr: i64,
     pub token: &'a CancellationToken,
+}
+
+/// A repository that says something to the agents of a run.
+struct Source<'a> {
+    /// What its paths begin with.
+    front: String,
+    repo: &'a Repository,
+    /// The commit that its rules are read from.
+    base: Option<&'a str>,
 }
 
 /// One question to a model.
@@ -186,18 +198,8 @@ pub fn steers_checks(path: &str) -> bool {
 }
 
 impl Core {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn agents_step(
-        self: &Arc<Self>,
-        run: &Value,
-        snap: &Snapshot,
-        st: &State,
-        step: &Step,
-        ctx: &Value,
-        sr: i64,
-        token: &CancellationToken,
-    ) -> Result<Outcome> {
-        let s = Scene { run, snap, st, step, ctx, sr, token };
+    pub(crate) async fn agents_step(self: &Arc<Self>, s: &Scene<'_>) -> Result<Outcome> {
+        let Scene { run, snap, step, sr, .. } = *s;
         if let Some(m) = self.over_budget(run["id"].as_i64().unwrap(), snap)? {
             return Ok(Outcome::Limit(m));
         }
@@ -205,7 +207,7 @@ impl Core {
         if step.run == Some(RunMode::Sequence) || step.agents.len() == 1 {
             let mut before = vec![];
             for a in &step.agents {
-                let r = self.one_agent(&s, a, &before).await?;
+                let r = self.one_agent(s, a, &before).await?;
                 if let Ok(v) = &r {
                     before.push((snap.agents[&a.uses].name.clone(), v.clone()))
                 }
@@ -220,7 +222,6 @@ impl Core {
                 step.agents
                     .iter()
                     .map(|a| {
-                        let s = &s;
                         Box::pin(async move { (a.uses.clone(), self.one_agent(s, a, &[]).await) })
                             as Pin<Box<dyn Future<Output = _> + Send>>
                     })
@@ -250,10 +251,10 @@ impl Core {
         }
         let mut art = if ok.len() == 1 { ok[0].1.clone() } else { combine(step, &ok) };
         if step.writes_code() {
-            let (w, start) = (run["worktree"].as_str().context("a code step needs a repository")?, self.start_sha(sr)?);
+            let work = Work::there(run, snap).context("a code step needs a repository")?;
             // What really changed, not what the agent says it changed.
             let said = art["files"].as_array().cloned().unwrap_or_default();
-            let changed = git::changed(w.as_ref(), &start)?;
+            let changed = work.changed(&self.start_sha(sr)?)?;
             let files = changed.iter().map(|c| {
                 let why = said.iter().find(|f| f["path"] == c.path.as_str()).map_or(String::new(), |f| text(&f["why"]));
                 json!({"path": c.path, "change": c.kind, "added": c.added, "removed": c.removed, "why": why})
@@ -350,24 +351,33 @@ impl Core {
         base: Option<&str>,
     ) -> Result<Vec<Part>> {
         let mut parts = vec![Part::new("rules", "Weir", prompt::rules(&agent.name, &snap.settings.language, step))];
-        let repo = snap.repository.as_ref();
+        let repos: Vec<Source> = work::repositories(snap)
+            .map(|(front, repo)| Source { base: base.and_then(|b| work::commit(b, &front)), front, repo })
+            .collect();
         let mut add = |layer, name: &str, t: &str| {
             if !t.trim().is_empty() {
                 parts.push(Part::new(layer, name, t))
             }
         };
         add("team", "Team rules", &snap.settings.instructions);
+        if let (Some(own), false) = (&snap.repository, snap.along.is_empty()) {
+            let named = |a: &'_ Along| (a.repository.name.clone(), a.folder.clone(), a.repository.base.clone());
+            let others: Vec<_> = snap.along.iter().map(named).collect();
+            let others: Vec<_> = others.iter().map(|(n, f, b)| (n.as_str(), f.as_str(), b.as_str())).collect();
+            add("repository", "The repositories of this work", &prompt::several(&own.name, &others))
+        }
         let mut heard = vec![];
-        if let Some(r) = repo {
+        for Source { front, repo: r, base } in &repos {
             if let Some(b) = base {
                 let guides = guides::of(&crate::sandbox::expand(&r.path), b);
                 for (file, text) in &guides.read {
-                    add("repository", file, text)
+                    add("repository", &format!("{front}{file}"), text)
                 }
                 if !guides.below.is_empty() {
-                    add("repository", "Rules of folders", &guides::of_folders(&guides.below))
+                    let below: Vec<String> = guides.below.iter().map(|f| format!("{front}{f}")).collect();
+                    add("repository", "Rules of folders", &guides::of_folders(&below))
                 }
-                heard.extend(guides.read.into_iter().map(|(f, _)| f));
+                heard.extend(guides.read.into_iter().map(|(f, _)| format!("{front}{f}")));
             }
             add("repository", &r.name, &r.instructions)
         }
@@ -376,33 +386,37 @@ impl Core {
         add("step", step.title(), &step.instructions);
         add("step", step.title(), &u.add.instructions);
         let own = agent.context.len() - u.add.context.len();
-        let lists: [(&'static str, &[Context]); 5] = [
-            ("team", &snap.settings.context),
-            ("repository", repo.map_or(&[], |r| &r.context)),
-            ("pipeline", &snap.pipeline.context),
-            ("agent", &agent.context[..own]),
-            ("step", &agent.context[own..]),
-        ];
-        for (layer, list) in lists {
-            for c in
-                list.iter().filter(|c| layer != "repository" || !c.file.as_ref().is_some_and(|f| heard.contains(f)))
-            {
-                let body =
-                    match (&c.text, &c.file, &c.url) {
-                        (Some(t), ..) => t.clone(),
-                        // From the base commit: the branch being worked on cannot rewrite its own rules.
-                        (_, Some(f), _) => match snap.docs.get(f).cloned().or_else(|| {
-                            repo.zip(base).and_then(|(r, b)| git::show(&crate::sandbox::expand(&r.path), b, f))
-                        }) {
-                            Some(t) => t,
-                            None => bail!(
-                                "context file `{f}` is in neither the settings folder nor the repository's base branch"
-                            ),
-                        },
-                        (.., Some(url)) => prompt::material(url, &fetch(url).await?),
-                        _ => continue,
-                    };
-                parts.push(Part::new(layer, c.label(), prompt::cut(&body, 60_000)));
+        // Files of the others are those of the repository that the work is about.
+        let first = repos.first();
+        let mut lists: Vec<(&'static str, &[Context], Option<&Source>)> = vec![("team", &snap.settings.context, first)];
+        lists.extend(repos.iter().map(|x| ("repository", &x.repo.context[..], Some(x))));
+        lists.extend([
+            ("pipeline", &snap.pipeline.context[..], first),
+            ("agent", &agent.context[..own], first),
+            ("step", &agent.context[own..], first),
+        ]);
+        for (layer, list, of) in lists {
+            let front = of.map_or("", |x| x.front.as_str());
+            let known = |c: &&Context| c.file.as_ref().is_some_and(|f| heard.contains(&format!("{front}{f}")));
+            for c in list.iter().filter(|c| layer != "repository" || !known(c)) {
+                // From the base commit: the branch being worked on cannot rewrite its own rules.
+                let written = |f: &str| {
+                    let x = of?;
+                    git::show(&crate::sandbox::expand(&x.repo.path), x.base?, f)
+                };
+                let body = match (&c.text, &c.file, &c.url) {
+                    (Some(t), ..) => t.clone(),
+                    (_, Some(f), _) => match snap.docs.get(f).cloned().or_else(|| written(f)) {
+                        Some(t) => t,
+                        None => bail!(
+                            "context file `{f}` is in neither the settings folder nor the repository's base branch"
+                        ),
+                    },
+                    (.., Some(url)) => prompt::material(url, &fetch(url).await?),
+                    _ => continue,
+                };
+                let name = if c.file.is_some() { format!("{front}{}", c.label()) } else { c.label() };
+                parts.push(Part::new(layer, name, prompt::cut(&body, 60_000)));
             }
         }
         Ok(parts)
@@ -456,15 +470,22 @@ impl Core {
         for (n, v) in prior {
             out += &format!("\n\n# Result of {n} in this step\n\n{}", prompt::artifact(n, v))
         }
-        if let (Some(w), Some(b)) = (s.run["worktree"].as_str(), s.run["base_sha"].as_str()) {
-            let look = git::Look::at(w.as_ref())?;
+        if let (Some(work), Some(b)) = (Work::there(s.run, s.snap), work::base(s.run)) {
+            let look = work.look()?;
             let c = look.changed(b)?;
             if !c.is_empty() {
                 out += &format!("\n\n# Code changed so far, against {}\n", &b[..b.len().min(10)]);
                 for f in c.iter().take(300) {
                     out += &format!("\n- {} ({}, +{} -{})", f.path, f.kind, f.added, f.removed)
                 }
-                out += &format!("\n\n```diff\n{}\n```", prompt::cut(&look.diff(b, None)?, 120_000));
+                let diffs: Vec<_> = look.diffs(b)?.into_iter().filter(|(_, d)| !d.is_empty()).collect();
+                for (front, diff) in &diffs {
+                    if work.several() {
+                        let place = if front.is_empty() { "." } else { front.trim_end_matches('/') };
+                        out += &format!("\n\n## In `{place}`")
+                    }
+                    out += &format!("\n\n```diff\n{}\n```", prompt::cut(diff, 120_000 / diffs.len()));
+                }
             }
         }
         let mine = self.db.row(
@@ -500,22 +521,27 @@ impl Core {
             x = self.seat() => x?,
             _ = s.token.cancelled() => return Ok(Err(Trouble::Cancelled)),
         };
-        let system = prompt::system(&self.layers(s.snap, s.step, u, &agent, s.run["base_sha"].as_str()).await?);
+        let system = prompt::system(&self.layers(s.snap, s.step, u, &agent, work::base(s.run)).await?);
         let mut task = self.task(s, &u.uses, prior)?;
         let source = agent.name.clone();
-        for cmd in &agent.harness.before {
-            let cmd = &self.repo_command(s, cmd)?;
-            if cmd.trim().is_empty() {
-                continue;
+        let work = Work::there(s.run, s.snap);
+        for written in &agent.harness.before {
+            for place in self.places(work.as_ref(), s.ctx, written) {
+                let cmd = &place.fill(written)?;
+                if cmd.trim().is_empty() {
+                    continue;
+                }
+                let line = Line { part: place.part, ..Line::new(cmd, &source) };
+                let (end, tail) = self.command(s.run, s.snap, line, s.sr, s.token).await?;
+                if end == End::Cancelled {
+                    return Ok(Err(Trouble::Cancelled));
+                }
+                task += &format!(
+                    "\n\n# Output of `{cmd}`{} ({})\n\n```\n{tail}\n```",
+                    place.named(),
+                    if end == End::Exit(0) { "worked" } else { "failed" }
+                );
             }
-            let (end, tail) = self.command(s.run, s.snap, Line::new(cmd, &source), s.sr, s.token).await?;
-            if end == End::Cancelled {
-                return Ok(Err(Trouble::Cancelled));
-            }
-            task += &format!(
-                "\n\n# Output of `{cmd}` ({})\n\n```\n{tail}\n```",
-                if end == End::Exit(0) { "worked" } else { "failed" }
-            );
         }
         let ar = self.db.tx(|t| {
             t.execute(
@@ -552,7 +578,8 @@ impl Core {
     ) -> Result<Result<Value, Trouble>> {
         let id = s.run["id"].as_i64().unwrap();
         let most = agent.harness.max_rounds.unwrap_or(2);
-        let start = s.run["worktree"].as_str().map(|w| git::head(w.as_ref())).transpose()?;
+        let work = Work::there(s.run, s.snap);
+        let start = work.as_ref().map(Work::head).transpose()?;
         // Doing a step again on top of what is there goes on in the agent's own conversation.
         let going = s.st.resume.get(&s.step.id).and_then(|m| m.get(&u.uses)).cloned();
         let (mut say, mut resume, mut done_rounds) = (task.clone(), going, vec![]);
@@ -618,16 +645,13 @@ impl Core {
             )?;
             self.say(json!({"type": "run", "run": id}));
             if wrong.is_empty() {
-                if let (Some(w), true) = (s.run["worktree"].as_str(), s.step.writes_code()) {
-                    git::commit_all(
-                        w.as_ref(),
-                        &format!(
-                            "{}\n\nWeir run {id}, step {}, {}",
-                            Some(text(&result["title"])).filter(|t| !t.is_empty()).unwrap_or(s.step.title().into()),
-                            s.step.id,
-                            u.uses
-                        ),
-                    )?;
+                if let (Some(work), true) = (&work, s.step.writes_code()) {
+                    work.commit_all(&format!(
+                        "{}\n\nWeir run {id}, step {}, {}",
+                        Some(text(&result["title"])).filter(|t| !t.is_empty()).unwrap_or(s.step.title().into()),
+                        s.step.id,
+                        u.uses
+                    ))?;
                 }
                 return Ok(Ok(result));
             }
@@ -691,7 +715,7 @@ impl Core {
             }
         }
         let hide = Redact::new(secrets.values().cloned().chain(access.endpoint().map(|e| e.key.into())));
-        let walls = self.walls(s.run, s.snap);
+        let walls = self.walls(s.run, s.snap, None);
         let minutes = q.limits.and_then(|l| l.minutes).unwrap_or(60.0);
         let mut heard = |n: Note| on(n.map(|t| hide.text(t)));
         let demo = if agent.runner == "demo" { self.demo_answers(&s.snap.settings.language) } else { Value::Null };
@@ -791,10 +815,6 @@ impl Core {
         Ok((used >= max).then(|| format!("connection {} has used ${used:.2} of its ${max:.2} for this month", a.id())))
     }
 
-    fn repo_command(&self, s: &Scene, cmd: &str) -> Result<String> {
-        Ok(text(&expr::fill(cmd, &json!({"repository": s.ctx["repository"]}))?))
-    }
-
     /// The harness: rules first, then the commands. The core runs all of it itself.
     async fn verify(
         self: &Arc<Self>,
@@ -811,15 +831,15 @@ impl Core {
         let mut add = |name: String, wrong: Option<String>| {
             out.push(json!({"name": name, "ok": wrong.is_none(), "detail": wrong.unwrap_or_default()}))
         };
-        let tree = self.tree(s.run);
+        let work = Work::there(s.run, s.snap);
         let mut paths = vec![];
-        if let Some(sha) = start {
-            let look = git::Look::at(&tree)?;
+        if let (Some(sha), Some(work)) = (start, &work) {
+            let look = work.look()?;
             let changed = look.changed(sha)?;
             if !s.step.writes_code() {
                 // A reader that wrote something: drop it and go on.
                 if !changed.is_empty() {
-                    git::reset(&tree, sha)?;
+                    work.reset(sha)?;
                 }
             } else {
                 let deny = git::globs(&h.deny_paths)?;
@@ -828,13 +848,14 @@ impl Core {
                     .filter(|l| !l.is_empty())
                     .map(|l| git::globs(l))
                     .collect::<Result<_>>()?;
+                // They say what may be changed in a repository, whichever of them it is.
                 let bad: Vec<String> = changed
                     .iter()
                     .map(|c| c.path.clone())
-                    .filter(|p| deny.is_match(p) || allow.iter().any(|a| !a.is_match(p)))
+                    .filter(|p| deny.is_match(inner(p)) || allow.iter().any(|a| !a.is_match(inner(p))))
                     .collect();
                 for p in &bad {
-                    git::restore(&tree, sha, p)?;
+                    work.restore(sha, p)?;
                 }
                 if !h.deny_paths.is_empty() || !allow.is_empty() {
                     add(
@@ -846,7 +867,7 @@ impl Core {
                 }
                 let gone: Vec<&str> = changed
                     .iter()
-                    .filter(|c| c.kind == "delete" && is_test(&c.path))
+                    .filter(|c| c.kind == "delete" && is_test(inner(&c.path)))
                     .map(|c| c.path.as_str())
                     .collect();
                 add(
@@ -880,7 +901,7 @@ impl Core {
                     }
                 }
                 if !s.st.marked.is_empty() {
-                    let open = git::unresolved(&tree, &s.st.marked);
+                    let open = work.unresolved(&s.st.marked);
                     add(
                         say("충돌이 남지 않음", "No conflict is left"),
                         (!open.is_empty())
@@ -928,7 +949,7 @@ impl Core {
         }
         if !h.checks.is_empty() && out.iter().all(|c| c["ok"] == true) {
             // Checks can read what was handed in, so a reviewer can have checks as well.
-            let dir = git::given(&tree).join(uuid::Uuid::now_v7().to_string());
+            let dir = git::given(&self.tree(s.run)).join(uuid::Uuid::now_v7().to_string());
             std::fs::create_dir_all(&dir)?;
             std::fs::write(dir.join("result.json"), result.to_string())?;
             std::fs::write(dir.join("changed.txt"), paths.join("\n"))?;
@@ -936,29 +957,38 @@ impl Core {
                 .map(|(k, f)| (k.to_string(), dir.join(f).to_string_lossy().into_owned()))
                 .into();
             for c in &h.checks {
-                if s.token.is_cancelled() {
-                    break;
+                for place in self.places(work.as_ref(), s.ctx, &c.run) {
+                    if s.token.is_cancelled() {
+                        break;
+                    }
+                    let cmd = place.fill(&c.run)?;
+                    // This repository has no such command, so there is nothing to check.
+                    if cmd.trim().is_empty() {
+                        continue;
+                    }
+                    let line = Line { env: env.clone(), part: place.part, ..Line::new(&cmd, &agent.name) };
+                    let (end, tail) = self.command(s.run, s.snap, line, s.sr, s.token).await?;
+                    let wrong = match end {
+                        End::Exit(0) => None,
+                        End::Timeout => Some(format!("`{cmd}` did not finish within 15 minutes\n{tail}")),
+                        _ => Some(format!("```\n{}\n```", prompt::cut(&tail, 8000))),
+                    };
+                    let mut said = json!({
+                        "name": c.label(),
+                        "ok": wrong.is_none(),
+                        "detail": wrong.unwrap_or_default(),
+                        "run": cmd,
+                    });
+                    if let Some(name) = place.name() {
+                        said["name"] = format!("{} ({name})", c.label()).into();
+                        said["repository"] = name.into()
+                    }
+                    out.push(said);
                 }
-                let cmd = self.repo_command(s, &c.run)?;
-                // This repository has no such command, so there is nothing to check.
-                if cmd.trim().is_empty() {
-                    continue;
-                }
-                let (end, tail) = self
-                    .command(s.run, s.snap, Line { env: env.clone(), ..Line::new(&cmd, &agent.name) }, s.sr, s.token)
-                    .await?;
-                let wrong = match end {
-                    End::Exit(0) => None,
-                    End::Timeout => Some(format!("`{cmd}` did not finish within 15 minutes\n{tail}")),
-                    _ => Some(format!("```\n{}\n```", prompt::cut(&tail, 8000))),
-                };
-                out.push(
-                    json!({"name": c.label(), "ok": wrong.is_none(), "detail": wrong.unwrap_or_default(), "run": cmd}),
-                );
             }
             let _ = std::fs::remove_dir_all(&dir);
-            if let (Some(sha), false) = (start, s.step.writes_code()) {
-                git::reset(&tree, sha)?;
+            if let (Some(sha), Some(work), false) = (start, &work, s.step.writes_code()) {
+                work.reset(sha)?;
             }
         }
         Ok(out)

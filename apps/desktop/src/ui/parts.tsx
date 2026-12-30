@@ -13,6 +13,7 @@ import { call, closeToast, listen, useToasts } from "../lib/core";
 import type { Field as FieldDef, Json } from "../lib/types";
 import { said } from "../lib/said";
 import { t } from "../lib/words";
+import { placeOf } from "../lib/places";
 import { Icon, type IconName } from "./icons";
 
 type Btn = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -371,16 +372,20 @@ export function Menu({
   );
 }
 /** A path that breaks after its folders and not in the middle of a name. */
-export const Path = ({ of }: { of: string }) => (
-  <span className="mono path">
-    {of.split(/(?<=\/)/).map((x, i) => (
-      <Fragment key={i}>
-        {i > 0 && <wbr />}
-        {x}
-      </Fragment>
-    ))}
-  </span>
-);
+export function Path({ of, bare }: { of: string; /** The repository is said already. */ bare?: boolean }) {
+  const { folder, rest } = placeOf(of);
+  return (
+    <span className="mono path">
+      {folder && !bare && <span className="chip in">{folder}</span>}
+      {rest.split(/(?<=\/)/).map((x, i) => (
+        <Fragment key={i}>
+          {i > 0 && <wbr />}
+          {x}
+        </Fragment>
+      ))}
+    </span>
+  );
+}
 export const Loading = () => (
   <div className="empty">
     <span className="spin" />

@@ -95,6 +95,20 @@ Lanes show who acts: people, agents, or nobody. Add a step on a line, play the f
 <tr>
 <td valign="middle">
 
+### An app and its library in one go
+
+Choose the repositories that have to change together where the work starts. They lie side by side, one agent changes them together, and each runs its own tests and gets a pull request of its own.
+
+You approve once. The library is merged first. Checks of the app that can only pass with that change are looked at again after it, and once they pass the app is merged as well.
+
+[How it works →](docs/first-change.md#together-with-a-shared-library)
+
+</td>
+<td><img src="docs/images/en/several.gif" alt="An app and its library are chosen in New work, approved once, and merged one after the other" width="100%" /></td>
+</tr>
+<tr>
+<td valign="middle">
+
 ### Your own triggers and steps
 
 A trigger that watches your tickets, a step that leaves the result on them, news in your messenger, even your own code host. You fill in one method of an interface. Weir does the settings form, the secrets, not starting twice and trying again. JavaScript and Python begin with a working example, and any other language will do. Your examples are checked on every save, without a network.

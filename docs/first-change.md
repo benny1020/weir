@@ -90,6 +90,33 @@ Talking costs model time as well. It is shown apart from the cost of the run.
 
 Agents forget everything when a run ends. What stays is the rules. Press **Make it a rule** beside something that a review found, or beside your own reason for sending work back. Word it so that it fits other work, and choose who follows it: the team, this repository or one agent. You are asked which deployed pipelines should take it over right away.
 
+## Together with a shared library
+
+A feature of an app sometimes needs a change in the library that it uses. Then both are changed in one run.
+
+In **New work**, choose the repository that the work is about (the app). Press **Another repository to change with it** below, and add the library. You can add several. They are merged in the order in which you add them, before the app. This works with every pipeline, but not for runs that a ticket or a schedule starts by itself.
+
+| | |
+| --- | --- |
+| Folders | They lie side by side under the names they have on your computer. A build of the app that takes `../common` gets the library as it is being changed |
+| Agents | One agent sees and changes all of them. The rules (`CLAUDE.md`, `AGENTS.md`) of each repository are read |
+| Tests | Each repository runs its own test command, the library first |
+| Pull requests | One for each repository that has changed, and none where nothing has. The title is the same in all, the request and the plan are only in the one of the app |
+| Approval | You see all of it at once. A change in two repositories never counts as a small one. When the code of either changes after an approval, that approval no longer counts |
+| Merging | The library is merged first, and the app once its checks pass |
+
+**When the app takes the library from a registry,** its tests and its CI cannot see the change before a new version is published.
+
+- The tests in the run can take the folder beside it. With Gradle, write the test command of the app like this. It takes the folder only when the library is changed as well.
+
+  ```bash
+  ./gradlew test $([ -d ../common ] && echo --include-build ../common)
+  ```
+
+- The CI of the app fails until the library is merged and published. Weir sends no agent back for that. The approval says which checks have not passed. Once you approve, the library is merged and the run waits. Publish the new version and run the CI of the app again: when it passes, the app is merged as well.
+
+If the tests of the library are given a secret too, or a file is open for one of the two only, you see what opens before you start.
+
 ## When it gets stuck
 
 | What you see | What to do |

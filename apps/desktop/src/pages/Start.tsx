@@ -1,18 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call, forget, go, keep, recall, useAction, useCore, useKept } from "../lib/core";
 import { inOrder } from "../lib/pipelines";
-import type { Json, Pipeline } from "../lib/types";
+import { calls, lacking } from "../lib/repositories";
+import { said } from "../lib/said";
+import type { Json, Outside, Pipeline } from "../lib/types";
 import { t } from "../lib/words";
 import { useCrew } from "../lib/crew";
+import { Along } from "../ui/Along";
 import { Button, Empty, Labelled, Loading } from "../ui/parts";
 import { StepList } from "../ui/StepList";
 import { saveSecrets } from "./Settings";
-
-/** Commands that a pipeline calls and a repository does not have. */
-const lacking = (repositories: Json[] | undefined, id: string, needs: string[]) => {
-  const now = repositories?.find((r) => r.id === id);
-  return now ? needs.filter((c) => !now.repository?.commands?.[c]?.trim()) : [];
-};
 
 /** Which repository, for a pipeline that works in any of them. */
 export function PickRepository({
@@ -69,17 +66,6 @@ export function PickRepository({
     </>
   );
 }
-/** `repository.commands.test` and the like, as far as the steps call them. */
-const calls = (p?: Pipeline) => [
-  ...new Set(
-    (p?.steps ?? []).flatMap((s) =>
-      s.use === "core/command"
-        ? [...String(s.with?.run ?? "").matchAll(/repository\.commands\.(\w+)/g)].map((m) => m[1])
-        : [],
-    ),
-  ),
-];
-
 /** One way of working, with what helps to choose: what it is for, how long it is and how often it asks. */
 function Way({ p, on, onPick }: { p: Json; on: boolean; onPick: () => void }) {
   const asks = p.approvals
@@ -105,6 +91,23 @@ function Way({ p, on, onPick }: { p: Json; on: boolean; onPick: () => void }) {
     </label>
   );
 }
+/** What somebody agrees to by taking other repositories along, after the name of the secret or the file. */
+function opened({ kind, to, step }: Outside) {
+  const [who, command] = (to ?? "").split(/: ([^]*)/);
+  if (kind === "file")
+    return t(
+      `${who}에만 열어 둔 파일. 같이 일하는 에이전트도 읽습니다`,
+      `is open for ${who} only. The agents that work in all of them can read it as well`,
+    );
+  if (step && command)
+    return (
+      <>
+        {t(`→ ${who}의 명령 `, `→ the command of ${who} `)}
+        <span className="mono">{command}</span>
+      </>
+    );
+  return `→ ${to}`;
+}
 /** So many are shown at first. */
 const FEW = 4;
 /** The one that was used last. For the first time it is the team standard. */
@@ -122,7 +125,9 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
     [request, setRequest] = useKept("start request", ""),
     [done, setDone] = useState(""),
     [link, setLink] = useState(""),
-    [repository, setRepository] = useKept("start repository", "");
+    [repository, setRepository] = useKept("start repository", ""),
+    // Repositories that change together with it. One that is not chosen yet is empty.
+    [rows, setRows] = useKept<string[]>("start along", []);
   useEffect(() => {
     if (!ready.length || ready.some((p) => p.id === id)) return;
     const own = ready.filter((p) => !p.id.startsWith("demo")),
@@ -145,8 +150,17 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
     first = ready.filter((p) => !own || !p.id.startsWith("demo")).slice(0, FEW + (own ? 0 : 1)),
     shown = every ? ready : ready.filter((p) => first.includes(p) || p === now);
   const any = full?.pipeline?.repository === "any",
-    needs = useMemo(() => calls(full?.pipeline), [full]);
-  const lacks = any ? lacking(repositories, repository, needs) : [];
+    // The one that the work is about.
+    main = any ? repository : (full?.pipeline?.repository ?? ""),
+    needs = useMemo(() => calls(full?.pipeline), [full]),
+    along = main ? rows.filter((r) => r && r !== main) : [],
+    nameOf = (r: string): string => repositories?.find((x) => x.id === r)?.repository?.name ?? r;
+  const lacks = any ? lacking(repositories, repository, needs) : [],
+    behind = along.find((r) => lacking(repositories, r, needs).length);
+  const { data: ahead } = useCore<{ brought: Outside[]; problem?: string }>(
+    read && id && along.length && !behind && !lacks.length ? "runs.ahead" : null,
+    { pipeline: id, repository: any ? repository : undefined, along },
+  );
   /** What still keeps it from starting, and the way there. */
   const missing =
     repositories && any && !repositories.length
@@ -161,20 +175,39 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
               ),
               go: () => go("repositories", repository),
             }
-          : undefined;
+          : behind
+            ? {
+                says: t(
+                  `${nameOf(behind)}에 ${lacking(repositories, behind, needs).join(", ")} 명령을 더해야 합니다`,
+                  `${nameOf(behind)} needs a ${lacking(repositories, behind, needs).join(", ")} command`,
+                ),
+                go: () => go("repositories", behind),
+              }
+            : ahead?.problem
+              ? {
+                  says: t("같이 고칠 레포지토리를 확인해 주세요", "Look at the repositories to change with it"),
+                  go: () => document.querySelector(".along")?.scrollIntoView({ block: "center", behavior: "smooth" }),
+                }
+              : undefined;
   /** Secrets that nobody has saved. It could start, and would stop at the step that needs them. */
   const { data: unsaved } = useCore<string[]>(id && (!any || repository) ? "secrets.missing" : null, {
     id,
     repository: any ? repository : undefined,
+    along,
   });
   // One with a slash belongs to an extension, and people know it by the part after it.
   const names = unsaved?.map((n) => n.split("/").pop()).join(", ");
-  const able = !!read && !missing && (!any || !!repository);
+  const others = along.map(nameOf).join(", "),
+    onlySecrets = ahead?.brought.every((w) => w.kind === "secret" && w.step);
+  const able = !!read && !missing && (!any || !!repository) && (!along.length || !!ahead);
   const begin = () =>
     run(async () => {
       const r = await call("runs.start", {
         pipeline: id,
         repository: any ? repository : undefined,
+        along,
+        // What was on the screen when the button was pressed.
+        agreed: ahead?.brought,
         request: done.trim() ? `${request.trim()}\n\n${t("끝났다고 볼 기준", "Done when")}:\n${done.trim()}` : request,
         title: request.trim().split("\n")[0],
         inputs: link.trim() ? { link: link.trim() } : {},
@@ -249,7 +282,53 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
                 onChange={(e) => setDone(e.target.value)}
               />
             </Labelled>
-            {any && <PickRepository value={repository} onChange={setRepository} needs={needs} />}
+            {any ? (
+              <PickRepository value={repository} onChange={setRepository} needs={needs} />
+            ) : (
+              main && (
+                <div className="field">
+                  {t("레포지토리", "Repository")}
+                  <span className="set">{nameOf(main)}</span>
+                </div>
+              )
+            )}
+            {main && (
+              <Along
+                own={main}
+                value={rows}
+                onChange={setRows}
+                needs={needs}
+                problem={ahead?.problem && said(ahead.problem)}
+              />
+            )}
+            {!!ahead?.brought.length && (
+              <section className="sect">
+                <h3>
+                  {onlySecrets
+                    ? t(`${others}에도 전달되는 비밀값`, `Secrets that ${others} gets too`)
+                    : t("같이 고치면 새로 열리는 것", "What opens because they go together")}
+                </h3>
+                <ul className="reaches">
+                  {ahead.brought.map((w, i) => (
+                    <li key={i}>
+                      <span className="mono">{w.text}</span>
+                      <span className="grow">{opened(w)}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="sub">
+                  {onlySecrets
+                    ? t(
+                        `배포할 때는 ${nameOf(main)}에만 가던 값입니다. 시작하면 ${others}에도 전달하는 데 동의한 것으로 봅니다.`,
+                        `When this pipeline was deployed, these went to ${nameOf(main)} only. To start is to agree that ${others} gets them too.`,
+                      )
+                    : t(
+                        "이 파이프라인을 배포할 때는 없던 것입니다. 시작하면 동의한 것으로 봅니다.",
+                        "None of this was there when the pipeline was deployed. To start is to agree to it.",
+                      )}
+                </p>
+              </section>
+            )}
             <div className="field" role="radiogroup" aria-label={t("어떤 방식으로 할까요?", "Which pipeline?")}>
               {t("어떤 방식으로 할까요?", "Which pipeline?")}
               <div className="picks">
@@ -311,7 +390,7 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
         </div>
         <aside className="scroll ahead" aria-label={t("이렇게 진행됩니다", "What will happen")}>
           <h2>{t("이렇게 진행됩니다", "What will happen")}</h2>
-          {full?.pipeline && <StepList steps={full.pipeline.steps} crew={crew} />}
+          {full?.pipeline && <StepList steps={full.pipeline.steps} crew={crew} several={along.length > 0} />}
           {id && (
             <button type="button" className="link" onClick={() => go("pipelines", id)}>
               {t("지도로 보고 고치기", "See and change it on the map")}

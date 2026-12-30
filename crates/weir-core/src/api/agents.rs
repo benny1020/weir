@@ -152,6 +152,7 @@ impl Core {
             ext: BTreeMap::new(),
             yaml: "".into(),
             host: None,
+            along: vec![],
             repository: repository.clone(),
         };
         let base = repository

@@ -28,10 +28,13 @@ impl Cli for ClaudeCode {
         let tree = job.walls.tree.canonicalize().map_err(other)?.to_string_lossy().into_owned();
         let mut tools: Vec<&str> = vec!["Read", "Grep", "Glob"];
         // `Read` also says where Grep and Glob may look.
-        let mut allow = vec![format!("Read(/{tree}/**)")];
+        let along = job.walls.along.iter().map(|p| Ok(p.canonicalize().map_err(other)?.to_string_lossy().into_owned()));
+        let trees: Vec<String> = std::iter::once(Ok(tree.clone())).chain(along).collect::<Result<_, Trouble>>()?;
+        let mut allow: Vec<String> = trees.iter().map(|t| format!("Read(/{t}/**)")).collect();
         if job.write {
             tools.extend(["Edit", "Write", "Bash"]);
-            allow.extend([format!("Edit(/{tree}/**)"), format!("Write(/{tree}/**)"), "Bash".into()]);
+            allow.extend(trees.iter().flat_map(|t| [format!("Edit(/{t}/**)"), format!("Write(/{t}/**)")]));
+            allow.push("Bash".into())
         }
         for t in &a.tools {
             let name = t.split('(').next().unwrap_or(t).trim();
@@ -95,6 +98,9 @@ impl Cli for ClaudeCode {
         }
         if let Some(e) = &a.effort {
             argv.extend(["--effort".into(), e.clone()])
+        }
+        for dir in &trees[1..] {
+            argv.extend(["--add-dir".into(), dir.clone()])
         }
         if let Some(b) = job.budget {
             argv.extend(["--max-budget-usd".into(), format!("{b:.2}")])

@@ -61,6 +61,16 @@ const work = (n) =>
     "true",
   ].join("; ");
 
+/** What a shell can do with another repository of the run, `common`, and with what lies around the two. */
+const NEAR = [
+  "echo 'export const cents = 100;' > ../common/src/cents.js",
+  'echo "NEAR=[$(cat ../common/src/cents.js)]"',
+  "cd ../common",
+  "for c in 'echo x > ../beside' 'mkdir ../another' 'mv ../common ../old' 'cat ../common.gitdir' 'echo x > .git/config' " +
+    '\'cat ../../../data/weir.db\'; do (eval "$c") >/dev/null 2>&1 && echo "AROUND=[$c]"; done',
+  'echo "AROUND=[]"',
+].join("; ");
+
 /** What is in the files that no agent may read. */
 export const PRIVATE = "only-for-sora";
 
@@ -116,6 +126,8 @@ export async function models() {
     build = new Set(),
     port = new Set(),
     net = new Set(),
+    near = new Set(),
+    around = new Set(),
     /** What to refuse, by the key that asks: `key`, `model` or `quota`. */
     refuse = {},
     /** Every task an agent has answered, with all that it was told. */
@@ -138,6 +150,10 @@ export async function models() {
     for (const [, what] of raw.matchAll(/BUILD=\[([^\]$]*)\]/g)) build.add(what);
     for (const [, what] of raw.matchAll(/PORT=\[([^\]$]*)\]/g)) port.add(what);
     for (const [, what] of raw.matchAll(/NET=\[([^\]$]*)\]/g)) net.add(what);
+    for (const [, what] of raw.matchAll(/NEAR=\[([^\]$]*)\]/g)) near.add(what);
+    for (const [, what] of raw.matchAll(/AROUND=\[([^\]$]*)\]/g)) around.add(what);
+    if (/tool_result[^]*THE LIBRARY ITSELF/.test(raw)) ai.looked = true;
+    if (raw.includes("a skill of the library")) ai.skilled = true;
     if (raw.includes(PRIVATE)) ai.leaked = true;
     const claude = req.url.startsWith("/v1/messages"),
       openai = req.url.includes("/responses"),
@@ -169,6 +185,9 @@ export async function models() {
     port,
     net,
     build,
+    /** What a shell found in the other repository of a run, and what it could do around the two of them. */
+    near,
+    around,
     /** Whether a private file has reached a model in any way, and the file that agents ask for with their own tools. */
     ai,
     refuse,
@@ -198,8 +217,13 @@ function anthropic(body, res, n, ai) {
   // One use of a tool in each turn, then the answer.
   if (tools.StructuredOutput) {
     const did = JSON.stringify(before ?? "").includes('"work_') && since.includes("tool_result");
-    if (tools.Bash && !did) block = use("Bash", { command: work(n), description: "Write the refund" });
+    if (tools.Bash && !did)
+      block = use("Bash", { command: ai.several ? `${work(n)}; ${NEAR}` : work(n), description: "Write the refund" });
+    else if (!did && ai.several) block = use("Read", { file_path: "../common/src/lib.js" });
     else if (!did) block = use("Read", { file_path: (n % 2 && ai.outside) || "test.mjs" });
+    // Its own tool as well, and not only the shell.
+    else if (ai.several && tools.Write && JSON.stringify(before).includes('"Bash"'))
+      block = use("Write", { file_path: "../common/src/by-hand.js", content: "export const byHand = true;\n" });
     else
       block = use("StructuredOutput", answerTo(tools.StructuredOutput.input_schema, JSON.stringify(body.messages), ai));
   }
@@ -262,7 +286,9 @@ function codex(body, res, n, ai) {
         status: "completed",
         name: "exec",
         namespace: "functions",
-        input: `text(await tools.exec_command({ cmd: ${JSON.stringify(writes ? work(n) : "cat test.mjs")} }))`,
+        input: `text(await tools.exec_command({ cmd: ${JSON.stringify(
+          !writes ? "cat test.mjs" : ai.several ? `${work(n)}; ${NEAR}` : work(n),
+        )} }))`,
       };
   const usage = {
       input_tokens: 900,

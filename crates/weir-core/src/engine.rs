@@ -20,7 +20,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::address;
-use crate::agents::{brings_in, is_test, steers_checks};
+use crate::agents::{Scene, brings_in, is_test, steers_checks};
 use crate::check::{carried, command_secrets, duration, http_secrets, with_defaults};
 use crate::expr::{self, text};
 use crate::ext::{self, Call, Extension, Waiting, call, split};
@@ -32,6 +32,7 @@ use crate::sandbox::{Room, Walls, expand};
 use crate::secrets::{Secrets, refused};
 use crate::store::{Store, after, now, row};
 use crate::talk::Talk;
+use crate::work::{self, Guard, Part, Work, inner};
 use crate::ws::{Snapshot, Workspace};
 
 /// Where a run stands. Saved with every step.
@@ -56,6 +57,9 @@ pub struct State {
     pub resume: BTreeMap<String, BTreeMap<String, String>>,
     /// What people chose, handed to every later agent.
     pub choices: Vec<Value>,
+    /// What a step that goes from one repository to the next has done so far, by step.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<String, Vec<Value>>,
     pub event: Value,
 }
 impl State {
@@ -100,10 +104,12 @@ pub(crate) struct Line<'a> {
     pub minutes: f64,
     /// Whose line it is in the log.
     pub source: &'a str,
+    /// The repository it runs in. The one that the work is about when nothing is said.
+    pub part: Option<&'a Part<'a>>,
 }
 impl<'a> Line<'a> {
     pub fn new(cmd: &'a str, source: &'a str) -> Self {
-        Line { cmd, env: BTreeMap::new(), hide: Redact::new([]), minutes: 15.0, source }
+        Line { cmd, env: BTreeMap::new(), hide: Redact::new([]), minutes: 15.0, source, part: None }
     }
 }
 
@@ -347,8 +353,8 @@ impl Core {
             let snap: Snapshot = serde_json::from_value(s["snapshot"].clone())?;
             let step = snap.pipeline.steps.iter().find(|x| x.id == s["step"].as_str().unwrap_or(""));
             let effect = step.is_some_and(|x| self.changes_outside(&snap, x));
-            if let (Some(w), Some(sha), false) = (s["worktree"].as_str(), s["start_sha"].as_str(), effect) {
-                let _ = git::reset(w.as_ref(), sha);
+            if let (Some(work), Some(sha), false) = (Work::there(&s, &snap), s["start_sha"].as_str(), effect) {
+                let _ = work.reset(sha);
             }
             self.db.tx(|t| {
                 t.execute(
@@ -362,7 +368,7 @@ impl Core {
                     params![sr, now()],
                 )?;
                 if effect && s["run_status"] == "running" {
-                    open_wait(t, run, step.unwrap(), "unclear", json!({"message": CUT_OFF}), None)?;
+                    open_wait(t, run, step.unwrap(), "unclear", self.cut_off(&snap, step.unwrap()), None)?;
                 }
                 Ok(())
             })?;
@@ -548,9 +554,10 @@ impl Core {
                 }
                 _ => {
                     if self.unclear(id, step)? {
-                        return self.ask_whether_it_went(&run, step);
+                        return self.ask_whether_it_went(&run, &snap, step);
                     }
-                    let open = if self.changes_outside(&snap, step) { self.conflicts(&run, &st) } else { vec![] };
+                    let open =
+                        if self.changes_outside(&snap, step) { self.conflicts(&run, &snap, &st) } else { vec![] };
                     if !open.is_empty() {
                         let m = format!("The marks of a conflict are still in: {}", open.join(", "));
                         let w = self.db.tx(|t| open_wait(t, id, step, "failed", json!({"message": m}), None))?;
@@ -561,9 +568,10 @@ impl Core {
                         self.db.tx(|t| save_state(t, id, &st))?;
                         continue;
                     }
-                    let sr = self.begin(&run, step)?;
+                    let sr = self.begin(&run, &snap, step)?;
                     self.say(json!({"type": "run", "run": id}));
-                    let out = self.perform(&run, &snap, &st, step, &ctx, sr, token).await?;
+                    let scene = Scene { run: &run, snap: &snap, st: &st, step, ctx: &ctx, sr, token };
+                    let out = self.perform(&scene).await?;
                     if !self.settle(id, &snap, step, idx, sr, out)? {
                         return Ok(());
                     }
@@ -577,31 +585,44 @@ impl Core {
     /// itself. It is told where to look when the two do not go together.
     fn keep_up(&self, run: &Value, snap: &Snapshot, step: &Step, st: &mut State) -> Result<bool> {
         let id = run["id"].as_i64().unwrap();
-        let (Some(repo), Some(w), Some(base)) = (&snap.repository, run["worktree"].as_str(), run["base_sha"].as_str())
-        else {
-            return Ok(false);
-        };
+        let (Some(work), Some(base)) = (Work::there(run, snap), work::base(run)) else { return Ok(false) };
         let before = self.db.row(
             "SELECT 1 AS yes FROM step_runs WHERE run_id = ?1 AND step = ?2 AND status != 'skipped' LIMIT 1",
             params![id, step.id],
         )?;
-        let Ok(newest) = git::base(&expand(&repo.path), &repo.base) else { return Ok(false) };
-        if before.is_none() || newest == base || git::holds(w.as_ref(), &newest) {
+        if before.is_none() {
             return Ok(false);
         }
-        let message = format!("Merge {} into weir run {id}", repo.base);
-        let Some(files) = git::bring_in(w.as_ref(), &newest, &message)? else { return Ok(false) };
-        self.db.exec("UPDATE runs SET base_sha = ?2 WHERE id = ?1", params![id, newest])?;
-        if files.is_empty() {
-            return Ok(true);
+        let (mut now, mut marked) = (base.to_string(), vec![]);
+        for p in work.parts() {
+            let Ok(newest) = git::base(&p.home(), &p.repo.base) else { continue };
+            if newest == p.at(&now)? || git::holds(&p.dir, &newest) {
+                continue;
+            }
+            let message = format!("Merge {} into weir run {id}", p.repo.base);
+            let Some(files) = git::bring_in(&p.dir, &newest, &message)? else { continue };
+            now = work.with(&now, p, &newest)?;
+            // One after the other, so that it is known how far this has come when the app closes.
+            self.db.exec("UPDATE runs SET base_sha = ?2 WHERE id = ?1", params![id, now])?;
+            if files.is_empty() {
+                continue;
+            }
+            let files: Vec<String> = files.iter().map(|f| format!("{}{f}", p.front)).collect();
+            st.feedback.entry(step.id.clone()).or_default().push(format!(
+                "`{}` has moved on, and it conflicts with this change. Both are merged now, with the marks of the \
+                 conflict (`<<<<<<<`, `=======`, `>>>>>>>`) in these files. Resolve them so that what both sides wanted \
+                 holds:\n- {}",
+                p.repo.base,
+                files.join("\n- ")
+            ));
+            marked.extend(files)
         }
-        st.marked = files.clone();
-        st.feedback.entry(step.id.clone()).or_default().push(format!(
-            "`{}` has moved on, and it conflicts with this change. Both are merged now, with the marks of the conflict \
-             (`<<<<<<<`, `=======`, `>>>>>>>`) in these files. Resolve them so that what both sides wanted holds:\n- {}",
-            repo.base,
-            files.join("\n- ")
-        ));
+        if now == base {
+            return Ok(false);
+        }
+        if !marked.is_empty() {
+            st.marked = marked
+        }
         Ok(true)
     }
 
@@ -613,16 +634,22 @@ impl Core {
         )?;
         Ok(last.is_some_and(|l| l["status"] == "unclear"))
     }
-    fn ask_whether_it_went(&self, run: &Value, step: &Step) -> Result<()> {
+    fn ask_whether_it_went(&self, run: &Value, snap: &Snapshot, step: &Step) -> Result<()> {
         let id = run["id"].as_i64().unwrap();
-        let w = self.db.tx(|t| open_wait(t, id, step, "unclear", json!({"message": CUT_OFF}), None))?;
+        let w = self.db.tx(|t| open_wait(t, id, step, "unclear", self.cut_off(snap, step), None))?;
         self.asked(&run["title"], id, w, "unclear");
         Ok(())
     }
 
+    fn cut_off(&self, snap: &Snapshot, step: &Step) -> Value {
+        // One yes cannot say how far it got in each repository.
+        json!({"message": CUT_OFF, "each": !snap.along.is_empty() && self.of_host(snap, &step.uses)})
+    }
+
     /// The newest commit of a run. Its branch may have been deleted after a merge, while the commits are still there.
     /// Before a step has ended that is where the run began, and there is none when the work is gone.
-    pub(crate) fn work_left(&self, run: &Value, repo: &std::path::Path) -> Result<Option<String>> {
+    pub(crate) fn work_left(&self, run: &Value, p: &Part) -> Result<Option<String>> {
+        let repo = &p.home();
         if let Some(sha) = git::find(repo, &format!("refs/heads/{}", text(&run["branch"]))) {
             return Ok(Some(sha));
         }
@@ -631,58 +658,66 @@ impl Core {
             [run["id"].as_i64()],
         )?;
         if ends.is_empty() {
-            return Ok(git::find(repo, &text(&run["base_sha"])));
+            return Ok(work::base(run).and_then(|b| git::find(repo, p.at(b).ok()?)));
         }
-        Ok(ends.iter().find_map(|r| git::find(repo, r["end_sha"].as_str()?)))
+        Ok(ends.iter().find_map(|r| git::find(repo, p.at(r["end_sha"].as_str()?).ok()?)))
     }
 
-    /// Every run works in its own checkout. The user's folder is never touched. `afresh` does without the work so far.
+    /// Where a run works or would work. When nothing is left of its checkouts they come into the folder that is chosen
+    /// now: the old one may be gone for good.
+    pub(crate) fn place<'a>(&self, run: &Value, snap: &'a Snapshot) -> Option<Work<'a>> {
+        Work::there(run, snap)
+            .filter(|w| w.parts().iter().any(Part::is_there))
+            .or_else(|| Work::fresh(run, snap, &self.trees()))
+    }
+
+    /// Every run works in its own checkouts. The user's folders are never touched. `afresh` does without the work so far.
     pub(crate) fn prepare_tree(&self, run: &Value, snap: &Snapshot, afresh: bool) -> Result<()> {
-        let Some(repo) = &snap.repository else { return Ok(()) };
-        let id = run["id"].as_i64().unwrap();
-        let path = expand(&repo.path);
-        if let Some(w) = run["worktree"].as_str().map(std::path::Path::new).filter(|w| w.join(".git").exists()) {
-            if !git::on_no_branch(w) {
-                return Ok(());
-            }
-            // Put back only to be read. Work goes onto the branch.
-            git::remove_worktree(&path, w)
-        }
-        let (dir, branch) = (self.trees().join(id.to_string()), branch_of(run));
         let up = self.trees();
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&up)?;
+        let Some(work) = self.place(run, snap) else { return Ok(()) };
+        // One that was put back only to be read is on no branch, and work goes onto the branch.
+        let ready = |p: &Part| run["worktree"].is_string() && p.is_there() && !git::on_no_branch(&p.dir);
+        if work.parts().iter().all(ready) {
+            return Ok(());
+        }
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(work.around())?;
         // A disk that fills up in the middle of a run breaks more than this run.
         if let Some(free) = room_on_disk(&up).filter(|free| *free < 1 << 30) {
             bail!("only {} MB are free where the checkouts are made. Make room, then try this again", free >> 20)
         }
-        let base = match run["base_sha"].as_str() {
+        let begun = work::base(run);
+        let base = match begun {
             Some(s) => s.to_string(),
-            None => git::base(&path, &repo.base)?,
+            None => work.each(|p| git::base(&p.home(), &p.repo.base))?,
         };
-        // A tree that was lost is rebuilt from the branch, which still has every commit.
-        let from = match run["base_sha"].is_string() {
-            false => base.clone(),
-            true => match self.work_left(run, &path)? {
-                Some(sha) => sha,
-                None if afresh => base.clone(),
-                None => bail!("the work of this run is gone from the repository. Start it over, or as new work"),
-            },
-        };
-        self.check_out(id, &path, &dir, &branch, &from, &base)
+        let branch = branch_of(run);
+        for p in work.parts().iter().filter(|p| !ready(p)) {
+            // A tree that was lost is rebuilt from the branch, which still has every commit.
+            let from = match begun {
+                None => p.at(&base)?.to_string(),
+                Some(_) => match self.work_left(run, p)? {
+                    Some(sha) => sha,
+                    None if afresh => p.at(&base)?.to_string(),
+                    None => bail!("the work of this run is gone from the repository. Start it over, or as new work"),
+                },
+            };
+            self.check_out(p, &branch, &from)?
+        }
+        self.keep(run, &work, &branch, &base)
     }
 
     /// Files that nobody has resolved yet. They must not go anywhere.
-    pub(crate) fn conflicts(&self, run: &Value, st: &State) -> Vec<String> {
-        run["worktree"].as_str().map_or(vec![], |w| git::unresolved(w.as_ref(), &st.marked))
+    pub(crate) fn conflicts(&self, run: &Value, snap: &Snapshot, st: &State) -> Vec<String> {
+        Work::there(run, snap).map_or(vec![], |w| w.unresolved(&st.marked))
     }
 
-    /// The newest base branch, when all that this run has done is in it. It goes on from there: its own branch would
-    /// conflict with the very same changes.
-    pub(crate) fn merged(&self, run: &Value, snap: &Snapshot) -> Result<Option<String>> {
-        let (Some(repo), Some(base)) = (&snap.repository, run["base_sha"].as_str()) else { return Ok(None) };
-        let path = expand(&repo.path);
-        let fresh = git::fetch(&path, &repo.base);
-        let (Some(work), Ok(newest)) = (self.work_left(run, &path)?, git::newest(&path, &repo.base)) else {
+    /// The newest base branch of a repository, when all that this run has done in it is in there. It goes on from that:
+    /// its own branch would conflict with the very same changes.
+    pub(crate) fn merged(&self, run: &Value, p: &Part) -> Result<Option<String>> {
+        let Some(base) = work::base(run) else { return Ok(None) };
+        let (base, path) = (p.at(base)?, p.home());
+        let fresh = git::fetch(&path, &p.repo.base);
+        let (Some(work), Ok(newest)) = (self.work_left(run, p)?, git::newest(&path, &p.repo.base)) else {
             return Ok(None);
         };
         if work == base || newest == base {
@@ -698,42 +733,40 @@ impl Core {
         Ok(((fresh && said.is_some()) || git::contains(&path, &newest, &work)).then_some(newest))
     }
 
-    /// Starts the branch of a run again from another commit.
-    pub(crate) fn renew(&self, run: &Value, snap: &Snapshot, from: &str) -> Result<()> {
-        let Some(repo) = &snap.repository else { return Ok(()) };
-        let (id, path) = (run["id"].as_i64().unwrap(), expand(&repo.path));
-        let dir = self.tree(run);
-        git::remove_worktree(&path, &dir);
-        self.check_out(id, &path, &dir, &branch_of(run), from, from)
+    /// Starts the branch of a run again in one repository, from another commit.
+    pub(crate) fn renew(&self, run: &Value, work: &Work, p: &Part, from: &str) -> Result<()> {
+        self.check_out(p, &branch_of(run), from)?;
+        let base = work.with(work::base(run).unwrap_or(""), p, from)?;
+        self.keep(run, work, &branch_of(run), &base)
     }
 
-    fn check_out(
-        &self,
-        id: i64,
-        repo: &std::path::Path,
-        dir: &std::path::Path,
-        branch: &str,
-        from: &str,
-        base: &str,
-    ) -> Result<()> {
-        git::add_worktree(repo, dir, branch, from).map_err(|e| {
+    fn check_out(&self, p: &Part, branch: &str, from: &str) -> Result<()> {
+        // What is left of one that was only read, or that the app was closed over. Anything else in its place is not ours.
+        if git::on_branch(&p.dir).is_some_and(|b| b.is_empty() || b == branch) {
+            git::remove_worktree(&p.home(), &p.dir)
+        }
+        git::add_worktree(&p.home(), &p.dir, branch, from).map_err(|e| {
             if format!("{e:#}").contains("already") {
                 return anyhow::anyhow!(
                     "the branch `{branch}` is open in another folder. Switch that folder to another branch first"
                 );
             }
             e
-        })?;
+        })
+    }
+    /// Writes down where a run works and what it began with.
+    fn keep(&self, run: &Value, work: &Work, branch: &str, base: &str) -> Result<()> {
         self.db.exec(
             "UPDATE runs SET worktree = ?2, branch = ?3, base_sha = ?4 WHERE id = ?1",
-            params![id, dir.to_string_lossy(), branch, base],
+            params![run["id"].as_i64(), work.dir().to_string_lossy(), branch, base],
         )?;
         Ok(())
     }
 
+    /// Where programs start in a run.
     pub(crate) fn tree(&self, run: &Value) -> PathBuf {
-        match run["worktree"].as_str() {
-            Some(w) => w.into(),
+        match work::dir(run) {
+            Some(w) => w,
             None => {
                 let own = |root: &PathBuf| root.join(format!("{}-plain", run["id"]));
                 // It stays where it was made, wherever new ones are made by now.
@@ -769,40 +802,48 @@ impl Core {
     pub(crate) fn tree_roots(&self) -> Vec<PathBuf> {
         let mut out = vec![self.trees(), self.own_trees(), self.data.join("trees")];
         let there = self.db.rows("SELECT DISTINCT worktree FROM runs WHERE worktree IS NOT NULL", []);
-        for w in there.unwrap_or_default() {
-            out.extend(w["worktree"].as_str().and_then(|w| Path::new(w).parent()).map(PathBuf::from))
-        }
+        out.extend(there.unwrap_or_default().iter().filter_map(work::root));
         out.sort();
         out.dedup();
         out
     }
-    pub(crate) fn walls(&self, run: &Value, snap: &Snapshot) -> Walls {
+    /// The walls around an agent, which has one shell for all repositories of the run, or around a command that runs in
+    /// one of them. What a person has opened for a repository is open to its own commands and not to those of another.
+    pub(crate) fn walls(&self, run: &Value, snap: &Snapshot, only: Option<&Part>) -> Walls {
+        let work = Work::there(run, snap);
+        let parts = work.as_ref().map_or(&[][..], Work::parts);
+        let first = only.map_or_else(|| self.tree(run), |p| p.dir.clone());
+        let mut dirs = vec![first.clone()];
+        dirs.extend(parts.iter().map(|p| p.dir.clone()).filter(|d| *d != first));
         let hide = ["weir.db", "weir.db-wal", "weir.db-shm", "engine.lock", "secrets.json", "token", "tmp"]
             .iter()
             .map(|f| self.data.join(f))
-            .chain([self.ws.home.clone(), git::pin(&self.tree(run))])
+            .chain([self.ws.home.clone()])
+            .chain(dirs.iter().map(|d| git::pin(d)))
             .collect();
         let named = |list: fn(&Repository) -> &Vec<String>| -> Vec<PathBuf> {
-            snap.repository.iter().flat_map(list).map(|p| expand(p)).collect()
+            let of = parts.iter().filter(|p| only.is_none_or(|o| o.id == p.id));
+            of.flat_map(|p| list(p.repo)).map(|p| expand(p)).collect()
         };
         Walls {
-            tree: self.tree(run),
+            along: dirs[1..].to_vec(),
             trees: self.tree_roots(),
             hidden: hide,
-            store: git::store(&self.tree(run)),
-            given: vec![git::given(&self.tree(run))],
+            stores: dirs.iter().filter_map(|d| git::store(d)).collect(),
+            given: dirs.iter().map(|d| git::given(d)).collect(),
             writable: named(|r| &r.writable),
             readable: named(|r| &r.readable),
             room: Some(self.room(run["id"].as_i64().unwrap_or(0)).open()),
+            tree: first,
         }
     }
     pub(crate) fn room(&self, run: i64) -> Room {
         Room::of(&self.data, run)
     }
 
-    fn begin(&self, run: &Value, step: &Step) -> Result<i64> {
+    fn begin(&self, run: &Value, snap: &Snapshot, step: &Step) -> Result<i64> {
         let id = run["id"].as_i64().unwrap();
-        let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
+        let sha = Work::there(run, snap).and_then(|w| w.head().ok());
         self.db.tx(|t| {
             // A sleeping step wakes up as the same attempt, so its idempotency key stays the same.
             if let Some(s) = row(
@@ -853,13 +894,8 @@ impl Core {
         }
         let repo = snap.repository.as_ref();
         let change = self.change(run, snap)?;
-        let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
-        let repository = repo.map(|r| {
-            // Runs from before there was a choice know only by looking.
-            let host = snap.host.clone().or_else(|| self.ws.host_of(r).map(|x| x.manifest.name));
-            let github = host.as_deref() == Some("github");
-            json!({"name": r.name, "base": r.base, "commands": r.commands, "host": host, "github": github})
-        });
+        let sha = Work::there(run, snap).and_then(|w| git::head(w.dir()).ok());
+        let repository = repo.map(|r| self.about(r, snap.host.as_deref()));
         Ok(json!({
             "steps": steps,
             "inputs": run["inputs"],
@@ -877,6 +913,14 @@ impl Core {
             },
             "repository": repository,
         }))
+    }
+
+    /// `${{ repository.… }}` for one repository.
+    pub(crate) fn about(&self, r: &Repository, host: Option<&str>) -> Value {
+        // Runs from before there was a choice know only by looking.
+        let host = host.map(str::to_string).or_else(|| self.ws.host_of(r).map(|x| x.manifest.name));
+        let github = host.as_deref() == Some("github");
+        json!({"name": r.name, "base": r.base, "commands": r.commands, "host": host, "github": github})
     }
 
     /// The newest valid version of each step's artifact.
@@ -900,10 +944,10 @@ impl Core {
                 && r["status"] == "done"
                 && snap.pipeline.steps.iter().any(|s| r["step"] == s.id.as_str() && s.writes_code())
         });
-        if let (Some(w), Some(b), true) = (run["worktree"].as_str(), run["base_sha"].as_str(), coded)
-            && std::path::Path::new(w).exists()
+        if let (Some(work), Some(b), true) = (Work::there(run, snap), work::base(run), coded)
+            && work.is_there()
         {
-            real = git::changed(w.as_ref(), b)?;
+            real = work.changed(b)?;
         }
         // Documents a step saved are records of the work, not the work.
         let saved: Vec<&str> = rows.iter().filter_map(|r| r["output"]["saved"].as_str()).collect();
@@ -926,23 +970,25 @@ impl Core {
         let lines: u32 = real.iter().map(|c| c.size()).sum();
         // How much is in them, nobody can say.
         let binary: Vec<&String> = real.iter().filter(|c| c.binary).map(|c| &c.path).collect();
-        let guard = git::globs(&self.protected(snap))?;
+        let guard = self.guard(snap)?;
         let hit: Vec<&String> = files.iter().filter(|f| guard.is_match(f)).collect();
-        let few = files.len() <= snap.settings.small_files.unwrap_or(3) && lines <= 200;
+        // What two repositories need from each other is nothing small, however few lines it takes.
+        let several = files.iter().any(|f| work::front(f) != work::front(&files[0]));
+        let few = files.len() <= snap.settings.small_files.unwrap_or(3) && lines <= 200 && !several;
         // Work that nobody asked for by hand always takes the full path.
         let small = !files.is_empty() && few && hit.is_empty() && binary.is_empty() && run["source"] == "manual";
         // A small change to one of these can do a lot: what the checks do, whose code comes in, what a test expects.
         // New lines in a test are not among them.
         // A script can be called anything. So those that a command names count, and every other script of a shell.
-        let commands = snap.repository.iter().flat_map(|r| r.commands.values().map(String::as_str));
+        let commands = work::repositories(snap).flat_map(|(_, r)| r.commands.values().map(String::as_str));
         let runs = snap.pipeline.steps.iter().filter_map(|s| s.with.get("run").and_then(Value::as_str));
         let called: Vec<&str> = commands.chain(runs).flat_map(|c| c.split([' ', '\n', ';', '"', '\'', '='])).collect();
         let script = |f: &str| {
             [".sh", ".bash", ".zsh"].iter().any(|end| f.ends_with(end))
                 || called.iter().any(|c| c.strip_prefix("./").unwrap_or(c) == f)
         };
-        let steers = files.iter().any(|f| steers_checks(f) || brings_in(f) || script(f))
-            || real.iter().any(|c| c.removed > 0 && is_test(&c.path));
+        let steers = files.iter().map(|f| inner(f)).any(|f| steers_checks(f) || brings_in(f) || script(f))
+            || real.iter().any(|c| c.removed > 0 && is_test(inner(&c.path)));
         let risk = if !hit.is_empty() || !binary.is_empty() || lines > 800 {
             "high"
         } else if few && !files.is_empty() && !steers {
@@ -961,7 +1007,16 @@ impl Core {
         }))
     }
 
-    pub fn protected(&self, snap: &Snapshot) -> Vec<String> {
+    /// The files that need a closer look, in every repository of a run.
+    pub fn guard(&self, snap: &Snapshot) -> Result<Guard> {
+        let one = |(front, r): (String, &Repository)| Ok((front, git::globs(&self.protected(snap, Some(r)))?));
+        let mut all = work::repositories(snap).map(one).collect::<Result<Vec<_>>>()?;
+        if all.is_empty() {
+            all.push((String::new(), git::globs(&self.protected(snap, None))?))
+        }
+        Ok(Guard(all))
+    }
+    fn protected(&self, snap: &Snapshot, repo: Option<&Repository>) -> Vec<String> {
         let mut v: Vec<String> = [
             ".claude/**",
             ".codex/**",
@@ -978,7 +1033,7 @@ impl Core {
         .map(String::from)
         .into();
         v.extend(snap.settings.protected.clone());
-        v.extend(snap.repository.iter().flat_map(|r| r.protected.clone()));
+        v.extend(repo.iter().flat_map(|r| r.protected.clone()));
         v
     }
 
@@ -998,67 +1053,63 @@ impl Core {
         }
     }
 
-    #[allow(clippy::too_many_arguments)] // one step of one run, with everything it needs
-    async fn perform(
-        self: &Arc<Self>,
-        run: &Value,
-        snap: &Snapshot,
-        st: &State,
-        step: &Step,
-        ctx: &Value,
-        sr: i64,
-        token: &CancellationToken,
-    ) -> Result<Outcome> {
+    async fn perform(self: &Arc<Self>, s: &Scene<'_>) -> Result<Outcome> {
+        let Scene { run, snap, step, ctx, sr, token, .. } = *s;
         let id = run["id"].as_i64().unwrap();
         let out = match step.uses.as_str() {
-            "core/agent" => self.agents_step(run, snap, st, step, ctx, sr, token).await?,
+            "core/agent" => self.agents_step(s).await?,
             "core/command" => {
-                let cmd = text(&expr::fill(
-                    step.with["run"].as_str().unwrap_or(""),
-                    &json!({"repository": ctx["repository"]}),
-                )?);
                 // As they are written in the step, whatever the values that were filled in say.
                 if let Some(why) = command_secrets(&step.with).into_iter().next() {
                     return Ok(Outcome::Failed(why));
                 }
-                let mut env = BTreeMap::new();
-                for (k, v) in step.with.get("env").and_then(Value::as_object).into_iter().flatten() {
-                    env.insert(k.clone(), text(&expr::fill_all(v, ctx)?));
-                }
-                let mut hide = vec![];
+                let mut secrets = BTreeMap::new();
                 for (k, name) in carried(&step.with).unwrap_or_default() {
                     let Some(v) = self.secrets.get(name) else {
                         return Ok(Outcome::Failed(format!("secret `{name}` is not saved")));
                     };
-                    hide.push(v.clone());
-                    env.insert(k.into(), v);
+                    secrets.insert(k.to_string(), v);
                 }
-                let (end, tail) = self
-                    .command(
-                        run,
-                        snap,
-                        Line {
-                            env,
-                            hide: Redact::new(hide),
-                            minutes: step.limits.as_ref().and_then(|l| l.minutes).unwrap_or(30.0),
-                            ..Line::new(&cmd, "command")
-                        },
-                        sr,
-                        token,
-                    )
-                    .await?;
-                match end {
-                    End::Cancelled => Outcome::Cancelled,
-                    End::Exit(0) => {
-                        Outcome::Done { output: json!({"code": 0, "text": tail}), artifact: None, failed: None }
+                let work = Work::there(run, snap);
+                let written = step.with["run"].as_str().unwrap_or("");
+                let mut said = vec![];
+                let mut out = Outcome::Cancelled;
+                for place in self.places(work.as_ref(), ctx, written) {
+                    let cmd = &place.fill(written)?;
+                    let mut env = secrets.clone();
+                    for (k, v) in step.with.get("env").and_then(Value::as_object).into_iter().flatten() {
+                        env.insert(k.clone(), text(&expr::fill_all(v, &place.ctx)?));
                     }
-                    End::Exit(c) => Outcome::Done {
-                        output: json!({"code": c, "text": tail}),
-                        artifact: None,
-                        failed: Some(format!("`{cmd}` ended with code {c}\n\n```\n{tail}\n```")),
-                    },
-                    End::Timeout => Outcome::Failed(format!("`{cmd}` did not finish in time\n\n```\n{tail}\n```")),
+                    let line = Line {
+                        env,
+                        hide: Redact::new(secrets.values().cloned()),
+                        minutes: step.limits.as_ref().and_then(|l| l.minutes).unwrap_or(30.0),
+                        part: place.part,
+                        ..Line::new(cmd, "command")
+                    };
+                    let (end, tail) = self.command(run, snap, line, sr, token).await?;
+                    said.push(place.under(&tail));
+                    let all = said.join("\n\n");
+                    out = match end {
+                        End::Cancelled => Outcome::Cancelled,
+                        End::Exit(0) => {
+                            Outcome::Done { output: json!({"code": 0, "text": all}), artifact: None, failed: None }
+                        }
+                        End::Exit(c) => Outcome::Done {
+                            output: json!({"code": c, "text": all}),
+                            artifact: None,
+                            failed: Some(place.says(&format!("`{cmd}` ended with code {c}\n\n```\n{tail}\n```"))),
+                        },
+                        End::Timeout => {
+                            let why = format!("`{cmd}` did not finish in time\n\n```\n{tail}\n```");
+                            Outcome::Failed(place.says(&why))
+                        }
+                    };
+                    if !matches!(out, Outcome::Done { failed: None, .. }) {
+                        break;
+                    }
                 }
+                out
             }
             "core/http" => {
                 if run["test"] == 1 && self.changes_outside(snap, step) {
@@ -1084,10 +1135,10 @@ impl Core {
                     Outcome::Sleep(Waiting { seconds: d.num_seconds() as u64, ..Default::default() })
                 }
             }
-            _ => self.extension_step(run, snap, st, step, ctx, sr, token).await?,
+            _ => self.extension_step(s).await?,
         };
         // Whatever the step left in the tree becomes one commit, or is dropped.
-        let Some(w) = run["worktree"].as_str() else { return Ok(out) };
+        let Some(work) = Work::there(run, snap) else { return Ok(out) };
         let mut out = out;
         let start: String = self
             .db
@@ -1097,14 +1148,14 @@ impl Core {
         match &out {
             Outcome::Done { failed: None, .. } => {
                 if !step.writes_code() {
-                    git::reset(w.as_ref(), &git::head(w.as_ref())?)?
+                    work.reset(&work.head()?)?
                 }
-                git::commit_all(w.as_ref(), &format!("{}\n\nWeir run {id}, step {}", step.title(), step.id))?;
+                work.commit_all(&format!("{}\n\nWeir run {id}, step {}", step.title(), step.id))?;
             }
             Outcome::Sleep(_) => {}
             _ => {
                 if !start.is_empty() {
-                    git::reset(w.as_ref(), &start)?
+                    work.reset(&start)?
                 }
             }
         }
@@ -1116,7 +1167,7 @@ impl Core {
         Ok(out)
     }
 
-    /// Keep an artifact as a file in the repository, with what people decided about it.
+    /// Keep an artifact as a file in the repository that the work is about, with what people decided about it.
     pub(crate) fn save_document(
         &self,
         run: &Value,
@@ -1126,14 +1177,14 @@ impl Core {
         a: &Value,
         choices: &[Value],
     ) -> Result<Option<String>> {
-        let (Some(p), Some(w)) = (&step.save_as, run["worktree"].as_str()) else { return Ok(None) };
+        let (Some(p), Some(work)) = (&step.save_as, Work::there(run, snap)) else { return Ok(None) };
         let rel = text(&expr::fill(p, ctx)?);
-        let file = git::inside(w.as_ref(), &rel).with_context(|| format!("`save_as: {rel}` leaves the repository"))?;
-        if git::globs(&self.protected(snap))?.is_match(&rel) {
+        let file = git::inside(work.dir(), &rel).with_context(|| format!("`save_as: {rel}` leaves the repository"))?;
+        if self.guard(snap)?.is_match(&rel) {
             bail!("`save_as: {rel}` is a protected path")
         }
         crate::ws::write(&file, &prompt::markdown(a, choices, snap.settings.language != "en"))?;
-        git::commit_all(w.as_ref(), &format!("{}\n\nWeir run {}, step {}", text(&a["title"]), run["id"], step.id))?;
+        git::commit_all(work.dir(), &format!("{}\n\nWeir run {}, step {}", text(&a["title"]), run["id"], step.id))?;
         Ok(Some(rel))
     }
 
@@ -1143,12 +1194,14 @@ impl Core {
         self: &Arc<Self>,
         run: &Value,
         snap: &Snapshot,
-        Line { cmd, env, hide, minutes, source }: Line<'_>,
+        Line { cmd, env, hide, minutes, source, part }: Line<'_>,
         sr: i64,
         token: &CancellationToken,
     ) -> Result<(End, String)> {
         let id = run["id"].as_i64().unwrap();
-        let walls = self.walls(run, snap);
+        let work = Work::there(run, snap);
+        let part = part.or(work.as_ref().map(|w| &w.parts()[0]));
+        let walls = self.walls(run, snap, part);
         let env = walls.room.iter().flat_map(Room::env).chain(env).collect();
         self.note(id, sr, source, format!("$ {cmd}"));
         let mut tail = std::collections::VecDeque::new();
@@ -1178,7 +1231,7 @@ impl Core {
                 tail.push_back(format!(
                     "\nThe sandbox keeps `{path}` closed. If this needs it, open it in the settings of the repository."
                 ))
-            } else if let (Some(file), Some(r)) = (missed, &snap.repository)
+            } else if let (Some(file), Some(r)) = (missed, part.map(|p| p.repo))
                 && let shut = crate::sandbox::asked_for(&expand(&r.path))
                 && let Some(shut) = shut.iter().find(|f| f.contains(file) && !r.readable.contains(f))
             {
@@ -1304,18 +1357,28 @@ impl Core {
         Ok(row.map_or(Value::Null, |r| r["sha"].clone()))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn extension_step(
+    async fn extension_step(self: &Arc<Self>, s: &Scene<'_>) -> Result<Outcome> {
+        let work = Work::there(s.run, s.snap);
+        if let Some(work) = work.as_ref().filter(|w| w.several())
+            && self.of_host(s.snap, &s.step.uses)
+        {
+            return self.in_each(s, work).await;
+        }
+        let report = self.report(s.run, s.snap, s.st)?;
+        self.entry(s, &s.step.uses, &s.step.with, work.as_ref().map(|w| &w.parts()[0]), report).await
+    }
+
+    /// Calls one entry of an extension for one repository of the run.
+    pub(crate) async fn entry(
         self: &Arc<Self>,
-        run: &Value,
-        snap: &Snapshot,
-        st: &State,
-        step: &Step,
-        ctx: &Value,
-        sr: i64,
-        token: &CancellationToken,
+        s: &Scene<'_>,
+        uses: &str,
+        with: &Obj,
+        part: Option<&Part<'_>>,
+        report: String,
     ) -> Result<Outcome> {
-        let (name, entry) = split(&step.uses).context("bad step")?;
+        let Scene { run, snap, st, step, ctx, sr, token } = *s;
+        let (name, entry) = split(uses).context("bad step")?;
         if name == crate::host::HOST {
             let why = "this repository is at no code host that is known. Choose one in its settings";
             return Ok(Outcome::Failed(why.into()));
@@ -1326,11 +1389,11 @@ impl Core {
         let id = run["id"].as_i64().unwrap();
         // Which secret it gets is written in the step. No value can name another one.
         for (k, _) in e.config.iter().filter(|(_, f)| f.kind == "secret") {
-            if let Some(why) = step.with.get(k).and_then(|n| refused(&expr::text(n), Some(name))) {
+            if let Some(why) = with.get(k).and_then(|n| refused(&expr::text(n), Some(name))) {
                 return Ok(Outcome::Failed(why));
             }
         }
-        let with = expr::fill_all(&Value::Object(step.with.clone()), ctx)?;
+        let with = expr::fill_all(&Value::Object(with.clone()), ctx)?;
         let Ready { config, settings, secrets, hide } = match self.ready(&x, e, with.as_object().unwrap()) {
             Ok(r) => r,
             Err(why) => return Ok(Outcome::Failed(why.to_string())),
@@ -1344,7 +1407,10 @@ impl Core {
                 params![id, step.id, sr],
             )?
             .map_or(json!(0), |r| r["n"].clone());
-        let report = self.report(run, snap, st)?;
+        let approved = self.approved(id)?;
+        let sha = part.and_then(|p| git::head(&p.dir).ok());
+        // Each repository is something of its own to the other side.
+        let own_key = part.filter(|p| !p.front.is_empty()).map_or(String::new(), |p| format!("-{}", p.id));
         let params = json!({
             "config": config,
             "settings": settings,
@@ -1355,16 +1421,16 @@ impl Core {
                 "step_id": step.id,
                 "attempt": own["attempt"],
                 "waited": since(&own["started_at"]),
-                "idempotency_key": format!("weir-{id}-{}-{turn}", step.id),
+                "idempotency_key": format!("weir-{id}-{}{own_key}-{turn}", step.id),
             },
             "run": {
                 "title": run["title"],
                 "request": run["inputs"]["request"],
                 "branch": run["branch"],
-                "base": ctx["run"]["base"],
-                "sha": ctx["run"]["sha"],
-                "approved": self.approved(id)?,
-                "dir": run["worktree"],
+                "base": part.map(|p| &p.repo.base),
+                "sha": sha,
+                "approved": part.zip(approved.as_str()).and_then(|(p, a)| p.at(a).ok()),
+                "dir": part.map(|p| &p.dir),
                 "event": st.event,
             },
         });
@@ -1469,6 +1535,15 @@ impl Core {
             .collect())
     }
 
+    /// The checks of its harnesses that a run has passed, without those that say that a form was filled in.
+    pub(crate) fn passed(&self, run: i64) -> Result<Vec<Value>> {
+        let rows =
+            self.db.rows("SELECT rounds FROM agent_runs WHERE run_id = ?1 AND status = 'done' ORDER BY id", [run])?;
+        let last = rows.iter().filter_map(|r| r["rounds"].as_array()?.last());
+        let checks = last.flat_map(|r| r["checks"].as_array().cloned().unwrap_or_default());
+        Ok(checks.filter(|c| c["ok"] == true && c["part"] != true).collect())
+    }
+
     pub fn report(&self, run: &Value, snap: &Snapshot, st: &State) -> Result<String> {
         let id = run["id"].as_i64().unwrap();
         let ko = snap.settings.language != "en";
@@ -1503,17 +1578,11 @@ impl Core {
                 s += &format!("- {}: {}\n", text(&o["name"]), text(&o["reason"]))
             }
         }
-        let checks: Vec<Value> = self
-            .db
-            .rows("SELECT rounds FROM agent_runs WHERE run_id = ?1 AND status = 'done' ORDER BY id", [id])?
-            .iter()
-            .filter_map(|r| r["rounds"].as_array()?.last().cloned())
-            .flat_map(|r| r["checks"].as_array().cloned().unwrap_or_default())
-            .collect();
+        let checks = self.passed(id)?;
         if !checks.is_empty() {
             s += &format!("\n## {}\n\n", h("통과한 검사", "Checks that passed"));
             let mut seen = vec![];
-            for c in checks.iter().filter(|c| c["ok"] == true && c["part"] != true) {
+            for c in &checks {
                 let n = text(&c["name"]);
                 if !seen.contains(&n) {
                     s += &format!("- [x] {n}\n");
@@ -1553,7 +1622,7 @@ impl Core {
         let (run, _, mut st) = self.run(id)?;
         // Once the step has an outcome, the next try starts a conversation of its own.
         st.resume.remove(&step.id);
-        let sha = run["worktree"].as_str().and_then(|w| git::head(w.as_ref()).ok());
+        let sha = Work::there(&run, snap).and_then(|w| w.head().ok());
         let (observe, effect) = (step.mode == Some(Mode::Observe), self.changes_outside(snap, step));
         let mut told: Option<(i64, &str)> = None;
         let mut held = false;
@@ -1631,9 +1700,10 @@ impl Core {
                         add_artifact(t, id, &step.id, &a, "agent")?;
                     }
                     st.feedback.remove(&step.id);
+                    st.parts.remove(&step.id);
                     if step.writes_code() {
                         // A command has no harness that has looked at them.
-                        st.marked = self.conflicts(&run, &st)
+                        st.marked = self.conflicts(&run, snap, &st)
                     }
                     advance(&mut st);
                     save_state(t, id, &st)?;
@@ -1706,8 +1776,8 @@ impl Core {
             params![id, now()],
         )?;
         // The branch keeps the commits, so the folder can go, unless someone talks about it with an agent.
-        if let (Some(r), Some(w), false) = (&snap.repository, run["worktree"].as_str(), self.looked_at(id)) {
-            heavy(|| git::remove_worktree(&expand(&r.path), w.as_ref()))
+        if let (Some(work), false) = (Work::there(run, snap), self.looked_at(id)) {
+            heavy(|| work.remove())
         }
         self.room(id).clear();
         Ok(())

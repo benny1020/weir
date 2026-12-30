@@ -80,6 +80,28 @@ Write everything a person reads in {lang}."
     )
 }
 
+/// What an agent has to know when a run changes several repositories. The first one is where it starts, and they are
+/// merged in the order of `others` before it. Each has a name, its folder and its base branch.
+pub fn several(first: &str, others: &[(&str, &str, &str)]) -> String {
+    let list: String = others
+        .iter()
+        .map(|(name, folder, base)| format!("- `../{folder}`: the repository `{name}`, from its branch `{base}`\n"))
+        .collect();
+    let order: Vec<String> = others.iter().map(|o| format!("`{}`", o.0)).chain([format!("`{first}`")]).collect();
+    let near = others.first().map_or("", |o| o.1);
+    format!(
+        "You start in the repository `{first}`. These lie beside it and belong to the same work:\n{list}\n\
+- What is said about the current folder holds for them as well.
+- Each is a Git repository of its own and gets a pull request of its own. They are merged in this order: {}. So whatever \
+is merged earlier has to work without what comes after it, and no caller may break in between.
+- Change in each what belongs there, and nothing where nothing has to change.
+- Write paths as you see them from where you start: `src/x` for `{first}`, `../{near}/src/x` for another one.
+- A build that takes `../{near}` by its path gets what you change there. One that takes it from a registry does not. Then \
+say in `risks` what has to be published, and in which version, before `{first}` can use it.",
+        order.join(", ")
+    )
+}
+
 pub fn system(parts: &[Part]) -> String {
     parts
         .iter()
