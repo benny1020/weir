@@ -3,6 +3,7 @@ import { call, go, refresh, toast, useAction, useCore, wrong } from "../lib/core
 import { hasRule, visible } from "../lib/edit";
 import { askRule, type For, hasKept, type Said, type Saved, saveRule, useAsked, useIsKept } from "../lib/rule";
 import type { AgentInfo, Json, RunView } from "../lib/types";
+import { repositoryAt } from "../lib/places";
 import { t } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { Button, Dialog, Labelled } from "../ui/parts";
@@ -32,7 +33,8 @@ export function RuleDialog() {
 }
 
 function Write({ said, onClose, onSaved }: { said: Said; onClose: () => void; onSaved: (s: Saved) => void }) {
-  const repository = said.run.run.repository && said.run.repository ? String(said.run.run.repository) : "",
+  const place = said.repository ?? repositoryAt(said.run, ""),
+    repository = place?.id ?? "",
     crew = agentsOf(said.run);
   const [text, setText] = useState(visible(said.text)),
     [to, setTo] = useState<For["kind"]>(repository ? "repository" : "team"),
@@ -52,7 +54,7 @@ function Write({ said, onClose, onSaved }: { said: Said; onClose: () => void; on
       ? [
           [
             "repository",
-            t(`${said.run.repository!.name} 레포지토리`, `The repository ${said.run.repository!.name}`),
+            t(`${place!.name} 레포지토리`, `The repository ${place!.name}`),
             t("이 레포지토리에서 일하는 모든 에이전트가 따릅니다.", "Every agent that works in it follows the rule."),
           ] as [For["kind"], string, string],
         ]

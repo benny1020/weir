@@ -22,6 +22,7 @@ export function Reaches({ list }: { list: Outside[] }) {
     command: t("명령", "Command"),
     address: t("주소", "Address"),
     network: t("인터넷", "Internet"),
+    file: t("파일", "File"),
   };
   return (
     <ul className="reaches">
@@ -33,7 +34,10 @@ export function Reaches({ list }: { list: Outside[] }) {
             {r.to && (
               <>
                 {" "}
-                <span className="sub">{t("보내는 곳", "goes to")}</span> <span className="mono">{r.to}</span>
+                <span className="sub">
+                  {r.kind === "file" ? t("열어 둔 곳", "open for") : t("보내는 곳", "goes to")}
+                </span>{" "}
+                <span className="mono">{r.to}</span>
               </>
             )}
           </span>

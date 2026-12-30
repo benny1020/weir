@@ -368,7 +368,7 @@ impl Core {
                     params![sr, now()],
                 )?;
                 if effect && s["run_status"] == "running" {
-                    open_wait(t, run, step.unwrap(), "unclear", json!({"message": CUT_OFF}), None)?;
+                    open_wait(t, run, step.unwrap(), "unclear", self.cut_off(&snap, step.unwrap()), None)?;
                 }
                 Ok(())
             })?;
@@ -554,7 +554,7 @@ impl Core {
                 }
                 _ => {
                     if self.unclear(id, step)? {
-                        return self.ask_whether_it_went(&run, step);
+                        return self.ask_whether_it_went(&run, &snap, step);
                     }
                     let open =
                         if self.changes_outside(&snap, step) { self.conflicts(&run, &snap, &st) } else { vec![] };
@@ -634,11 +634,16 @@ impl Core {
         )?;
         Ok(last.is_some_and(|l| l["status"] == "unclear"))
     }
-    fn ask_whether_it_went(&self, run: &Value, step: &Step) -> Result<()> {
+    fn ask_whether_it_went(&self, run: &Value, snap: &Snapshot, step: &Step) -> Result<()> {
         let id = run["id"].as_i64().unwrap();
-        let w = self.db.tx(|t| open_wait(t, id, step, "unclear", json!({"message": CUT_OFF}), None))?;
+        let w = self.db.tx(|t| open_wait(t, id, step, "unclear", self.cut_off(snap, step), None))?;
         self.asked(&run["title"], id, w, "unclear");
         Ok(())
+    }
+
+    fn cut_off(&self, snap: &Snapshot, step: &Step) -> Value {
+        // One yes cannot say how far it got in each repository.
+        json!({"message": CUT_OFF, "each": !snap.along.is_empty() && self.of_host(snap, &step.uses)})
     }
 
     /// The newest commit of a run. Its branch may have been deleted after a merge, while the commits are still there.
@@ -1076,7 +1081,6 @@ impl Core {
                         ..Line::new(cmd, "command")
                     };
                     let (end, tail) = self.command(run, snap, line, sr, token).await?;
-                    let at = place.named();
                     said.push(place.under(&tail));
                     let all = said.join("\n\n");
                     out = match end {
@@ -1087,10 +1091,11 @@ impl Core {
                         End::Exit(c) => Outcome::Done {
                             output: json!({"code": c, "text": all}),
                             artifact: None,
-                            failed: Some(format!("`{cmd}`{at} ended with code {c}\n\n```\n{tail}\n```")),
+                            failed: Some(place.says(&format!("`{cmd}` ended with code {c}\n\n```\n{tail}\n```"))),
                         },
                         End::Timeout => {
-                            Outcome::Failed(format!("`{cmd}`{at} did not finish in time\n\n```\n{tail}\n```"))
+                            let why = format!("`{cmd}` did not finish in time\n\n```\n{tail}\n```");
+                            Outcome::Failed(place.says(&why))
                         }
                     };
                     if !matches!(out, Outcome::Done { failed: None, .. }) {

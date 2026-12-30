@@ -171,6 +171,7 @@ impl Core {
             "agents": agents,
             "repository": snap.repository,
             "along": snap.along,
+            "parts": st.parts,
             "outside": outside,
             "steps": steps,
             "agent_runs": agent_runs,

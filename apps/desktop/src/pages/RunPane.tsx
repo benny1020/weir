@@ -2,6 +2,8 @@ import { useState } from "react";
 import { go, useCore } from "../lib/core";
 import { modelWord } from "../lib/crew";
 import { type Standing, asked, crewOf, stepStatus, waitWord } from "../lib/standing";
+import { partsOf } from "../lib/places";
+import { Changes } from "../ui/Changes";
 import type { AgentRun, Json, RunView, Step, StepRun } from "../lib/types";
 import { said } from "../lib/said";
 import { ago, clock, count, money, span, t } from "../lib/words";
@@ -101,6 +103,12 @@ export function RunPane({
             </Button>
           </div>
         </div>
+      )}
+      {v.run.status !== "done" && partsOf(v).length > 0 && (
+        <section className="sect">
+          <h3>{t("PR, 병합하는 순서", "Pull requests, in the order of merging")}</h3>
+          <Changes v={v} />
+        </section>
       )}
       {worked && (
         <div className="note row" style={{ alignItems: "flex-start" }}>

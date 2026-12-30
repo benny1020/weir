@@ -35,6 +35,10 @@ impl Place<'_> {
     pub fn named(&self) -> String {
         self.name().map_or(String::new(), |n| format!(" in `{n}`"))
     }
+    /// What went wrong with it, after the name of the repository.
+    pub fn says(&self, why: &str) -> String {
+        self.name().map_or(why.into(), |n| format!("{n}: {why}"))
+    }
     /// What it printed, under the name of the repository.
     pub fn under(&self, tail: &str) -> String {
         self.name().map_or(tail.into(), |n| format!("# {n}\n{tail}"))
@@ -96,14 +100,14 @@ impl Core {
                 let none = Obj::new();
                 match self.entry(s, &uses("checks"), &none, Some(p), String::new()).await? {
                     Outcome::Done { .. } => {}
-                    Outcome::Failed(why) => {
-                        self.note(s.run["id"].as_i64().unwrap_or(0), s.sr, "merge", why);
-                        let reason = format!(
+                    Outcome::Failed(said) => {
+                        self.note(s.run["id"].as_i64().unwrap_or(0), s.sr, "merge", said);
+                        let why = format!(
                             "What {} needs is merged. Its own checks have not passed yet. Run them again there once they \
                              can see it",
                             p.repo.name
                         );
-                        return Ok(Outcome::Sleep(Waiting { seconds: 120, reason, person: true }));
+                        return Ok(Outcome::Sleep(Waiting { seconds: 120, reason: why, person: true }));
                     }
                     other => return Ok(other),
                 }

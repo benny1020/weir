@@ -442,6 +442,25 @@ export const KO: Record<string, string> = {
     "{}의 GitLab에 {} 프로젝트가 없거나, GITLAB_TOKEN으로 볼 수 없습니다",
   "the `origin` of this repository is no address on a server": "이 레포지토리의 `origin`이 서버 주소가 아닙니다",
   "the address of {} has to start with https://": "{} 주소는 https://로 시작해야 합니다",
+  "What {} needs is merged. Its own checks have not passed yet. Run them again there once they can see it":
+    "{}에 필요한 변경은 병합됐습니다. 그런데 이쪽 검사가 아직 통과하지 못했습니다. 새 버전을 쓸 수 있게 되면 거기서 검사를 다시 돌려 주세요",
+  "there is a link where the checkout {} was, so nothing is done in it":
+    "작업 폴더 {}가 있던 자리에 링크가 있어서 아무것도 하지 않았습니다",
+  "this step goes from one repository to the next, so try it again. It does nothing twice":
+    "레포지토리마다 차례로 하는 스텝이라 다시 해야 합니다. 이미 끝난 것은 두 번 하지 않습니다",
+  "no such file in this run": "이 실행에 그런 파일이 없습니다",
+  "a commit of this run is not known": "이 실행의 커밋을 알 수 없습니다",
+  "`{}` is at a code host and `{}` is at none, so they cannot go together. Choose one in the settings of `{}`":
+    "`{}`는 코드 저장소에 있고 `{}`는 없어서 같이 고칠 수 없습니다. `{}`의 설정에서 코드 저장소를 고르세요",
+  "`{}` and `{}` are the same repository": "`{}`와 `{}`는 같은 레포지토리입니다",
+  "the folders of `{}` and `{}` have the same name, so they cannot lie side by side":
+    "`{}`와 `{}`의 폴더 이름이 같아서 나란히 둘 수 없습니다",
+  "the folder of `{}` has a name that cannot be used here. Rename it first":
+    "`{}`의 폴더 이름은 여기서 쓸 수 없습니다. 먼저 이름을 바꾸세요",
+  "this pipeline has no repository, so none can go along with it":
+    "이 파이프라인에는 레포지토리가 없어서 다른 레포지토리를 같이 고칠 수 없습니다",
+  "with these repositories, `{}` goes to {} as well. Look at it before you start":
+    "이 레포지토리들과 함께 하면 `{}` 값이 {}에도 갑니다. 시작하기 전에 확인하세요",
   'the example has no answer for "{} {}{}"': '예시에 "{} {}{}"의 응답이 없습니다',
   'the example has no answer for "{}"': '예시에 "{}"의 응답이 없습니다',
   "the merge request conflicts with {}. Doing the step that writes the code again brings it in":

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { call, go, openUrl, refresh, useAction, useCore, useTick } from "../lib/core";
 import { stepStatus, tellAboutCode } from "../lib/standing";
+import { namesOf, together } from "../lib/places";
 import type { Json, RunView, Step } from "../lib/types";
 import { clock, span, statusKind, statusWord, t } from "../lib/words";
 import { PipelineMap } from "../ui/Map";
@@ -93,7 +94,7 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
             {!!r.test && <span className="chip">{t("시험 실행", "Test run")}</span>}
           </div>
           <div className="sub cut">
-            {v.repository && `${v.repository.name}, `}
+            {v.repository && `${together(v.repository.name, namesOf(v))}, `}
             <a
               href={`#/history/${encodeURIComponent(v.pipeline.id)}`}
               title={t("이 파이프라인의 이력", "The history of this pipeline")}
@@ -163,7 +164,7 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
         </span>
       </div>
       {mode === "code" ? (
-        <CodeView run={id} total={{ lines: `${v.change?.lines ?? ""}${r.status}` }} />
+        <CodeView v={v} total={{ lines: `${v.change?.lines ?? ""}${r.status}` }} />
       ) : (
         <div className={`split ${wide && talk ? "wide" : ""}`}>
           {mode === "map" ? (

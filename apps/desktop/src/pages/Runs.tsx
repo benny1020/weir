@@ -1,6 +1,7 @@
 import { useDeferredValue, useRef } from "react";
 import { go, useCore, useKept, useTick } from "../lib/core";
 import { rowSteps } from "../lib/standing";
+import { together } from "../lib/places";
 import type { RunRow, Tally } from "../lib/types";
 import { ago, money, span, statusKind, statusWord, t } from "../lib/words";
 import { Button, Empty, Loading, Seg } from "../ui/parts";
@@ -229,7 +230,9 @@ function Row({ r, own, open }: { r: RunRow; own: boolean; open: () => void }) {
           {r.test ? t(", 시험 실행", ", test run") : ""}
         </span>
       </td>
-      <td className="cut">{own ? (r.number ? `v${r.number}` : t("시험", "test")) : r.repository}</td>
+      <td className="cut" title={r.along?.length ? [r.repository, ...r.along].join(", ") : undefined}>
+        {own ? (r.number ? `v${r.number}` : t("시험", "test")) : together(r.repository, r.along)}
+      </td>
       <td>
         <StepsLine steps={steps} />
         {now && (

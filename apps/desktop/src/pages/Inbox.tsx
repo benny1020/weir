@@ -1,4 +1,5 @@
 import { go, startDemo, useAction, useCore, useTick } from "../lib/core";
+import { together } from "../lib/places";
 import type { RunRow, Wait } from "../lib/types";
 import { rowSteps, waitWord } from "../lib/standing";
 import { ago, statusKind, statusWord, t } from "../lib/words";
@@ -41,7 +42,11 @@ export function InboxPage() {
                   </span>
                 </span>
                 <span className="sub" style={{ textAlign: "right" }}>
-                  {w.repository && <span style={{ display: "block" }}>{w.repository}</span>}
+                  {w.repository && (
+                    <span style={{ display: "block" }} title={[w.repository, ...(w.along ?? [])].join(", ")}>
+                      {together(w.repository, w.along)}
+                    </span>
+                  )}
                   {w.due_at ? (
                     <span style={{ color: late ? "var(--red-ink)" : undefined }}>{ago(w.due_at)}</span>
                   ) : (
@@ -128,7 +133,7 @@ function Work({ r }: { r: RunRow }) {
           {r.title}
         </b>
         <span className="sub cut" style={{ display: "block" }}>
-          {[r.repository, r.name].filter(Boolean).join(", ")}
+          {[together(r.repository, r.along), r.name].filter(Boolean).join(", ")}
         </span>
       </span>
       <span className="far">

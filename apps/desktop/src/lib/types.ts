@@ -202,6 +202,7 @@ export interface Wait {
   effective_at: string | null;
   title?: string;
   repository?: string;
+  along?: string[] | null;
   pipeline?: string;
 }
 /** Something an agent did on the way to an answer. */
@@ -251,9 +252,9 @@ export interface Message {
 export interface Outside {
   step: string | null;
   agent: string | null;
-  kind: "secret" | "command" | "address" | "network";
+  kind: "secret" | "command" | "address" | "network" | "file";
   text: string;
-  /** Where a secret goes. */
+  /** Where a secret goes, or the repository that a file is open for. */
   to: string | null;
   /** The version in use does not do this. */
   new?: boolean;
@@ -274,6 +275,10 @@ export interface RunView {
   pipeline: { id: string; name: string; steps: Step[]; triggers: Trigger[] };
   agents: Record<string, { name: string; model: string; runner: string; color: string; effort: string }>;
   repository: Json;
+  /** Repositories that it changes besides that one, in the order in which they are merged before it. */
+  along: { id: string; folder: string; repository: Json }[];
+  /** What a step that goes from one of them to the next has done so far. */
+  parts: Record<string, Json[]>;
   outside: string[];
   steps: StepRun[];
   agent_runs: AgentRun[];
@@ -298,6 +303,7 @@ export interface RunRow {
   status: string;
   source: string;
   repository: string;
+  along: string[] | null;
   test: number;
   error: string | null;
   cost_usd: number;

@@ -29,6 +29,10 @@ function korean(text: string): { text: string; rest?: string; sure: boolean } {
   const all = whole(text);
   if (all && text.includes("\n")) return { text: all.ko, sure: true };
   if (text.includes("\n")) {
+    // `who: what went wrong`, and below that what was printed.
+    const at = text.split("\n")[0].indexOf(": "),
+      of = at > 0 ? whole(text.slice(at + 2)) : undefined;
+    if (of) return { text: `${text.slice(0, at)}: ${of.ko}`, sure: true };
     const lines = text.split("\n").map((l) => korean(l));
     return { text: lines.map((l) => l.text).join("\n"), sure: lines[0].sure };
   }
