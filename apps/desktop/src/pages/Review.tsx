@@ -1,6 +1,6 @@
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { call, go, refresh, useAction, useCore, useKept, useTick } from "../lib/core";
-import { stepStatus, tellAboutCode, waitWord } from "../lib/standing";
+import { isOver, stepStatus, tellAboutCode, waitWord } from "../lib/standing";
 import type { Artifact, Json, RunView, Wait } from "../lib/types";
 import { said } from "../lib/said";
 import { namesOf, partsOf, placeOf, repositoryAt, together } from "../lib/places";
@@ -130,8 +130,10 @@ function Head({ view, children, sub }: { view: RunView; children?: ReactNode; su
               <i
                 key={s.id}
                 className={
-                  x === "done"
-                    ? "done"
+                  isOver(x)
+                    ? x === "open"
+                      ? "human"
+                      : "done"
                     : x === "waiting"
                       ? "human"
                       : x === "running" || x === "sleeping"
@@ -194,6 +196,11 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
     });
   const approve = () =>
     decide({ action: "approve", choices: picked, viewed, versions: p.artifacts.map((a: Json) => [a.step, a.version]) });
+  // What is merged before the repository whose checks have not passed.
+  const before = partsOf(view)
+    .filter((x) => x.url && !p.later?.some((o: Json) => o.name === x.name))
+    .map((x) => x.name)
+    .join(", ");
   const label = answering
     ? t("답을 기다리는 중", "Waiting for the answer")
     : open
@@ -203,9 +210,11 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
             `꼭 볼 파일 ${unseen.length}개 남음`,
             `${unseen.length} file${unseen.length > 1 ? "s" : ""} left to look at`,
           )
-        : p.next
-          ? t("승인", "Approve")
-          : t("승인하고 마치기", "Approve and finish");
+        : p.later?.length
+          ? t(`승인하고 ${before}부터 병합`, `Approve and merge ${before} first`)
+          : p.next
+            ? t("승인", "Approve")
+            : t("승인하고 마치기", "Approve and finish");
   /** Goes to the next thing that keeps this from being approved. */
   const missing = () => {
     if (!open) return setTab("code");
@@ -296,15 +305,19 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
             )}
           </div>
           {p.later?.map((o: Json) => (
-            <details key={o.name} className="note wait not-yet">
-              <summary style={{ cursor: "pointer" }}>
+            <div key={o.name} className="note wait not-yet">
+              <b>{t(`${o.name}의 검사가 아직 통과하지 못했습니다`, `The checks of ${o.name} have not passed yet`)}</b>
+              <p>
                 {t(
-                  `아직 통과하지 못한 검사: ${o.name}. 먼저 병합할 변경(${namesOf(view).join(", ")})이 있어야 통과하는 것일 수 있습니다. 승인하면 순서대로 병합하고, 이쪽은 검사가 통과한 다음에 병합합니다. 실제 문제라면 앞 스텝으로 돌려보내세요.`,
-                  `Checks that have not passed yet: ${o.name}. They may need what is merged first (${namesOf(view).join(", ")}). If you approve, all are merged in order, and this one once its checks pass. If the failure is real, send it back.`,
+                  `${before}의 변경이 병합돼야 통과하는 것일 수 있습니다. 승인하면 ${before}부터 바로 병합하고, ${o.name}의 병합은 검사가 통과할 때까지 기다립니다. 실제 문제라면 앞 스텝으로 돌려보내세요.`,
+                  `They may pass only once the change in ${before} is merged. If you approve, ${before} is merged at once, and ${o.name} after its checks pass. If the failure is real, send it back.`,
                 )}
-              </summary>
-              <Markdown text={said(o.said ?? "")} />
-            </details>
+              </p>
+              <details className="more">
+                <summary>{t("무엇이 실패했나", "What failed")}</summary>
+                <Markdown text={said(o.said ?? "")} />
+              </details>
+            </div>
           ))}
           {tab === "code" ? (
             <CodeView
@@ -356,7 +369,7 @@ function Approval({ view, wait }: { view: RunView; wait: Wait }) {
                     >
                       {shown === main && partsOf(view).length > 0 && (
                         <section className="sect">
-                          <h3>{t("PR, 병합하는 순서", "Pull requests, in the order of merging")}</h3>
+                          <h3>{t("PR (병합 순서)", "Pull requests (merge order)")}</h3>
                           <Changes v={view} />
                         </section>
                       )}

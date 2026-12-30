@@ -663,11 +663,18 @@ impl Core {
         Ok(ends.iter().find_map(|r| git::find(repo, p.at(r["end_sha"].as_str()?).ok()?)))
     }
 
+    /// Where a run works or would work. When nothing is left of its checkouts they come into the folder that is chosen
+    /// now: the old one may be gone for good.
+    pub(crate) fn place<'a>(&self, run: &Value, snap: &'a Snapshot) -> Option<Work<'a>> {
+        Work::there(run, snap)
+            .filter(|w| w.parts().iter().any(Part::is_there))
+            .or_else(|| Work::fresh(run, snap, &self.trees()))
+    }
+
     /// Every run works in its own checkouts. The user's folders are never touched. `afresh` does without the work so far.
     pub(crate) fn prepare_tree(&self, run: &Value, snap: &Snapshot, afresh: bool) -> Result<()> {
-        // It stays where it was made, wherever new ones are made by now.
         let up = self.trees();
-        let Some(work) = Work::of(run, snap, &up) else { return Ok(()) };
+        let Some(work) = self.place(run, snap) else { return Ok(()) };
         // One that was put back only to be read is on no branch, and work goes onto the branch.
         let ready = |p: &Part| run["worktree"].is_string() && p.is_there() && !git::on_no_branch(&p.dir);
         if work.parts().iter().all(ready) {

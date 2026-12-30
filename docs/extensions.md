@@ -233,6 +233,7 @@ weir ext new our-git --kind host --lang js
 - **`pr`** pushes the branch with `push(run)` and opens a pull request, or updates the one that is there. It returns `number` and `url`.
 - **`checks`** returns a `Wait` until everything has passed, and then `passed`. When something failed, `throw` what and why: the step that wrote the code gets it, as material and not as an instruction.
 - **`merge`** merges `run.approved ?? run.sha` and no other commit, with the pull request into `run.base`. It has to refuse when there are commits that nobody approved, also when somebody else has merged those already.
+- When a run changes several repositories, it is called once for each that has changed. `run.dir`, `run.base`, `run.sha` and `run.approved` are those of that repository. What is done is not asked for again, but the app may have been closed in the middle, so `pr` and `merge` have to bear being called twice.
 - A repository is matched by the address of its `origin`: the server in `settings.url`, or one that has the name of the extension as a part, like `gitlab` in `gitlab.example.com`. When two fit, a person chooses on the page of the repository.
 
 The one definition is [`host.yml`](../crates/weir-core/src/host.yml).

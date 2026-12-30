@@ -627,8 +627,7 @@ impl Core {
         // What was merged already, for whoever goes on: that repository starts again from its newest state.
         let mut merged: Vec<String> = vec![];
         let mut whole = false;
-        let trees = self.trees();
-        if let Some(work) = Work::of(&r, &snap, &trees) {
+        if let Some(work) = self.place(&r, &snap) {
             let mut new: Vec<&Part> = vec![];
             for p in work.parts() {
                 if let Some(newest) = self.merged(&r, p)? {
@@ -647,6 +646,7 @@ impl Core {
             if !whole {
                 self.prepare_tree(&self.run(run)?.0, &snap, how == Redo::Start)?;
                 let (r, ..) = self.run(run)?;
+                let work = Work::there(&r, &snap).context("the repository is gone")?;
                 let base = work::base(&r).unwrap_or("").to_string();
                 let is_new = |p: &Part| new.iter().any(|n| n.front == p.front);
                 let holds = |all: &str| {

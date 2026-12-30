@@ -43,11 +43,23 @@ Runs, results, approvals, messages and logs are in SQLite, in the app's data fol
 
 Why not an existing workflow engine? They bring a server to run next to the app, or replay code that has to be deterministic, and neither fits a list of steps on one laptop. The price is that these guarantees are ours to prove, so `crates/weir-cli/tests/crash.rs` kills the real process again and again.
 
+### Runs in several repositories
+
+A run is about one repository, and others can go along with it: `Snapshot.along`, chosen where the work starts. `work.rs` knows all of its checkouts, and is the only file that knows how they are written down. The rest of the engine asks `Work` for the head, the change or a way back, and gets one answer for all of them.
+
+- The checkouts lie side by side in `<run>-repos`, under the names that the folders have on the computer. Programs start in the first one. A path of another one is `../common/src/x`, for agents, rules and the window alike.
+- Where the code stands is one text: the commit of the first, then a line `<commit> ../common` for each of the others. So a comparison of two of them, such as at an approval, holds for all. With one repository it is just a commit.
+- `several.rs` has what is done in each: commands that read `repository.…`, and the steps of a code host. They go in the order of merging, the first repository last. What is done is saved after each one (`State.parts`).
+- The checks of the first repository may need what the others bring. While that is not merged, a failure sends nobody back. It is shown at the approval, and looked at again before the merge.
+- What a run gets hold of only because of the others (`Core::brought`) has to have been seen before it starts.
+
+One artificial Git repository around all of them would have been less work. But tools that ask Git, such as `git describe`, would then see something else than on the computer of the person or in CI.
+
 ### Runs side by side
 
 | What a run has to itself | Where |
 | --- | --- |
-| Checkout | `<run>` in the folder for checkouts (`trees` in `weir.yml`, or else `~/.weir/trees`, because many build tools stumble over the space in `Application Support`), a Git worktree. The folder of the person is only read |
+| Checkout | `<run>` (`<run>-repos` with one for each when there are several) in the folder for checkouts (`trees` in `weir.yml`, or else `~/.weir/trees`, because many build tools stumble over the space in `Application Support`), a Git worktree. The folder of the person is only read |
 | Branch | `weir/<run>-<title>-<mark>`. Runs are counted on every computer, so the mark tells run 12 of two people apart on the same server |
 | Temporary folder | `TMPDIR`, one for each run. The sandbox closes those of the others |
 | Results, conversations, logs, cost | Rows with the number of the run |

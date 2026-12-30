@@ -29,6 +29,7 @@ export function Legend({ steps }: { steps: Steps }) {
   const n = (...s: Standing[]) => steps.filter((x) => s.includes(x.state)).length;
   const rows: [string, string, number][] = [
     ["done", t("완료", "Done"), n("done")],
+    ["human", t("다시 검사", "Checked again later"), n("open")],
     ["now", t("일하는 중", "Working"), n("running")],
     ["now", t("시간 기다림", "Waiting for its time"), n("sleeping")],
     ["human", t("내 차례", "Your turn"), n("waiting")],

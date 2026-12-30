@@ -11,7 +11,7 @@ export function Changes({ v }: { v: RunView }) {
     p.merged
       ? ["ok", t("병합됨", "Merged")]
       : p.failed
-        ? ["wait", t("검사 통과 전", "Checks not passed yet")]
+        ? ["bad", t("검사 실패", "Checks failed")]
         : p.passed !== undefined
           ? ["ok", t("검사 통과", "Checks passed")]
           : ["", t("열림", "Open")];

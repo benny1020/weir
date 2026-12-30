@@ -9,7 +9,6 @@ import { useCrew } from "../lib/crew";
 import { Along } from "../ui/Along";
 import { Button, Empty, Labelled, Loading } from "../ui/parts";
 import { StepList } from "../ui/StepList";
-import { Reaches } from "./Deploy";
 import { saveSecrets } from "./Settings";
 
 /** Which repository, for a pipeline that works in any of them. */
@@ -91,6 +90,23 @@ function Way({ p, on, onPick }: { p: Json; on: boolean; onPick: () => void }) {
       </span>
     </label>
   );
+}
+/** What somebody agrees to by taking other repositories along, after the name of the secret or the file. */
+function opened({ kind, to, step }: Outside) {
+  const [who, command] = (to ?? "").split(/: ([^]*)/);
+  if (kind === "file")
+    return t(
+      `${who}에만 열어 둔 파일. 같이 일하는 에이전트도 읽습니다`,
+      `is open for ${who} only. The agents that work in all of them can read it as well`,
+    );
+  if (step && command)
+    return (
+      <>
+        {t(`→ ${who}의 명령 `, `→ the command of ${who} `)}
+        <span className="mono">{command}</span>
+      </>
+    );
+  return `→ ${to}`;
 }
 /** So many are shown at first. */
 const FEW = 4;
@@ -181,6 +197,8 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
   });
   // One with a slash belongs to an extension, and people know it by the part after it.
   const names = unsaved?.map((n) => n.split("/").pop()).join(", ");
+  const others = along.map(nameOf).join(", "),
+    onlySecrets = ahead?.brought.every((w) => w.kind === "secret" && w.step);
   const able = !!read && !missing && (!any || !!repository) && (!along.length || !!ahead);
   const begin = () =>
     run(async () => {
@@ -285,13 +303,29 @@ export function StartPage({ pipeline }: { pipeline?: string }) {
             )}
             {!!ahead?.brought.length && (
               <section className="sect">
-                <h3>{t("같이 고치면 새로 열리는 것", "What opens because they go together")}</h3>
-                <Reaches list={ahead.brought} />
+                <h3>
+                  {onlySecrets
+                    ? t(`${others}에도 전달되는 비밀값`, `Secrets that ${others} gets too`)
+                    : t("같이 고치면 새로 열리는 것", "What opens because they go together")}
+                </h3>
+                <ul className="reaches">
+                  {ahead.brought.map((w, i) => (
+                    <li key={i}>
+                      <span className="mono">{w.text}</span>
+                      <span className="grow">{opened(w)}</span>
+                    </li>
+                  ))}
+                </ul>
                 <p className="sub">
-                  {t(
-                    "이 파이프라인을 배포할 때는 없던 것입니다. 시작하면 동의한 것으로 봅니다.",
-                    "None of this was there when the pipeline was deployed. To start is to agree to it.",
-                  )}
+                  {onlySecrets
+                    ? t(
+                        `배포할 때는 ${nameOf(main)}에만 가던 값입니다. 시작하면 ${others}에도 전달하는 데 동의한 것으로 봅니다.`,
+                        `When this pipeline was deployed, these went to ${nameOf(main)} only. To start is to agree that ${others} gets them too.`,
+                      )
+                    : t(
+                        "이 파이프라인을 배포할 때는 없던 것입니다. 시작하면 동의한 것으로 봅니다.",
+                        "None of this was there when the pipeline was deployed. To start is to agree to it.",
+                      )}
                 </p>
               </section>
             )}

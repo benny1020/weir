@@ -6,7 +6,9 @@ import type { AgentRun, Message, RunRow, RunView, Step } from "./types";
 import { span, t } from "./words";
 
 export type Standing =
-  "done" | "running" | "sleeping" | "waiting" | "failed" | "unclear" | "skipped" | "stopped" | "later";
+  "done" | "open" | "running" | "sleeping" | "waiting" | "failed" | "unclear" | "skipped" | "stopped" | "later";
+/** The run has gone past it. `open`: something in it has not passed and is looked at again. */
+export const isOver = (s: Standing) => s === "done" || s === "open";
 interface Place {
   status: string;
   at: string | null;
@@ -25,17 +27,24 @@ export function standing(id: string, last: string | null | undefined, run: Place
   return last as Standing;
 }
 export const stepStatus = (v: RunView, s: Step): Standing =>
-  standing(s.id, v.steps.filter((x) => x.step === s.id && !x.stale).pop()?.status, {
+  standing(s.id, lastOf(v, s), {
     status: v.run.status,
     at: v.at,
     late: v.late,
     wait: v.wait,
   });
+const lastOf = (v: RunView, s: Step) => {
+  const last = v.steps.filter((x) => x.step === s.id && !x.stale).pop(),
+    failed = last?.output?.all?.some?.((r: { failed?: string }) => r.failed);
+  // Once the run is over, all of it has passed.
+  return failed && last?.status === "done" && v.run.status !== "done" ? "open" : last?.status;
+};
 export const rowSteps = (r: RunRow) => r.steps.map((s) => ({ ...s, state: standing(s.id, s.status, r) }));
 
 /** The colour of a step in the bar and in the legend. */
 export const LINE: Record<Standing, string> = {
   done: "done",
+  open: "human",
   running: "now",
   sleeping: "now",
   waiting: "human",
@@ -51,7 +60,7 @@ export function progress(
   steps: { id: string; name?: string; state: Standing }[],
   status: string,
 ): { done: string; now: string; stuck: boolean } {
-  const n = (s: Standing) => steps.filter((x) => x.state === s).length,
+  const n = (s: Standing) => steps.filter((x) => (s === "done" ? isOver(x.state) : x.state === s)).length,
     left = n("skipped");
   const done = left
     ? t(
@@ -59,7 +68,7 @@ export function progress(
         `${n("done")} of ${steps.length} done, ${left} left out`,
       )
     : t(`${steps.length}개 중 ${n("done")}개 완료`, `${n("done")} of ${steps.length} done`);
-  const s = steps.find((x) => !["done", "skipped", "later"].includes(x.state));
+  const s = steps.find((x) => !isOver(x.state) && !["skipped", "later"].includes(x.state));
   if (status === "queued") return { done, now: t("순서를 기다림", "Waiting for its turn"), stuck: false };
   if (!s) return { done, now: "", stuck: false };
   const name = s.name || s.id,

@@ -18,6 +18,7 @@ export type Tab = "talk" | "result" | "checks" | "told" | "log";
 
 const SIGN: Record<Standing, [IconName | "", string]> = {
   done: ["check", "var(--go)"],
+  open: ["alert", "var(--human)"],
   running: ["", "var(--agent)"],
   sleeping: ["clock", "var(--agent)"],
   waiting: ["hand", "var(--human)"],
@@ -106,7 +107,7 @@ export function RunPane({
       )}
       {v.run.status !== "done" && partsOf(v).length > 0 && (
         <section className="sect">
-          <h3>{t("PR, 병합하는 순서", "Pull requests, in the order of merging")}</h3>
+          <h3>{t("PR (병합 순서)", "Pull requests (merge order)")}</h3>
           <Changes v={v} />
         </section>
       )}
@@ -148,7 +149,13 @@ export function RunPane({
                   ))}
                 </span>
                 <small>
-                  {state === "skipped" ? t("건너뜀", "left out") : last ? span(last.started_at, last.ended_at) : ""}
+                  {state === "skipped"
+                    ? t("건너뜀", "left out")
+                    : state === "open"
+                      ? t("다시 검사", "again later")
+                      : last
+                        ? span(last.started_at, last.ended_at)
+                        : ""}
                 </small>
               </button>
             );

@@ -97,8 +97,8 @@ export function Along({
       {chosen.length > 0 && (
         <small>
           {t(
-            `레포지토리마다 PR이 따로 생기고, ${order.join(", ")} 순서로 병합합니다. 요청과 계획은 ${name(own)}의 PR에만 적힙니다.`,
-            `Each repository gets its own pull request. They are merged in this order: ${order.join(", ")}. The request and the plan are only in the one of ${name(own)}.`,
+            `레포지토리마다 PR이 따로 생기고, ${order.join(", ")} 순서로 병합합니다. 제목은 모든 PR에, 요청과 계획은 ${name(own)}의 PR에만 적힙니다.`,
+            `Each repository gets its own pull request. They are merged in this order: ${order.join(", ")}. The title is in all of them, the request and the plan only in the one of ${name(own)}.`,
           )}
         </small>
       )}

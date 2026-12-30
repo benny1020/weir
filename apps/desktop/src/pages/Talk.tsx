@@ -4,7 +4,7 @@ import { isTrouble } from "../lib/access";
 import { modelWord } from "../lib/crew";
 import type { Writing } from "../lib/agui";
 import { useTalk } from "../lib/talk";
-import { stepStatus, tellAboutCode } from "../lib/standing";
+import { isOver, stepStatus, tellAboutCode } from "../lib/standing";
 import type { Conversation, Json, Message, Part, RunView } from "../lib/types";
 import { said } from "../lib/said";
 import { clock, count, money, particle, span, t, with_ } from "../lib/words";
@@ -193,7 +193,7 @@ export function Talk({
                 onRetry={() => send(messages[i - 1]?.body ?? "", messages[i - 1]?.quote)}
                 last={i === messages.length - 1}
                 onAgain={() => setAgain(m)}
-                over={view.pipeline.steps.some((s) => view.outside.includes(s.id) && stepStatus(view, s) === "done")}
+                over={view.pipeline.steps.some((s) => view.outside.includes(s.id) && isOver(stepStatus(view, s)))}
                 done={() => box.current?.focus()}
                 act={act}
               />

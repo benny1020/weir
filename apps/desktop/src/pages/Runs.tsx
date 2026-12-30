@@ -1,6 +1,6 @@
 import { useDeferredValue, useRef } from "react";
 import { go, useCore, useKept, useTick } from "../lib/core";
-import { rowSteps } from "../lib/standing";
+import { isOver, rowSteps } from "../lib/standing";
 import { together } from "../lib/places";
 import type { RunRow, Tally } from "../lib/types";
 import { ago, money, span, statusKind, statusWord, t } from "../lib/words";
@@ -212,7 +212,7 @@ export function RunsPage({ pipeline }: { pipeline?: string }) {
 
 function Row({ r, own, open }: { r: RunRow; own: boolean; open: () => void }) {
   const steps = rowSteps(r),
-    now = steps.find((s) => !["done", "skipped", "later"].includes(s.state));
+    now = steps.find((s) => !isOver(s.state) && !["skipped", "later"].includes(s.state));
   return (
     <tr
       tabIndex={0}

@@ -100,15 +100,21 @@ pub fn is_around(dir: &Path) -> bool {
 pub struct Work<'a>(Vec<Part<'a>>);
 
 impl<'a> Work<'a> {
-    /// Where the checkouts of a run are, or would be made in `trees`. Nothing for work without a repository.
-    pub fn of(run: &Value, snap: &'a Snapshot, trees: &Path) -> Option<Self> {
-        let repo = snap.repository.as_ref()?;
-        let first = match run["worktree"].as_str() {
-            Some(w) => PathBuf::from(w),
-            None if snap.along.is_empty() => trees.join(run["id"].to_string()),
-            None => trees.join(format!("{}{AROUND}", run["id"])).join(folder(repo)),
+    /// Where the checkouts of a run are. Nothing for work without a repository, or before they were made.
+    pub fn there(run: &Value, snap: &'a Snapshot) -> Option<Self> {
+        Self::at(dir(run)?, snap)
+    }
+    /// Where new ones would be made.
+    pub fn fresh(run: &Value, snap: &'a Snapshot, trees: &Path) -> Option<Self> {
+        let first = match snap.along.is_empty() {
+            true => trees.join(run["id"].to_string()),
+            false => trees.join(format!("{}{AROUND}", run["id"])).join(folder(snap.repository.as_ref()?)),
         };
-        let beside = first.parent().unwrap_or(trees).to_path_buf();
+        Self::at(first, snap)
+    }
+    fn at(first: PathBuf, snap: &'a Snapshot) -> Option<Self> {
+        let repo = snap.repository.as_ref()?;
+        let beside = first.parent()?.to_path_buf();
         let own = Part { id: &snap.repository_id, repo, host: snap.host.as_deref(), front: String::new(), dir: first };
         let others = snap.along.iter().map(|a| Part {
             id: &a.id,
@@ -118,10 +124,6 @@ impl<'a> Work<'a> {
             dir: beside.join(&a.folder),
         });
         Some(Work(std::iter::once(own).chain(others).collect()))
-    }
-    /// The same when it has checkouts by now.
-    pub fn there(run: &Value, snap: &'a Snapshot) -> Option<Self> {
-        run["worktree"].is_string().then(|| Self::of(run, snap, Path::new("/")))?
     }
 
     pub fn parts(&self) -> &[Part<'a>] {

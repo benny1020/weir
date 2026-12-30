@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { call, go, openUrl, refresh, useAction, useCore, useTick } from "../lib/core";
 import { stepStatus, tellAboutCode } from "../lib/standing";
-import { namesOf, together } from "../lib/places";
+import { namesOf, partsOf, together } from "../lib/places";
 import type { Json, RunView, Step } from "../lib/types";
 import { clock, span, statusKind, statusWord, t } from "../lib/words";
 import { PipelineMap } from "../ui/Map";
@@ -71,7 +71,9 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
       refresh("runs.", "waits.", "overview");
     });
   const line = steps.map((s) => ({ id: s.id, name: s.name, state: status[s.id] }));
-  const pr = v.steps.map((s) => s.output?.url).find((u) => typeof u === "string" && u.startsWith("https://"));
+  const pr = v.steps.map((s) => s.output?.url).find((u) => typeof u === "string" && u.startsWith("https://")),
+    // With several repositories it is not clear which one is meant.
+    whose = partsOf(v).find((p) => p.url === pr);
   // Where it can go on from: the steps it has come to, up to the last one.
   const able = steps.filter((s) => s.use !== "core/approval" && status[s.id] !== "later" && status[s.id] !== "skipped");
   const ended = ["done", "failed", "rejected", "stopped"].includes(r.status);
@@ -120,7 +122,11 @@ export function RunPage({ id, step, agent }: { id: number; step?: string; agent?
         {pr && (
           // A step says where it is, so say where the press leads.
           <Button icon="ext" title={pr} onClick={() => openUrl(pr)}>
-            {new URL(pr).hostname === "github.com" ? "PR" : `PR (${new URL(pr).hostname})`}
+            {whose
+              ? `${whose.name} PR${whose.number ? ` #${whose.number}` : ""}`
+              : new URL(pr).hostname === "github.com"
+                ? "PR"
+                : `PR (${new URL(pr).hostname})`}
           </Button>
         )}
         {r.status === "running" && (

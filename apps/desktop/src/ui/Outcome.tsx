@@ -20,7 +20,11 @@ export function Outcome({ v, onCode, link }: { v: RunView; onCode: () => void; l
     own = repositories?.some((r) => r.id !== "demo-shop"),
     sum = (k: "added" | "removed") => (files ?? []).reduce((n, f) => n + f[k], 0);
   const parts = partsOf(v),
-    inside = (id: string) => (files ?? []).filter((f) => repositoryAt(v, placeOf(f.path).folder)?.id === id).length;
+    // How many files in each, without those where nothing has changed.
+    changedIn = parts
+      .map((p) => [p.name, (files ?? []).filter((f) => repositoryAt(v, placeOf(f.path).folder)?.id === p.id).length])
+      .filter(([, n]) => n)
+      .map((x) => x.join(" "));
   const copy = async () => {
     await navigator.clipboard.writeText(v.run.branch!);
     toast(t("브랜치 이름을 복사했습니다", "Copied the name of the branch"));
@@ -35,9 +39,7 @@ export function Outcome({ v, onCode, link }: { v: RunView; onCode: () => void; l
         <p>
           {t(`파일 ${files.length}개를 바꿨습니다.`, `${files.length} file${files.length > 1 ? "s" : ""} changed.`)}{" "}
           <b className="up">+{sum("added")}</b> <b className="down">−{sum("removed")}</b>
-          {parts.length > 0 && (
-            <span className="sub"> ({parts.map((p) => `${p.name} ${inside(p.id)}`).join(", ")})</span>
-          )}
+          {changedIn.length > 0 && <span className="sub"> ({changedIn.join(", ")})</span>}
         </p>
       )}
       <Changes v={v} />

@@ -16,7 +16,7 @@ steps:
   - { id: dev, name: Build, use: core/agent, writes: code, agents: [{ use: developer@1 }] }
   - { id: test, use: core/command, with: { run: \"${{ repository.commands.test }}\" }, on_fail: { back_to: dev, max: 1 } }
   - { id: pr, use: host/pr@1, when: \"${{ repository.host }}\" }
-  - { id: checks, use: host/checks@1, when: \"${{ repository.host }}\", on_fail: { back_to: dev, max: 1 } }
+  - { id: checks, use: host/checks@1, with: { none_ok: false }, when: \"${{ repository.host }}\", on_fail: { back_to: dev, max: 1 } }
   - { id: ok, use: core/approval, undo_window: 0, seats: risk }
   - { id: merge, use: host/merge@1, when: \"${{ repository.host }}\" }
 ";
@@ -172,6 +172,8 @@ async fn an_app_and_its_library_are_changed_and_merged_in_order() {
     let run = l.until(id, "done").await;
     // Nothing is merged twice, and each with the commit that was approved for it.
     assert_eq!(l.asked()[6..], ["checks repo", "merge repo"]);
+    // The last look at the checks is as strict as the pipeline wants it.
+    assert_eq!(l.calls()[6].1["config"]["none_ok"], false);
     for (call, repo) in [(4, l.library()), (7, l.repo())] {
         let tip = git(&repo, &["rev-parse", run["branch"].as_str().unwrap()]).unwrap();
         assert_eq!(l.calls()[call].1["run"]["approved"], tip);
@@ -417,4 +419,28 @@ async fn a_step_that_was_cut_off_is_only_tried_again() {
     l.core.decide(w, &json!({"action": "retry"})).await.unwrap();
     l.0.asked(id, "approval").await;
     assert_eq!(l.asked().iter().filter(|c| *c == "pr common").count(), 1);
+}
+
+/// Somebody has chosen another folder for the checkouts, because the old one is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn checkouts_that_are_gone_are_made_where_new_ones_are() {
+    let l = Two::new(json!({"dev": [both(), both()]})).await;
+    let id = l.begin(json!({})).await.unwrap();
+    l.0.asked(id, "approval").await;
+    let old = PathBuf::from(l.run(id)["worktree"].as_str().unwrap());
+    let place = l.dir.path().join("work");
+    let settings = json!({"settings": {"name": "T", "trees": place}});
+    l.core.call("settings.save", settings).await.unwrap();
+    // Where one is left, the other one is made beside it.
+    git::remove_worktree(&l.library(), &old.parent().unwrap().join("common"));
+    l.core.restart(id, "dev", "", Redo::OnTop).await.unwrap();
+    l.0.asked(id, "approval").await;
+    assert_eq!(l.run(id)["worktree"], json!(old));
+    for (repo, name) in [(l.library(), "common"), (l.repo(), "repo")] {
+        git::remove_worktree(&repo, &old.parent().unwrap().join(name));
+    }
+    l.core.restart(id, "dev", "", Redo::OnTop).await.unwrap();
+    l.0.asked(id, "approval").await;
+    assert_eq!(l.run(id)["worktree"], json!(place.join(format!("{id}-repos/repo"))));
+    assert!(place.join(format!("{id}-repos/common/src/lib.txt")).exists());
 }

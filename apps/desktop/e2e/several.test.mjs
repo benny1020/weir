@@ -117,8 +117,8 @@ test("an app is changed together with the library that it uses", async () => {
     await p.getByLabel("어느 레포지토리에서 할까요?").selectOption("shop");
 
     // What it gets hold of only now is said before the button.
-    const opens = p.locator("section", { hasText: "같이 고치면 새로 열리는 것" });
-    await opens.getByText("common: grep new src/a.txt").waitFor();
+    const opens = p.locator("section", { hasText: "common에도 전달되는 비밀값" });
+    await opens.getByText("grep new src/a.txt").waitFor();
     await p.getByRole("complementary", { name: "이렇게 진행됩니다" }).getByText("레포지토리마다").first().waitFor();
     if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-start.png`, fullPage: true });
     await w.button("시작", { exact: true }).click();
@@ -131,7 +131,9 @@ test("an app is changed together with the library that it uses", async () => {
     await p.getByText("shop + common", { exact: false }).first().waitFor();
     await w.go(`/inbox/${wait.id}`);
     // Whatever is looked at, it is said that a check has not passed.
-    await p.getByText("아직 통과하지 못한 검사: shop.", { exact: false }).click();
+    await p.getByText("shop의 검사가 아직 통과하지 못했습니다").waitFor();
+    await w.button("승인하고 common부터 병합").waitFor();
+    await p.getByText("무엇이 실패했나").click();
     await p.getByText("common 2.0 is not there", { exact: false }).waitFor();
     await p.getByText("바뀐 코드 4").click();
     const files = p.locator(".list section");
@@ -146,7 +148,7 @@ test("an app is changed together with the library that it uses", async () => {
     await merges.first().waitFor();
     assert.deepEqual(await merges.allInnerTexts().then((all) => all.map((x) => x.replace(/\s+/g, " "))), [
       "common PR #12 검사 통과",
-      "shop PR #48 검사 통과 전",
+      "shop PR #48 검사 실패",
     ]);
     if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-run.png` });
 

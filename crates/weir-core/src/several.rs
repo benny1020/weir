@@ -97,8 +97,10 @@ impl Core {
             }
             let uses = |step: &str| p.host.map_or_else(|| format!("{}/{step}", host::HOST), |h| format!("{h}/{step}"));
             if id == "merge" && needs(p) {
-                let none = Obj::new();
-                match self.entry(s, &uses("checks"), &none, Some(p), String::new()).await? {
+                // As the pipeline wants them: with or without there being any.
+                let own = |x: &&Step| split(&x.uses).is_some_and(|u| u.1 == "checks") && self.of_host(s.snap, &x.uses);
+                let with = s.snap.pipeline.steps.iter().find(own).map(|x| x.with.clone()).unwrap_or_default();
+                match self.entry(s, &uses("checks"), &with, Some(p), String::new()).await? {
                     Outcome::Done { .. } => {}
                     Outcome::Failed(said) => {
                         self.note(s.run["id"].as_i64().unwrap_or(0), s.sr, "merge", said);

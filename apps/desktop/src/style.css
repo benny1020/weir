@@ -959,6 +959,7 @@ input[type="radio"] {
   background: none;
   color: var(--ink);
 }
+.node.st-open .state,
 .node.st-waiting .state {
   background: var(--human);
 }
@@ -1051,6 +1052,9 @@ input[type="radio"] {
   box-shadow:
     0 0 0 2px var(--human),
     0 0 28px rgba(245, 165, 36, 0.5);
+}
+.node.st-open {
+  box-shadow: 0 0 0 2px var(--human);
 }
 .node.st-stopped {
   box-shadow: 0 0 0 2px var(--ink3);
@@ -2442,7 +2446,17 @@ input[aria-invalid="true"] {
 }
 /* What an approval has to know, whichever tab is open. */
 .not-yet {
-  margin: 10px 14px 0;
+  margin: 10px 14px;
+}
+.not-yet p {
+  margin: 0;
+}
+.not-yet .more {
+  margin-top: 6px;
+}
+.not-yet .md {
+  font-family: var(--mono);
+  font-size: 12.5px;
 }
 /* Pull requests, numbered by when they are merged. */
 .merges {

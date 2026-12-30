@@ -1,7 +1,7 @@
 import { go, startDemo, useAction, useCore, useTick } from "../lib/core";
 import { together } from "../lib/places";
 import type { RunRow, Wait } from "../lib/types";
-import { rowSteps, waitWord } from "../lib/standing";
+import { isOver, rowSteps, waitWord } from "../lib/standing";
 import { ago, statusKind, statusWord, t } from "../lib/words";
 import { Icon } from "../ui/icons";
 import { Button, Empty, Loading } from "../ui/parts";
@@ -124,7 +124,7 @@ export function InboxPage() {
 /** One piece of work: what it is, how far it has come, and since when. */
 function Work({ r }: { r: RunRow }) {
   const steps = rowSteps(r),
-    at = steps.find((s) => !["done", "skipped", "later"].includes(s.state)),
+    at = steps.find((s) => !isOver(s.state) && !["skipped", "later"].includes(s.state)),
     going = NOW.includes(r.status);
   return (
     <button type="button" className="item" onClick={() => go("runs", r.id)}>

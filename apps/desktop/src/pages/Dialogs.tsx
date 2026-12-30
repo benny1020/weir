@@ -36,11 +36,11 @@ export function Again({
   const i = how === "start" ? 0 : steps.findIndex((s) => s.id === step),
     again = steps
       .slice(i)
-      .filter((s) => ["done", "failed", "waiting", "unclear", "stopped"].includes(stepStatus(view, s))),
+      .filter((s) => ["done", "open", "failed", "waiting", "unclear", "stopped"].includes(stepStatus(view, s))),
     // Also those that were cut off, as they may have gone through.
     out = steps
       .slice(i)
-      .filter((s) => view.outside.includes(s.id) && ["done", "unclear"].includes(stepStatus(view, s))),
+      .filter((s) => view.outside.includes(s.id) && ["done", "open", "unclear"].includes(stepStatus(view, s))),
     wait = view.wait?.kind === "failed" && !view.wait.payload.need && !view.wait.payload.broke ? view.wait : undefined,
     // Who turned the work down, when that was a later step. Its reasons go back as well.
     no = how === "start" ? undefined : steps.slice(i + 1).find((s) => s.id === wait?.step),

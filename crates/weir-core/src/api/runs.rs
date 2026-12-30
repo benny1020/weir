@@ -55,7 +55,14 @@ impl Core {
         let id = r["id"].as_i64();
         let done: BTreeMap<String, String> = self
             .db
-            .rows("SELECT step, status FROM step_runs WHERE run_id = ?1 AND stale = 0 ORDER BY id", [id])?
+            .rows(
+                // Something in it has not passed and is looked at again.
+                "SELECT step, CASE WHEN s.status = 'done' AND r.status != 'done' AND EXISTS (SELECT 1 FROM \
+                 json_each(s.output, '$.all') WHERE json_extract(value, '$.failed') IS NOT NULL) THEN 'open' \
+                 ELSE s.status END AS status FROM step_runs s JOIN runs r ON r.id = s.run_id \
+                 WHERE s.run_id = ?1 AND s.stale = 0 ORDER BY s.id",
+                [id],
+            )?
             .into_iter()
             .map(|s| (text(&s["step"]), text(&s["status"])))
             .collect();
